@@ -4,7 +4,10 @@ Every decision so far, in one place. Read this first. If a decision changes, upd
 
 ## The product in one sentence
 
-Payline pays people and AI agents from one USDC treasury on Stellar. Whoever owns a payee decides where the money goes, and every naira payout prints its rate against the CBN official rate.
+Payline lets businesses, individuals, developers and AI agents pay any Nigerian bank account in naira from USDC on Stellar, one payout or a whole payroll at a time. Whoever owns a payee decides where the money goes, and every naira payout prints its rate against the CBN official rate.
+
+- **Ways in (decided 14 Dec):** dashboard for businesses and individuals; REST API with self-serve keys, webhooks and a TypeScript SDK for developers; x402 and an MCP server for AI agents. All four call one payout engine. Spec: `API.md`.
+- **Model:** like 10kobo's payout flow (quote with account name, then pay, then status), but Stellar-native, with self-serve keys, published fees, on-chain receipts against the CBN rate, owner-only destinations and payroll.
 
 - **Product name:** Payline ("Payday" was too common).
 - **Hackathon:** Stellar Hacks: Full Orbit (DoraHacks). Submission window 14 to 29 December 2026, deadline **29 December 2026, 20:00 UTC**. We aim to submit on **28 December**.
@@ -19,18 +22,32 @@ Payline pays people and AI agents from one USDC treasury on Stellar. Whoever own
 | Employer (founder, finance lead) | Funds the treasury, sets amounts, signs the payroll run | One signature, no P2P runs, a receipt per payee for the books |
 | Employee or contractor | Sets their own naira/USDC split and bank account | Paid on time, part in dollars, nobody else can redirect their pay |
 | Agent owner | Registers an agent as a payee and sets where its earnings go | Agent income lands in their bank or wallet under their control |
-| Third-party AI agent | Pays a Nigerian bank account in naira through x402 | Reaches the naira banking system with one HTTP call |
+| Developer | Integrates payouts with an API key, webhooks and the SDK | Naira payouts in their own app without building bank rails |
+| Third-party AI agent | Pays a Nigerian bank account in naira through x402 or MCP | Reaches the naira banking system with one HTTP call |
+| Individual | Sends a single naira payout from their own USDC | No P2P trade, a receipt for every payment |
 | Accountant or auditor | Opens a receipt link | Checks the rate and fee on-chain without trusting us |
 
 ## Decisions
 
 ### Scope (MoSCoW)
-- **Must:** Soroban payee registry, atomic payroll run, exact-naira legs from firm quotes, on-chain rate receipts with a public receipt page, employer dashboard, payee app with passkey wallet, bank account name check.
-- **Should:** x402 "pay a bank in naira" endpoint (agents as payers); agents as payees with an owner.
-- **Could:** naira in to the USDC treasury through a deposit account per top-up.
-- **Stretch:** a post-quantum (ML-DSA) signer on the treasury smart account, only if it is confirmed live on testnet.
-- **Cut order if time runs short:** post-quantum, then naira in, then agents as payees. The x402 payer endpoint stays.
-- **Scope freeze:** 22 December. After that, only must-haves and fixes.
+- **Must:** contract (payees, owner-only destinations, payroll run, payout receipts), sandbox anchor with bank rail, rate receipts, name check, REST API with keys and idempotency, signed webhooks, dashboard (single payout + payroll), payee app, x402 endpoint.
+- **Should:** balance mode (API key as an on-chain-limited signer), MCP server, TypeScript SDK, agents as payees, docs page.
+- **Could:** naira in to USDC.
+- **Won't (this hackathon):** payment links and checkout. They are collections, not payouts, and 10kobo already does them.
+- **Stretch:** post-quantum (ML-DSA) treasury signer, only if confirmed on testnet.
+- **Cut order:** post-quantum, naira in, docs page, SDK, MCP, balance mode, agent payees. The REST API, dashboard, payroll and x402 stay.
+- **Scope freeze:** 22 December. Full table in `PLAN.md`.
+
+### Platform API (decided 14 Dec)
+- **One engine.** Dashboard, REST API, x402 and MCP all call the same quote, settle, bank-payout and receipt code.
+- **Flow:** quote (moves nothing, returns `account_name`), then payout with a `reference` (idempotent), then statuses `awaiting_funds`, `settled`, `paying_bank`, `paid`, or `expired`, `refunded`, `needs_support`.
+- **Funding:** balance mode (treasury smart account; API key is an Ed25519 signer limited by an on-chain spending-limit policy the owner approves) or deposit mode (a **muxed address** per payout on the anchor account).
+- **Single payouts get receipts too**, written by the settler with `record_payout`.
+- **Keys:** self-serve in the dashboard, `pl_test_` prefix, stored hashed. 10kobo issues keys by hand; we don't.
+- **Webhooks:** `Payline-Signature: t=..,v1=HMAC-SHA256("t.body")`, `Payline-Event-Id`, 5-minute tolerance, retries for 24 hours.
+- **Errors:** `{ code, message }`; codes listed in `API.md`.
+- **MCP server** holds no wallet and signs nothing; money moves only through x402.
+- **OpenAPI** (`openapi.yaml`) is the source of truth for the REST API and the SDK types.
 
 ### Payroll run
 - **One Soroban contract call, `run_payroll`, pays every leg and writes every receipt.** A Stellar transaction that calls a contract can hold only that one operation, so a classic batch of path payments could not write receipts in the same transaction.

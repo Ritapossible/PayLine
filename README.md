@@ -1,6 +1,6 @@
 # Payline
 
-**Pay people and AI agents from one USDC treasury on Stellar. Whoever owns a payee decides where the money goes, and every naira payout prints its rate against the CBN official rate.**
+**Pay any Nigerian bank account in naira from USDC on Stellar: from a dashboard, an API, or an AI agent. Whoever owns a payee decides where the money goes, and every naira payout prints its rate against the CBN official rate.**
 
 > Live Stellar Testnet settlement · sandbox bank payout
 >
@@ -15,7 +15,16 @@ With Payline, the employer signs **one** Stellar transaction that pays everyone 
 - Each payee is paid in **naira to their bank, USDC to their wallet, or a split of both**.
 - **Only the payee's owner can change where the money goes.** The employer cannot redirect anyone's pay, and an AI agent cannot redirect its own earnings.
 - Every naira leg gets an on-chain **rate receipt**: the executed rate, the CBN reference rate, the gap in basis points, and our fee on its own line.
-- **AI agents** can pay any Nigerian bank account in naira over x402, and an agent can be a payee whose pay follows its human owner's split.
+- **AI agents** can pay any Nigerian bank account in naira over x402 or through the MCP server, and an agent can be a payee whose pay follows its human owner's split.
+
+Four ways in, one payout engine:
+
+| Surface | For |
+|---|---|
+| Dashboard | Businesses and individuals: single payouts and payroll |
+| REST API, webhooks, TypeScript SDK | Developers adding naira payouts to their own apps ([`API.md`](API.md)) |
+| x402 endpoint | AI agents paying with their own USDC, no account needed |
+| MCP server | AI assistants such as Claude and ChatGPT |
 
 ## Who it's for
 
@@ -25,6 +34,7 @@ With Payline, the employer signs **one** Stellar transaction that pays everyone 
 | Employees and contractors | Their own naira/USDC split, and nobody else can redirect their pay |
 | Agent owners | Agent earnings land in their bank or wallet under their control |
 | AI agents | One HTTP call reaches a Nigerian bank account |
+| Developers | Self-serve API keys, signed webhooks, idempotent payouts |
 | Accountants and auditors | Rates and fees they can check on-chain |
 
 ## How to run

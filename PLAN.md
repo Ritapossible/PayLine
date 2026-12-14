@@ -1,22 +1,28 @@
 # Payline build plan
 
-Solo build for Stellar Hacks: Full Orbit. Must-haves are done by 24 December, agents follow, and we submit on 28 December (deadline 29 December 2026, 20:00 UTC).
+Solo build for Stellar Hacks: Full Orbit. One payout engine with four ways in: the dashboard (businesses and individuals), a REST API with webhooks and an SDK (developers), x402 and MCP (AI agents). We submit on 28 December (deadline 29 December 2026, 20:00 UTC). The API contract is in [`API.md`](API.md).
 
 ## What we're building (MoSCoW)
 
-| Feature | Priority | Notes |
-|---|---|---|
-| Soroban payee registry (split, bank, owner) | Must | Owner signs every change |
-| Atomic payroll run (`run_payroll`) | Must | One call pays every leg and writes every receipt |
-| Exact-naira legs from firm SEP-38 quotes | Must | Payee receives a fixed naira amount |
-| Rate receipt on-chain + public receipt page | Must | Executed rate, CBN rate, gap in bps, fee |
-| Employer dashboard | Must | Fund, set amounts, preview, sign |
-| Payee app with passkey wallet | Must | Set split and bank, see payslips |
-| Name check before saving a bank account | Must | Resolve the account holder's name |
-| x402 "pay a bank in naira" endpoint | Should | Agents as payers |
-| Agents as payees with an owner | Should | Same contract rule, owner signs |
-| Naira in to USDC treasury | Could | Deposit account per top-up |
-| Post-quantum (ML-DSA) treasury signer | Stretch | Only if confirmed on testnet |
+| Feature | Surface | Priority | Notes |
+|---|---|---|---|
+| `payline_registry` contract: payees, owner-only destinations, payroll run, payout receipts | Core | Must | Owner signs every destination change |
+| Sandbox anchor: SEP-10, SEP-38 firm quotes, muxed deposit addresses, bank payout, refunds | Core | Must | Paystack test mode |
+| Rate receipts on-chain + public receipt page | Core | Must | Executed rate, CBN rate, gap in bps, fee |
+| Bank list and account name check | Core | Must | Shown before any money moves |
+| REST API: quotes, payouts, statuses, self-serve API keys, idempotency | Developers | Must | Spec in `API.md` |
+| Signed webhooks | Developers | Must | HMAC-SHA256, retries |
+| Dashboard: single payout + payroll run + payees + receipts | Businesses, individuals | Must | Passkey smart wallet |
+| Payee app: split, bank account, payslips | Employees, agent owners | Must | |
+| x402 payout endpoint | Agents | Must | x402.org facilitator |
+| Balance mode: API key as an on-chain-limited signer on the treasury | Developers | Should | Spending-limit policy via smart-account-kit |
+| MCP server | Agents | Should | Thin layer over the API; no wallet |
+| TypeScript SDK from OpenAPI | Developers | Should | Typed client + `verifyWebhook()` |
+| Agents as payees with an owner | Agents | Should | Same contract rule |
+| Developer docs page | Developers | Should | Rendered from `API.md` and `openapi.yaml` |
+| Naira in to USDC | All | Could | Deposit account per top-up |
+| Payment links and checkout | Merchants | Won't (this hackathon) | Collections, not payouts |
+| Post-quantum treasury signer | Core | Stretch | Only if confirmed on testnet |
 
 ## Step by step
 
@@ -38,52 +44,53 @@ Consequences for the contract:
 - Production calls are capped at **50 payees** for headroom; larger payrolls use several calls under one run id.
 
 ### Step 1: Contract and tests (15-17 Dec), Must
-- [ ] `payline_registry`: `init`, `add_payee`, `set_destination`, `remove_payee`, `run_payroll`, `mark_bank_paid`, getters
-- [ ] Tests: owner changes a destination; admin change refused; splits not totalling 10000 refused; agent key cannot redirect its own pay; receipt written once and never overwritten; repeated run id refused; change during an open run applies next run
+- [ ] `payline_registry`: `init`, `add_payee`, `set_destination`, `remove_payee`, `run_payroll` (max 50 payees per call, one `run` event), `record_payout` (receipt for single payouts), `mark_bank_paid`, getters
+- [ ] Tests: owner-only destinations; admin and agent keys refused; splits must total 10000; receipts append-only; repeated run id and payout id refused; change during an open run applies next run
 - [ ] Deploy to testnet; contract ID in README
 
-### Step 2: Sandbox anchor and Paystack (17-19 Dec), Must
-- [ ] SEP-10 login, SEP-38 `GET /prices`, `POST /quote`, `GET /quote/:id`
-- [ ] Quote engine: public USDT/NGN market rate plus a stated spread; firm quotes last 5 minutes
-- [ ] Watcher: USDC deposit with quote id, then Paystack test transfer, then `mark_bank_paid`
-- [ ] Refund path to the payee's own wallet
+### Step 2: Sandbox anchor and bank rail (17-19 Dec), Must
+- [ ] SEP-10, SEP-38 `GET /prices`, `POST /quote`, `GET /quote/:id`
+- [ ] Muxed deposit address per payout; Horizon stream matches deposits to payouts
+- [ ] Paystack adapter behind a `BankRail` interface: banks, resolve, transfer, transfer status (needs the test key)
+- [ ] Settle: deposit seen, receipt via `record_payout`, bank transfer, `mark_bank_paid`; refunds to `refund_to`
 
-### Step 3: Engine and rate receipts (20-21 Dec), Must
-- [ ] Daily CBN reference rate fetch with date, URL and page hash
-- [ ] Split, quote, gap math in `packages/shared` with unit tests
-- [ ] One `run_payroll` pays 4 payees and writes 4 receipts
+### Step 3: Payout API (20-21 Dec), Must
+- [ ] `services/api` (Fastify + Postgres): banks, resolve, quotes, payouts, list, CSV, receipts
+- [ ] Self-serve API keys (hashed at rest, `pl_test_` prefix), idempotent `reference`
+- [ ] Payout state machine with the statuses in `API.md`
+- [ ] Signed webhooks with retries
+- [ ] `openapi.yaml` kept in sync and checked in CI
 
 ### Scope freeze (22 Dec)
-No new features after this point. Only must-haves and fixes.
+No new features after this point. Only the items in this plan and fixes.
 
-### Step 4: Web app and payslips (22-24 Dec), Must
-- [ ] Employer: treasury balance, payees, amounts, preview with quote timers, sign
-- [ ] Payee: passkey wallet, split, bank account with name check, payslips
-- [ ] Public receipt page read from chain
-- [ ] The label "Live Stellar Testnet settlement · sandbox bank payout" on every naira screen
+### Step 4: Dashboard and payroll (22-24 Dec), Must
+- [ ] Passkey sign-in (smart-account-kit); treasury balance
+- [ ] Single payout: bank, amount, name check, quote, sign, receipt
+- [ ] Payroll: payees, amounts, preview with quote timers, one signature per 50 payees, payslips
+- [ ] Payee app: split, bank account, payslips; agent payees under their owner
+- [ ] Developers page: create and revoke API keys, webhook endpoints
 
-### Step 5: x402 gateway and agents (25-26 Dec), Should
-- [ ] `POST /v1/payouts` with 402, sign, retry, settle
-- [ ] Caps per agent wallet and idempotency reference
-- [ ] Agent demo script
-- [ ] Agent payee "Support Agent" owned by Ada, paid by her split
+### Step 5: Agents (25-26 Dec), Must (x402) · Should (MCP)
+- [ ] `POST /v1/x402/payouts` with `@x402/core` and `@x402/stellar`, limits in code
+- [ ] Agent demo script that pays a bank through 402
+- [ ] MCP server with the six tools in `API.md`
 
-### Step 6: Deploy, README, video (27-28 Dec)
-- [ ] Web on Vercel, services on Railway or Pxxl
-- [ ] README in the judges' order (see below), AGENTS.md, contract ID, example tx hashes
-- [ ] Demo video under 3 minutes
-- [ ] Check git history for secrets before submitting
+### Step 6: SDK, docs, deploy, video (27-28 Dec)
+- [ ] `@payline/sdk` generated types + client + `verifyWebhook()`
+- [ ] Docs page; README in the judges' order; AGENTS.md
+- [ ] Web on Vercel, API and anchor on Railway or Pxxl
+- [ ] Demo video under 3 minutes; check git history for secrets
 
 ### Step 7: Submit (28 Dec)
 
 ## Demo script (3 minutes)
 
-1. **Setup (20 s).** The employer dashboard shows the USDC treasury and four payees: Ada (70% naira, 30% USDC), Tunde (100% naira), Chika (100% USDC) and "Support Agent", owned by Ada.
-2. **Preview (30 s).** The founder clicks Run payroll. The preview shows each leg, the quoted rate, the CBN reference rate, the total USDC and the time left on each quote.
-3. **One signature (20 s).** The founder signs once with a passkey. One Stellar transaction lands; the explorer shows every payment in it.
-4. **Receipts (40 s).** Ada opens her payslip: naira received, rate, CBN rate, gap in bps, fee and transaction hash. The sandbox bank payout shows as paid. Support Agent's earnings went to Ada's split; the agent's own key cannot redirect them.
-5. **The refusal (30 s).** The founder tries to change Ada's bank account. The contract rejects it because only Ada can sign that change.
-6. **Agent pays a bank (40 s).** A script plays a third-party AI agent. It asks to pay ₦50,000 to a supplier, gets a 402 with a quote, signs, retries, and the supplier's receipt appears.
+1. **Business (60 s).** A founder runs payroll for Ada (70% naira, 30% USDC), Tunde (100% naira) and "Support Agent", owned by Ada. One passkey signature; every payslip shows naira received, rate, CBN rate, gap in bps, fee and the transaction hash. Support Agent's pay follows Ada's split; the agent's own key cannot redirect it.
+2. **The refusal (20 s).** The founder tries to change Ada's bank account. The contract rejects it.
+3. **Developer (45 s).** `curl` creates a quote (account name shown), then a payout with a reference. The deposit lands on the payout's muxed address, the webhook fires `payout.paid`, and the same request repeated returns the same payout.
+4. **Agent (45 s).** An AI agent asks Claude, through the MCP server, to pay ₦50,000 to a supplier. It gets a quote with the account name, pays the 402 with its own USDC, and the receipt appears.
+5. **Proof (10 s).** The public receipt page reads straight from the contract.
 
 ## README order (for judges)
 
@@ -111,4 +118,4 @@ No new features after this point. Only must-haves and fixes.
 | Passkey wallet library friction | Day lost on wallets | Freighter for the demo employer |
 | x402 facilitator on testnet unreliable | Agent demo breaks | Our own facilitator, as in CarePurse V1 |
 | Quote expires during signing | Run fails | 60-second buffer, visible timers, re-quote button |
-| Scope creep | Core demo not polished | Scope freeze on 22 Dec; cut post-quantum, then naira in, then agent payees |
+| Scope creep (four surfaces) | Core demo not polished | Scope freeze on 22 Dec. Cut order: post-quantum, naira in, docs page, SDK, MCP, balance mode, agent payees. REST API, dashboard, payroll and x402 stay. |

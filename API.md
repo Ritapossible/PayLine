@@ -1,0 +1,144 @@
+# Payline platform API
+
+One payout engine, four ways in. Each surface calls the same quote, settle, bank-payout and receipt code, so the rules and the receipts are the same whoever pays.
+
+| Surface | For | Auth | Funding |
+|---|---|---|---|
+| Dashboard | Businesses and individuals | Passkey smart wallet | Their own treasury smart account |
+| REST API + webhooks + TypeScript SDK | Developers | API key (`Authorization: Bearer pl_test_...`) | Their treasury (balance mode) or a per-payout deposit (deposit mode) |
+| x402 endpoint | AI agents with no account | None; the payment is the auth | The agent's own USDC, paid inside the request |
+| MCP server | AI assistants (Claude, ChatGPT and others) | None for quotes; payment over x402 | Same as x402 |
+
+Base URL (testnet): `https://api.payline.dev/v1` (placeholder until deployed). Every response carries `"network": "stellar:testnet"`.
+
+## Core objects
+
+### Quote
+
+A firm price for paying a fixed naira amount to a resolved bank account. A quote moves no money.
+
+```json
+{
+  "id": "qt_01JF...",
+  "amount_ngn": "50000.00",
+  "pay_usdc": "31.6402100",
+  "fee_usdc": "0.1582011",
+  "total_usdc": "31.7984111",
+  "executed_rate": "1580.2500000",
+  "reference_rate": "1600.0000000",
+  "reference_date": "2026-12-14",
+  "gap_bps": 123,
+  "bank": { "code": "058", "name": "Guaranty Trust Bank", "account_number": "******6789", "account_name": "ADA OKAFOR" },
+  "expires_at": "2026-12-15T10:05:00Z"
+}
+```
+
+- `account_name` comes from the bank before any money moves. Callers should compare it with what they expect and stop on a mismatch.
+- `fee_usdc` is always a separate line; `executed_rate` never includes it.
+- USDC amounts are strings with 7 decimals; naira amounts are strings with 2.
+
+### Payout
+
+One naira payment to one bank account, created from a quote.
+
+| Status | Meaning |
+|---|---|
+| `awaiting_funds` | Created. Waiting for the deposit (deposit mode) or the treasury signature (balance mode) |
+| `settled` | USDC settled on Stellar; receipt written on-chain |
+| `paying_bank` | The bank transfer is in progress |
+| `paid` | The bank confirmed; `bank_reference` is set |
+| `expired` | Funds did not arrive before `funds_deadline`; nothing moved |
+| `refunded` | The bank payout failed; USDC went back to `refund_to` |
+| `needs_support` | Something unexpected happened; do not pay again |
+
+```json
+{
+  "id": "po_01JF...",
+  "status": "paid",
+  "quote_id": "qt_01JF...",
+  "reference": "invoice-2291",
+  "amount_ngn": "50000.00",
+  "total_usdc": "31.7984111",
+  "funding": { "mode": "deposit", "deposit_address": "MBHT4F...AAAAAAAAAAAAE", "funds_deadline": "2026-12-15T10:05:00Z" },
+  "refund_to": "GB...",
+  "stellar_tx": "8d0ac319...",
+  "receipt": { "contract_id": "C...", "receipt_id": 4182, "url": "https://payline.dev/r/po_01JF..." },
+  "bank_reference": "TRF_2x8...",
+  "created_at": "2026-12-15T10:00:12Z"
+}
+```
+
+### Payroll run
+
+A batch of payouts and USDC legs to registered payees, settled by one `run_payroll` call per 50 payees. Payees' destinations come from the contract, never from the request.
+
+### Payee
+
+A person or agent registered to an employer. The payee's owner sets the split and destinations with their own signature; the API can read them but never change them.
+
+## Funding modes
+
+- **Balance mode.** The business has a treasury smart account. Creating an API key adds an Ed25519 signer to that account, limited by an on-chain spending-limit policy that the owner approves with their passkey (for example 500 USDC a day). Payline's server signs payouts with that key; the contract-level policy, not our code, stops it at the limit. Revoking the key removes the signer.
+- **Deposit mode.** No treasury needed. Each payout gets its own **muxed address** (`M...`) on the anchor account, so deposits are matched to payouts by Stellar itself, with no memo to forget. The payer sends exactly `total_usdc` before `funds_deadline`.
+
+## REST endpoints
+
+| Method and path | What it does |
+|---|---|
+| `GET /v1/banks` | Nigerian banks and their codes |
+| `POST /v1/bank-accounts/resolve` | `{ bank_code, account_number }` to `{ account_name }` |
+| `POST /v1/quotes` | `{ amount_ngn, bank_code, account_number }` to a Quote |
+| `POST /v1/payouts` | `{ quote_id, reference, funding_mode, refund_to? }` to a Payout |
+| `GET /v1/payouts/{id}` | One payout |
+| `GET /v1/payouts?status=&cursor=` | List payouts for this key |
+| `GET /v1/payouts.csv` | Export for accountants |
+| `POST /v1/payroll-runs` | `{ run_id, lines: [{ payee_id, gross_usdc }] }` to a preview with quotes |
+| `POST /v1/payroll-runs/{id}/submit` | Signs and settles (balance mode) |
+| `GET /v1/payroll-runs/{id}` | Run status with every payout |
+| `GET /v1/payees`, `POST /v1/payees/invite` | Read payees, invite one (the payee accepts in the app) |
+| `GET /v1/receipts/{id}` | Receipt with on-chain proof |
+| `POST /v1/webhook-endpoints` | Register a webhook URL; returns its signing secret once |
+
+Keys are self-serve in the dashboard (Settings, Developers). `pl_test_` keys only exist on testnet.
+
+## Idempotency, errors and limits
+
+- `POST /v1/payouts` requires `reference`; the same key and reference always returns the same payout. Other POSTs accept an `Idempotency-Key` header.
+- Errors are `{ "code": "...", "message": "..." }` with these codes: `invalid_request` (400), `invalid_key` (401), `account_not_found` (422), `below_minimum` (422), `over_payment_limit` (422), `over_daily_limit` (422), `quote_expired` (410), `reference_used` (409), `insufficient_allowance` (422, balance mode), `bank_unavailable` (503), `rate_limited` (429).
+- Testnet limits: ₦50,000 a payout and ₦100,000 a day for x402 (per wallet and per bank account); per-key daily limits for API keys, set by the owner.
+
+## Webhooks
+
+Events: `payout.settled`, `payout.paid`, `payout.refunded`, `payout.expired`, `payout.needs_support`, `payroll_run.settled`.
+
+Each delivery is signed: `Payline-Signature: t=<unix>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">` with the endpoint secret, plus `Payline-Event-Id` for de-duplication. Reject signatures older than 5 minutes. Any 2xx acknowledges; failures retry with exponential backoff for 24 hours.
+
+## x402 for agents
+
+`POST /v1/x402/payouts` with `{ amount_ngn, bank_code, account_number, reference, refund_to }`.
+
+1. The first call returns `402 Payment Required` with x402 v2 requirements (`scheme: exact`, `network: stellar:testnet`, USDC, `payTo`, the amount) and the quote in the body, including `account_name`.
+2. The agent signs the USDC payment and retries with the payment header.
+3. The facilitator settles on Stellar; the response is `200` with the Payout (`status: settled`).
+4. The agent polls `GET /v1/payouts/{id}` until `paid`.
+
+Limits are checked in code before the 402 is issued.
+
+## MCP server
+
+Hosted at `https://api.payline.dev/mcp` (streamable HTTP). Tools:
+
+| Tool | Moves money? |
+|---|---|
+| `list_banks` | No |
+| `resolve_bank_account` | No |
+| `quote_naira_payout` | No; returns the quote and the account name |
+| `create_payout` | Returns x402 payment requirements; money moves only when the agent's wallet pays them |
+| `get_payout` | No |
+| `get_receipt` | No |
+
+The MCP server holds no wallet and signs nothing.
+
+## TypeScript SDK
+
+`@payline/sdk`: typed client for the REST API and a `verifyWebhook()` helper. Types come from the OpenAPI document (`openapi.yaml`), which is the source of truth for the API.
