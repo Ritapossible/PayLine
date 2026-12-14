@@ -1,0 +1,23 @@
+{
+  "measuredAt": "2026-12-14T20:52:44.439Z",
+  "network": "testnet",
+  "contract": {
+    "id": "CDZIN2UQME6Q7RKPERH55N4A7KLP3LZ2B5G2MYAHVEVQPO43PAJEHRCP",
+    "wasmHash": "9e8f43bb1190e468467bde84333b3807b18f69b4df1261ec3e0acfa01400f42c"
+  },
+  "maxPayeesPerCall": 66,
+  "successfulTx": "00fa8e6900c205dce5afa7e481cf06c4c1388dfd4b3d03b4386124baf4b1ccfa",
+  "resourcesAtMax": {
+    "instructions": 38813174,
+    "diskReadBytes": 388,
+    "writeBytes": 49336,
+    "readOnlyEntries": 4,
+    "readWriteEntries": 134,
+    "resourceFeeStroops": "35076338",
+    "txSizeBytes": 49744
+  },
+  "smallestFailure": {
+    "payees": 67,
+    "reason": "Error: transaction d6411b372c023a292e98dc7845ba5a2df400850aaf73e7341c045f1c3c90ffb9 ended as FAILED"
+  }
+}

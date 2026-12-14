@@ -39,7 +39,9 @@ Payline pays people and AI agents from one USDC treasury on Stellar. Whoever own
 - **7-decimal integer math** for USDC (`i128`). Rounding dust goes to the USDC leg.
 - **Preview refuses to continue** if any quote expires within 60 seconds, and shows the time left on every quote.
 - **Run ids are idempotent.** The contract refuses a second run with the same id.
-- **Size:** target 25 payees per call; larger payrolls use several calls under one run id. Measure the real limit on day 1 and write it in the README.
+- **Size (measured 14 Dec):** 66 payees per call on testnet; the binding limit is the 16,384-byte event budget per transaction (about 248 bytes per USDC transfer). Production calls are capped at **50**; larger payrolls use several calls under one run id.
+- **Events:** receipts live in contract storage; one compact `run` event per call, never one event per payee.
+- **Naira legs** are summed into one USDC transfer to the anchor per call.
 
 ### Destinations
 - **Only a payee's owner can change where their money goes** (`require_auth` on the owner).
@@ -58,20 +60,21 @@ Payline pays people and AI agents from one USDC treasury on Stellar. Whoever own
 
 ### Naira rails (testnet)
 - **Our own sandbox anchor** (`services/anchor`): SEP-10 login, SEP-38 quotes (`GET /prices`, `POST /quote`, `GET /quote/:id`), a payout watcher. Built to the Stellar spec so a licensed anchor can replace it.
-- **Bank payout:** Paystack test mode (transfer recipients and transfers). **Fallback:** Flutterwave sandbox, then a clearly labelled mock bank.
+- **Bank payout:** Paystack test mode (transfer recipients and transfers). **Fallback:** Flutterwave sandbox, then a clearly labelled mock bank. **Status 14 Dec:** no test key yet; the bank rail is built against the real API and switched on when a key is added. Paystack's public bank list (301 Nigerian banks) works without a key.
 - **Name check:** Paystack resolve-account. Test-mode limits get checked on day 1.
-- **Testnet USDC:** Circle's testnet USDC on Stellar.
+- **Testnet USDC:** Circle's testnet USDC on Stellar (issuer `GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5`). `pnpm setup:testnet` buys it with friendbot XLM on the testnet DEX.
 - **Failed bank payout:** USDC returns to the **payee's own wallet**, never to the employer.
 - **Mainnet path (README only):** a licensed anchor that speaks SEP-38 and SEP-24 or SEP-31, or a naira stablecoin on Stellar. NGNC (Link) and cNGN are candidates, **unverified** for Stellar availability and liquidity.
 
 ### Agents
 - **Payers:** `POST /v1/payouts` with `{ bank_code, account_number, amount_ngn, reference }`. The first call returns 402 with the USDC amount, pay-to address, quote id, expiry and the resolved account name. The agent signs, retries with `X-PAYMENT`, the facilitator settles, and only then does the anchor pay the bank.
 - **Caps in code** per agent wallet: ₦50,000 a payment and ₦100,000 a day (sandbox values). `reference` is the idempotency key. Expired quotes are refused. Limits never go in an agent prompt.
-- **Facilitator:** decide on day 1. First choice: an existing Stellar x402 facilitator (OpenZeppelin's is the one to check first). Fallback: our own facilitator, following the pattern proven in CarePurse V1.
+- **Facilitator (decided 14 Dec):** x402.org, which lists `stellar:testnet` with sponsored fees and needs no key. OpenZeppelin Channels (`channels.openzeppelin.com/x402/testnet`) needs a free key; it is the alternative. Packages: `@x402/core`, `@x402/stellar`.
 - **Payees:** a payee of kind `Agent` has its own address and an `owner`. Its pay follows its owner's split.
 
 ### Wallets and keys
-- Passkey smart wallets for employers and payees, no seed phrases. Library chosen on day 1 (passkey-kit or OpenZeppelin smart accounts). Fallback for the demo employer: Freighter.
+- Passkey smart wallets for employers and payees, no seed phrases. **Library (decided 14 Dec): `smart-account-kit`** (stellar org; OpenZeppelin smart-account contracts; WebAuthn passkeys; spending-limit policies; Stellar SDK 17). It is unaudited integration software, so testnet only. Fallback for the demo employer: Freighter.
+- Payee wallets are contract addresses (C...), so they hold USDC without trustlines.
 - **Payline has its own keys, accounts and contracts.** Nothing is shared with CarePurse.
 
 ### Wording

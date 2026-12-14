@@ -16,4 +16,23 @@ Before changing anything, read `MEMORY.md` (decisions), `ARCHITECTURE.md` (desig
 
 ## Running it
 
-Setup steps are added during the build. The target is `cp .env.example .env`, `pnpm install`, `pnpm demo`.
+Requirements: Node 22+, pnpm 10, Rust with the `wasm32v1-none` target, Stellar CLI 30+.
+
+```bash
+pnpm install
+cp .env.example .env
+pnpm setup:testnet           # idempotent: keys in .env, public keys in deploy/testnet.json
+pnpm -F @payline/shared build
+pnpm typecheck && pnpm lint && pnpm test
+cd contracts && cargo test && stellar contract build
+pnpm bench:limit             # optional: re-measures payees per call on testnet
+```
+
+## Layout
+
+| Path | What |
+|---|---|
+| `packages/shared` | Money, split and rate/gap math (integer only) |
+| `contracts/payroll_bench` | Benchmark contract used to size `run_payroll` |
+| `scripts` | Testnet setup and benchmark scripts |
+| `deploy` | Public testnet artefacts (account public keys, contract ids, measurements) |

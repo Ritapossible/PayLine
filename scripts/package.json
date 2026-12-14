@@ -1,0 +1,13 @@
+{
+  "name": "@payline/scripts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@payline/shared": "workspace:*",
+    "@stellar/stellar-sdk": "^17.5.0"
+  }
+}

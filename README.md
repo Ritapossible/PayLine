@@ -29,13 +29,17 @@ With Payline, the employer signs **one** Stellar transaction that pays everyone 
 
 ## How to run
 
-Coming during the build. The goal is one command:
+Requirements: Node 22+, pnpm 10, Rust with the `wasm32v1-none` target, and Stellar CLI 30+.
 
 ```bash
-cp .env.example .env   # fill in testnet values
 pnpm install
-pnpm demo              # seeds testnet accounts, deploys or reuses the contract, starts all services
+cp .env.example .env
+pnpm setup:testnet     # creates and funds the treasury, anchor and settler accounts, buys testnet USDC
+pnpm test              # TypeScript unit tests
+cd contracts && cargo test
 ```
+
+`pnpm setup:testnet` is safe to re-run. Secrets stay in `.env`; public keys go to `deploy/testnet.json`. The full `pnpm demo` command arrives with the app.
 
 ## Contract and transactions
 
@@ -44,7 +48,7 @@ pnpm demo              # seeds testnet accounts, deploys or reuses the contract,
 | `payline_registry` contract ID (testnet) | to be added |
 | Example payroll run tx | to be added |
 | Example agent payout tx | to be added |
-| Payees per `run_payroll` call (measured) | to be added |
+| Payees per payroll call (measured 14 Dec 2026) | 66 on testnet; we cap production calls at 50 ([details](deploy/bench-run-limit.json)) |
 
 ## What's finished and what's sandbox
 

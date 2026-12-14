@@ -9,3 +9,4 @@ dist/
 .agent-spend-log.json
 .DS_Store
 .data/
+test_snapshots/

@@ -20,14 +20,22 @@ Solo build for Stellar Hacks: Full Orbit. Must-haves are done by 24 December, ag
 
 ## Step by step
 
-### Step 0: Setup and day-1 checks (14 Dec)
-- [ ] Monorepo: pnpm workspaces, TypeScript, lint, `.env.example`
-- [ ] Paystack test mode: resolve-account and one test transfer work (else Flutterwave sandbox)
-- [ ] Circle testnet USDC funded on a treasury account
-- [ ] Pick the passkey wallet library (passkey-kit or OpenZeppelin smart accounts)
-- [ ] Pick the x402 facilitator for Stellar testnet (existing one first, else our own)
-- [ ] Measure how many payees fit in one Soroban call; record the number here and in the README
-- [ ] Confirm the judging criteria on the DoraHacks page if it can be opened
+### Step 0: Setup and day-1 checks (14 Dec) · **done 14 Dec, except the bank sandbox**
+- [x] Monorepo: pnpm workspaces, strict TypeScript, ESLint, Vitest, CI
+- [x] `@payline/shared`: 7-decimal money, split and rate/gap math with 19 unit tests
+- [x] Testnet accounts: treasury (2,000 USDC), anchor (1,000 USDC float), settler, created by `pnpm setup:testnet`. USDC is bought with friendbot XLM on the testnet DEX, so no faucet is needed.
+- [x] Passkey wallets: **`smart-account-kit`** (stellar org, OpenZeppelin smart accounts, same Stellar SDK 17)
+- [x] x402 facilitator: **x402.org** (supports `stellar:testnet`, fees sponsored, no key). OpenZeppelin Channels needs a key; kept as an option.
+- [x] Measured payees per call: **66** on testnet (see below)
+- [ ] Paystack test mode: blocked until a test secret key is added to the environment. Public bank list already works without a key.
+- [ ] Confirm the judging criteria on the DoraHacks page (it blocks automated reads)
+
+**Per-call limit (measured).** `contracts/payroll_bench` does the same per-payee work as `run_payroll`. `pnpm bench:limit` binary-searched with real testnet transactions: 66 payees succeed ([tx](https://stellar.expert/explorer/testnet/tx/00fa8e6900c205dce5afa7e481cf06c4c1388dfd4b3d03b4386124baf4b1ccfa)) and 67 fail. The binding limit is the **16,384-byte event budget per transaction**: each USDC transfer emits about 248 bytes. CPU use at 66 payees is about 39M instructions, well under its limit.
+
+Consequences for the contract:
+- Receipts are written to storage and **not** emitted as one event per payee; one compact `run` event summarises each call. Per-payee events would halve capacity.
+- Naira legs are summed into **one** transfer to the anchor per call.
+- Production calls are capped at **50 payees** for headroom; larger payrolls use several calls under one run id.
 
 ### Step 1: Contract and tests (15-17 Dec), Must
 - [ ] `payline_registry`: `init`, `add_payee`, `set_destination`, `remove_payee`, `run_payroll`, `mark_bank_paid`, getters
