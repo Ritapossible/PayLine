@@ -43,32 +43,38 @@ The employer and agents never touch bank rails directly. USDC settles on-chain f
 
 ## Contract: `payline_registry`
 
+Deployed on testnet: [`CBNM2GO7XL2QZQUQRPIXTKCWBGCJO2O7G45O4EGGU76Q2TFDXFN5HUDP`](https://stellar.expert/explorer/testnet/contract/CBNM2GO7XL2QZQUQRPIXTKCWBGCJO2O7G45O4EGGU76Q2TFDXFN5HUDP). Source: `contracts/payline_registry`. No upgrade function, and no function changes the config after the constructor.
+
 ### Stored data
-- `Employer { admin: Address, treasury: Address, fee_bps: u32 }`
-- `Payee { id, owner: Address, kind: Human | Agent, naira_bps: u32, usdc_wallet: Address, bank_ref: BytesN<32>, active: bool }`
-  - `naira_bps` is the naira share in basis points (7000 = 70%). The USDC share is 10000 minus that.
-  - `bank_ref` is a hash of the bank code and account number. The account number is never on-chain.
-- `Receipt { run_id, payee_id, usdc_in: i128, ngn_out: i128, executed_rate, reference_rate, reference_date, gap_bps: i32, fee: i128, bank_ref_no: Option }`
+- `Config { admin, treasury, token, anchor, settler, fee_to, fee_bps }`, set once in the constructor.
+- `Payee { id, owner, kind: Human | Agent, agent: Option<Address>, accepted, active }`.
+- `Destination { naira_bps, usdc_wallet, bank_ref: BytesN<32> }` under its own key per payee. `bank_ref` is an **HMAC-SHA256** of the bank code and account number under a server-held key (`BANK_REF_SECRET`); a plain hash of a 10-digit NUBAN could be reversed by brute force.
+- `Receipt { source: Payroll(run_id, payee_id) | Payout(payout_id), usdc_wallet, bank_ref, gross_usdc, usdc_leg, naira_leg_usdc, ngn_out, executed_rate, reference_rate, reference_date, gap_bps, fee_usdc, quote_id, status: Settled | Paid | Refunded, bank_reference, refund_tx, ledger }`.
 
 ### Functions
 
 | Function | Signed by | What it does |
 |---|---|---|
-| `init(admin, treasury, fee_bps)` | Admin | Sets up the employer |
-| `add_payee(owner, kind)` | Admin + owner | Admin invites, owner accepts, so nobody is added against their will |
-| `set_destination(payee_id, naira_bps, usdc_wallet, bank_ref)` | Owner only | Changes the split or accounts; an admin call is refused |
+| constructor `(admin, treasury, token, anchor, settler, fee_to, fee_bps)` | Deployer | Fixed config |
+| `invite_payee(owner, kind, agent)` | Admin | Creates an inactive payee; an agent payee must name an agent address other than its owner |
+| `accept_invite(payee_id, destination)` | Owner only | Sets the first destination and activates the payee, so nobody is added against their will |
+| `set_destination(payee_id, destination)` | Owner only | Changes the split or accounts; the admin, the treasury and an agent's own key are refused |
 | `remove_payee(payee_id)` | Admin | Stops future pay; cannot redirect it |
-| `run_payroll(run_id, legs, quotes, reference_rate)` | Admin | Pays every leg from the treasury and writes every receipt in one call; refuses a repeated run id |
-| `record_payout(payout_id, receipt)` | Payline settler | Writes the receipt for a single payout after its deposit settles; refuses a repeated payout id |
-| `mark_bank_paid(run_id, payee_id, bank_ref_no)` | Payline settler | Adds the bank payout reference to a receipt; cannot change amounts or rates |
-| `get_payee`, `get_receipt` | Anyone | Read-only, for payslip and audit pages |
+| `run_payroll(run_id, chunk, legs, reference_rate, reference_date)` | Treasury | Pays up to 50 legs and writes every receipt in one call; one `RunSettled` event |
+| `record_payout(record)` | Settler | Receipt for a single payout after its USDC settled |
+| `mark_bank_paid(source, bank_reference)` | Settler | `Settled` to `Paid`, once |
+| `mark_refunded(source, refund_tx)` | Settler | `Settled` to `Refunded`, once |
+| `config`, `payee`, `destination`, `receipt`, `run` | Anyone | Reads |
 
 ### Rules enforced in code
-- `set_destination` calls `owner.require_auth()`. There is no admin function that changes a destination.
-- Splits must add up to exactly 10000 bps.
-- A destination change during an open run applies only from the next run.
-- Receipts are append-only.
-- USDC amounts use 7 decimals (`i128`).
+- Destinations change only with the owner's signature (`require_auth`).
+- Each payroll leg carries the `naira_bps` and `bank_ref` the employer previewed. If the owner changed either since, the call fails with `DestinationChanged` and the engine re-previews. Nobody is paid on stale terms.
+- The contract recomputes the split, fee, executed rate and gap itself; the engine's numbers are not trusted.
+- A naira share needs a quote id and a positive naira amount (`MissingQuote`).
+- A run chunk runs once (`RunExists`); a payee is paid once per run (`DuplicatePayee`); a payout id is recorded once (`PayoutExists`).
+- Receipts are append-only: amounts and rates never change; the bank outcome is set once.
+- Persistent entries are extended to the maximum TTL on every write.
+- USDC amounts use 7 decimals (`i128`); math mirrors `packages/shared` and is tested against the same vectors.
 
 ## Payroll run
 

@@ -11,10 +11,10 @@
  * Public keys and the USDC contract id are written to `deploy/testnet.json`,
  * which is safe to commit.
  */
-import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { randomBytes } from "node:crypto";
+import { resolve } from "node:path";
 import { formatUsdc, parseUsdc } from "@payline/shared";
+import { DEPLOY_FILE, ROOT, mergeDeploy } from "./lib/deploy-file.js";
 import { EnvFile } from "./lib/env-file.js";
 import {
   Asset,
@@ -31,11 +31,10 @@ import {
   submitClassic,
 } from "./lib/stellar.js";
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const RPC_URL = "https://soroban-testnet.stellar.org";
 
 interface Role {
-  readonly name: "treasury" | "anchor" | "settler";
+  readonly name: "treasury" | "anchor" | "settler" | "fees";
   readonly envKey: string;
   /** USDC this account should hold; null means it needs no USDC trustline. */
   readonly usdcTarget: string | null;
@@ -45,6 +44,7 @@ const ROLES: readonly Role[] = [
   { name: "treasury", envKey: "TREASURY_SECRET", usdcTarget: "2000" },
   { name: "anchor", envKey: "ANCHOR_SECRET", usdcTarget: "1000" },
   { name: "settler", envKey: "SETTLER_SECRET", usdcTarget: null },
+  { name: "fees", envKey: "FEES_SECRET", usdcTarget: "0" },
 ];
 
 function keypairFor(env: EnvFile, role: Role): Keypair {
@@ -74,7 +74,8 @@ async function ensureUsdc(role: Role, keypair: Keypair, target: string): Promise
 
   const have = parseUsdc(balanceOf(account, USDC) ?? "0");
   const want = parseUsdc(target);
-  if (have >= want) {
+  // Top up only when at least 1 USDC short, so leftover dust from earlier runs is not chased.
+  if (have + parseUsdc("1") > want) {
     console.log(`  USDC balance ${formatUsdc(have)} (target ${target})`);
     return;
   }
@@ -115,28 +116,24 @@ async function main(): Promise<void> {
     console.log(`  ${keypair.publicKey()}`);
   }
 
+  if (env.get("BANK_REF_SECRET") === undefined) {
+    env.set("BANK_REF_SECRET", randomBytes(32).toString("hex"));
+    console.log("created BANK_REF_SECRET (saved to .env)");
+  }
+
   const usdcContractId = USDC.contractId(NETWORK_PASSPHRASE);
   env.set("USDC_ISSUER", USDC_ISSUER);
   env.set("USDC_CONTRACT_ID", usdcContractId);
 
-  const out = resolve(ROOT, "deploy/testnet.json");
-  mkdirSync(dirname(out), { recursive: true });
-  writeFileSync(
-    out,
-    `${JSON.stringify(
-      {
-        network: "testnet",
-        networkPassphrase: NETWORK_PASSPHRASE,
-        horizonUrl: HORIZON_URL,
-        rpcUrl: RPC_URL,
-        usdc: { code: USDC.getCode(), issuer: USDC_ISSUER, contractId: usdcContractId },
-        accounts,
-      },
-      null,
-      2,
-    )}\n`,
-  );
-  console.log(`wrote public setup to ${out}`);
+  mergeDeploy({
+    network: "testnet",
+    networkPassphrase: NETWORK_PASSPHRASE,
+    horizonUrl: HORIZON_URL,
+    rpcUrl: RPC_URL,
+    usdc: { code: USDC.getCode(), issuer: USDC_ISSUER, contractId: usdcContractId },
+    accounts,
+  });
+  console.log(`wrote public setup to ${DEPLOY_FILE}`);
 }
 
 main().catch((error: unknown) => {

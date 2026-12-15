@@ -7,6 +7,7 @@ import {
   Operation,
   TransactionBuilder,
   rpc,
+  scValToNative,
   xdr,
 } from "@stellar/stellar-sdk";
 import { NETWORK_PASSPHRASE } from "./stellar.js";
@@ -78,7 +79,11 @@ export async function invoke(signer: Keypair, operation: xdr.Operation): Promise
 }
 
 /** Uploads wasm (if not already on-chain) and deploys a fresh instance. Returns the contract id. */
-export async function deployWasm(signer: Keypair, wasm: Buffer): Promise<{ contractId: string; wasmHash: string }> {
+export async function deployWasm(
+  signer: Keypair,
+  wasm: Buffer,
+  constructorArgs: xdr.ScVal[] = [],
+): Promise<{ contractId: string; wasmHash: string; deployTx: string }> {
   const wasmHash = createHash("sha256").update(wasm).digest();
   try {
     await invoke(signer, Operation.uploadContractWasm({ wasm }));
@@ -92,13 +97,28 @@ export async function deployWasm(signer: Keypair, wasm: Buffer): Promise<{ contr
       address: Address.fromString(signer.publicKey()),
       wasmHash,
       salt: randomBytes(32),
+      constructorArgs,
     }),
   );
   if (!created.returnValue) throw new Error("contract creation returned no address");
   return {
     contractId: Address.fromScVal(created.returnValue).toString(),
     wasmHash: wasmHash.toString("hex"),
+    deployTx: created.hash,
   };
+}
+
+/** Simulates a read-only call and returns its decoded result. Nothing is submitted. */
+export async function read(source: string, contractId: string, method: string, ...args: xdr.ScVal[]): Promise<unknown> {
+  const account = await server.getAccount(source);
+  const tx = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: NETWORK_PASSPHRASE })
+    .addOperation(call(contractId, method, ...args))
+    .setTimeout(30)
+    .build();
+  const simulation = await server.simulateTransaction(tx);
+  if (rpc.Api.isSimulationError(simulation)) throw new SimulationFailed(simulation.error);
+  const value = simulation.result?.retval;
+  return value === undefined ? undefined : scValToNative(value);
 }
 
 export function call(contractId: string, method: string, ...args: xdr.ScVal[]): xdr.Operation {

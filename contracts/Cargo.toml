@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["payroll_bench"]
+members = ["payline_registry", "payroll_bench"]
 
 [workspace.package]
 edition = "2021"

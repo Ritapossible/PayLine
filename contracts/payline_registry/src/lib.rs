@@ -1,0 +1,505 @@
+//! Payline registry.
+//!
+//! - Payees belong to an **owner**. Only the owner can set where their money
+//!   goes; the admin, the treasury and an agent's own key cannot.
+//! - `run_payroll` pays every leg of up to `MAX_LEGS` payees from the treasury
+//!   and writes every receipt in the same call.
+//! - Receipts are append-only: amounts and rates are never changed; the
+//!   settler can only add the bank outcome once.
+//! - There is no upgrade function and no function that changes the config.
+#![no_std]
+
+mod math;
+mod types;
+
+use soroban_sdk::{
+    contract, contractevent, contractimpl, contracttype, token, Address, BytesN, Env, String, Vec,
+};
+
+pub use types::{
+    Config, Destination, Error, Payee, PayeeKind, PayoutRecord, PayrollLeg, Receipt, ReceiptSource,
+    ReceiptStatus,
+};
+
+/// Measured on testnet: 66 legs fit in one call (event budget). 50 leaves headroom.
+pub const MAX_LEGS: u32 = 50;
+
+#[contracttype]
+#[derive(Clone)]
+enum DataKey {
+    Config,
+    NextPayeeId,
+    Payee(u32),
+    Destination(u32),
+    Run(u64, u32),
+    PayrollReceipt(u64, u32),
+    PayoutReceipt(u64),
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RunSettled {
+    #[topic]
+    pub run_id: u64,
+    pub chunk: u32,
+    pub legs: u32,
+    pub usdc_paid: i128,
+    pub naira_leg_usdc: i128,
+    pub fee_usdc: i128,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DestinationSet {
+    #[topic]
+    pub payee_id: u32,
+    pub naira_bps: u32,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PayoutRecorded {
+    #[topic]
+    pub payout_id: u64,
+    pub ngn_out: i128,
+    pub gap_bps: i32,
+}
+
+#[contract]
+pub struct PaylineRegistry;
+
+fn config(env: &Env) -> Config {
+    env.storage()
+        .instance()
+        .get(&DataKey::Config)
+        .expect("constructor sets the config")
+}
+
+fn bump(env: &Env, key: &DataKey) {
+    let max = env.storage().max_ttl();
+    env.storage().persistent().extend_ttl(key, max / 2, max);
+}
+
+fn bump_instance(env: &Env) {
+    let max = env.storage().max_ttl();
+    env.storage().instance().extend_ttl(max / 2, max);
+}
+
+fn load_payee(env: &Env, payee_id: u32) -> Result<Payee, Error> {
+    env.storage()
+        .persistent()
+        .get(&DataKey::Payee(payee_id))
+        .ok_or(Error::PayeeNotFound)
+}
+
+fn save_payee(env: &Env, payee: &Payee) {
+    let key = DataKey::Payee(payee.id);
+    env.storage().persistent().set(&key, payee);
+    bump(env, &key);
+}
+
+fn load_destination(env: &Env, payee_id: u32) -> Result<Destination, Error> {
+    env.storage()
+        .persistent()
+        .get(&DataKey::Destination(payee_id))
+        .ok_or(Error::PayeeNotAccepted)
+}
+
+fn save_destination(env: &Env, payee_id: u32, destination: &Destination) {
+    let key = DataKey::Destination(payee_id);
+    env.storage().persistent().set(&key, destination);
+    bump(env, &key);
+    DestinationSet {
+        payee_id,
+        naira_bps: destination.naira_bps,
+    }
+    .publish(env);
+}
+
+fn receipt_key(source: &ReceiptSource) -> DataKey {
+    match source {
+        ReceiptSource::Payroll(run_id, payee_id) => DataKey::PayrollReceipt(*run_id, *payee_id),
+        ReceiptSource::Payout(payout_id) => DataKey::PayoutReceipt(*payout_id),
+    }
+}
+
+fn check_destination(destination: &Destination) -> Result<(), Error> {
+    math::check_bps(destination.naira_bps).map(|_| ())
+}
+
+fn add(a: i128, b: i128) -> Result<i128, Error> {
+    a.checked_add(b).ok_or(Error::Overflow)
+}
+
+#[contractimpl]
+impl PaylineRegistry {
+    #[allow(clippy::too_many_arguments)]
+    pub fn __constructor(
+        env: Env,
+        admin: Address,
+        treasury: Address,
+        token: Address,
+        anchor: Address,
+        settler: Address,
+        fee_to: Address,
+        fee_bps: u32,
+    ) -> Result<(), Error> {
+        math::check_bps(fee_bps)?;
+        let config = Config {
+            admin,
+            treasury,
+            token,
+            anchor,
+            settler,
+            fee_to,
+            fee_bps,
+        };
+        env.storage().instance().set(&DataKey::Config, &config);
+        env.storage().instance().set(&DataKey::NextPayeeId, &1u32);
+        bump_instance(&env);
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------- payees
+
+    /// Admin invites a payee. The payee is inactive until its owner accepts
+    /// with a destination, so nobody is added against their will.
+    pub fn invite_payee(
+        env: Env,
+        owner: Address,
+        kind: PayeeKind,
+        agent: Option<Address>,
+    ) -> Result<u32, Error> {
+        config(&env).admin.require_auth();
+        match (kind, &agent) {
+            (PayeeKind::Agent, Some(agent)) if *agent != owner => {}
+            (PayeeKind::Human, None) => {}
+            _ => return Err(Error::InvalidPayee),
+        }
+        let id: u32 = env
+            .storage()
+            .instance()
+            .get(&DataKey::NextPayeeId)
+            .unwrap_or(1);
+        env.storage().instance().set(
+            &DataKey::NextPayeeId,
+            &id.checked_add(1).ok_or(Error::Overflow)?,
+        );
+        bump_instance(&env);
+        save_payee(
+            &env,
+            &Payee {
+                id,
+                owner,
+                kind,
+                agent,
+                accepted: false,
+                active: false,
+            },
+        );
+        Ok(id)
+    }
+
+    /// The owner accepts an invite by choosing a destination.
+    pub fn accept_invite(env: Env, payee_id: u32, destination: Destination) -> Result<(), Error> {
+        let mut payee = load_payee(&env, payee_id)?;
+        payee.owner.require_auth();
+        if payee.accepted {
+            return Err(Error::AlreadyAccepted);
+        }
+        check_destination(&destination)?;
+        save_destination(&env, payee_id, &destination);
+        payee.accepted = true;
+        payee.active = true;
+        save_payee(&env, &payee);
+        Ok(())
+    }
+
+    /// Changes where a payee's money goes. Only the owner can call this.
+    pub fn set_destination(env: Env, payee_id: u32, destination: Destination) -> Result<(), Error> {
+        let payee = load_payee(&env, payee_id)?;
+        payee.owner.require_auth();
+        if !payee.accepted {
+            return Err(Error::PayeeNotAccepted);
+        }
+        if !payee.active {
+            return Err(Error::PayeeInactive);
+        }
+        check_destination(&destination)?;
+        save_destination(&env, payee_id, &destination);
+        Ok(())
+    }
+
+    /// Admin stops future pay to a payee. It cannot redirect anything.
+    pub fn remove_payee(env: Env, payee_id: u32) -> Result<(), Error> {
+        config(&env).admin.require_auth();
+        let mut payee = load_payee(&env, payee_id)?;
+        payee.active = false;
+        save_payee(&env, &payee);
+        Ok(())
+    }
+
+    // --------------------------------------------------------------- payroll
+
+    /// Pays one chunk (up to `MAX_LEGS` payees) of a payroll run from the
+    /// treasury and writes a receipt per payee, all in this call.
+    ///
+    /// USDC shares go to each payee's wallet; naira shares are summed into
+    /// one transfer to the anchor, which pays the banks; the fee goes to
+    /// `fee_to`. Returns the total USDC that left the treasury.
+    pub fn run_payroll(
+        env: Env,
+        run_id: u64,
+        chunk: u32,
+        legs: Vec<PayrollLeg>,
+        reference_rate: i128,
+        reference_date: u32,
+    ) -> Result<i128, Error> {
+        let cfg = config(&env);
+        cfg.treasury.require_auth();
+
+        let count = legs.len();
+        if count == 0 {
+            return Err(Error::EmptyRun);
+        }
+        if count > MAX_LEGS {
+            return Err(Error::TooManyLegs);
+        }
+        if reference_rate <= 0 {
+            return Err(Error::InvalidRate);
+        }
+        let run_key = DataKey::Run(run_id, chunk);
+        if env.storage().persistent().has(&run_key) {
+            return Err(Error::RunExists);
+        }
+
+        let usdc = token::Client::new(&env, &cfg.token);
+        let mut usdc_paid: i128 = 0;
+        let mut naira_total: i128 = 0;
+        let mut fee_total: i128 = 0;
+
+        for leg in legs.iter() {
+            let payee = load_payee(&env, leg.payee_id)?;
+            if !payee.active {
+                return Err(Error::PayeeInactive);
+            }
+            let destination = load_destination(&env, leg.payee_id)?;
+            if destination.naira_bps != leg.expected_naira_bps
+                || destination.bank_ref != leg.expected_bank_ref
+            {
+                return Err(Error::DestinationChanged);
+            }
+
+            let source = ReceiptSource::Payroll(run_id, leg.payee_id);
+            let key = receipt_key(&source);
+            if env.storage().persistent().has(&key) {
+                return Err(Error::DuplicatePayee);
+            }
+
+            let (naira_leg, usdc_leg) = math::split(leg.gross_usdc, destination.naira_bps)?;
+            let (executed_rate, gap_bps) = if naira_leg > 0 {
+                if leg.ngn_out <= 0 || leg.quote_id.is_empty() {
+                    return Err(Error::MissingQuote);
+                }
+                let rate = math::executed_rate(naira_leg, leg.ngn_out)?;
+                (rate, math::gap_bps(reference_rate, rate)?)
+            } else {
+                if leg.ngn_out != 0 {
+                    return Err(Error::InvalidAmount);
+                }
+                (0, 0)
+            };
+            let fee = math::fee(leg.gross_usdc, cfg.fee_bps)?;
+
+            if usdc_leg > 0 {
+                usdc.transfer(&cfg.treasury, &destination.usdc_wallet, &usdc_leg);
+            }
+            usdc_paid = add(usdc_paid, usdc_leg)?;
+            naira_total = add(naira_total, naira_leg)?;
+            fee_total = add(fee_total, fee)?;
+
+            env.storage().persistent().set(
+                &key,
+                &Receipt {
+                    source,
+                    usdc_wallet: Some(destination.usdc_wallet.clone()),
+                    bank_ref: if naira_leg > 0 {
+                        Some(destination.bank_ref.clone())
+                    } else {
+                        None
+                    },
+                    gross_usdc: leg.gross_usdc,
+                    usdc_leg,
+                    naira_leg_usdc: naira_leg,
+                    ngn_out: leg.ngn_out,
+                    executed_rate,
+                    reference_rate,
+                    reference_date,
+                    gap_bps,
+                    fee_usdc: fee,
+                    quote_id: leg.quote_id.clone(),
+                    status: if naira_leg > 0 {
+                        ReceiptStatus::Settled
+                    } else {
+                        ReceiptStatus::Paid
+                    },
+                    bank_reference: None,
+                    refund_tx: None,
+                    ledger: env.ledger().sequence(),
+                },
+            );
+            bump(&env, &key);
+        }
+
+        if naira_total > 0 {
+            usdc.transfer(&cfg.treasury, &cfg.anchor, &naira_total);
+        }
+        if fee_total > 0 {
+            usdc.transfer(&cfg.treasury, &cfg.fee_to, &fee_total);
+        }
+
+        env.storage().persistent().set(&run_key, &count);
+        bump(&env, &run_key);
+        RunSettled {
+            run_id,
+            chunk,
+            legs: count,
+            usdc_paid,
+            naira_leg_usdc: naira_total,
+            fee_usdc: fee_total,
+        }
+        .publish(&env);
+
+        add(add(usdc_paid, naira_total)?, fee_total)
+    }
+
+    // ---------------------------------------------------------- single payouts
+
+    /// Writes the receipt for a single payout once its USDC has settled.
+    pub fn record_payout(env: Env, record: PayoutRecord) -> Result<(), Error> {
+        config(&env).settler.require_auth();
+        if record.usdc_paid <= 0 || record.ngn_out <= 0 || record.fee_usdc < 0 {
+            return Err(Error::InvalidAmount);
+        }
+        if record.quote_id.is_empty() {
+            return Err(Error::MissingQuote);
+        }
+        let source = ReceiptSource::Payout(record.payout_id);
+        let key = receipt_key(&source);
+        if env.storage().persistent().has(&key) {
+            return Err(Error::PayoutExists);
+        }
+        let executed_rate = math::executed_rate(record.usdc_paid, record.ngn_out)?;
+        let gap_bps = math::gap_bps(record.reference_rate, executed_rate)?;
+        env.storage().persistent().set(
+            &key,
+            &Receipt {
+                source,
+                usdc_wallet: None,
+                bank_ref: Some(record.bank_ref),
+                gross_usdc: record.usdc_paid,
+                usdc_leg: 0,
+                naira_leg_usdc: record.usdc_paid,
+                ngn_out: record.ngn_out,
+                executed_rate,
+                reference_rate: record.reference_rate,
+                reference_date: record.reference_date,
+                gap_bps,
+                fee_usdc: record.fee_usdc,
+                quote_id: record.quote_id,
+                status: ReceiptStatus::Settled,
+                bank_reference: None,
+                refund_tx: None,
+                ledger: env.ledger().sequence(),
+            },
+        );
+        bump(&env, &key);
+        PayoutRecorded {
+            payout_id: record.payout_id,
+            ngn_out: record.ngn_out,
+            gap_bps,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    // ------------------------------------------------------------ bank outcome
+
+    /// Adds the bank's transfer reference. Only once, only from `Settled`.
+    pub fn mark_bank_paid(
+        env: Env,
+        source: ReceiptSource,
+        bank_reference: String,
+    ) -> Result<(), Error> {
+        config(&env).settler.require_auth();
+        if bank_reference.is_empty() {
+            return Err(Error::InvalidAmount);
+        }
+        let key = receipt_key(&source);
+        let mut receipt: Receipt = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .ok_or(Error::ReceiptNotFound)?;
+        if receipt.status != ReceiptStatus::Settled {
+            return Err(Error::ReceiptFinal);
+        }
+        receipt.status = ReceiptStatus::Paid;
+        receipt.bank_reference = Some(bank_reference);
+        env.storage().persistent().set(&key, &receipt);
+        bump(&env, &key);
+        Ok(())
+    }
+
+    /// Records that a failed bank transfer was refunded. Only once, only from `Settled`.
+    pub fn mark_refunded(
+        env: Env,
+        source: ReceiptSource,
+        refund_tx: BytesN<32>,
+    ) -> Result<(), Error> {
+        config(&env).settler.require_auth();
+        let key = receipt_key(&source);
+        let mut receipt: Receipt = env
+            .storage()
+            .persistent()
+            .get(&key)
+            .ok_or(Error::ReceiptNotFound)?;
+        if receipt.status != ReceiptStatus::Settled {
+            return Err(Error::ReceiptFinal);
+        }
+        receipt.status = ReceiptStatus::Refunded;
+        receipt.refund_tx = Some(refund_tx);
+        env.storage().persistent().set(&key, &receipt);
+        bump(&env, &key);
+        Ok(())
+    }
+
+    // ----------------------------------------------------------------- reads
+
+    pub fn config(env: Env) -> Config {
+        config(&env)
+    }
+
+    pub fn payee(env: Env, payee_id: u32) -> Result<Payee, Error> {
+        load_payee(&env, payee_id)
+    }
+
+    pub fn destination(env: Env, payee_id: u32) -> Result<Destination, Error> {
+        load_destination(&env, payee_id)
+    }
+
+    pub fn receipt(env: Env, source: ReceiptSource) -> Result<Receipt, Error> {
+        env.storage()
+            .persistent()
+            .get(&receipt_key(&source))
+            .ok_or(Error::ReceiptNotFound)
+    }
+
+    /// Number of legs settled in a run chunk, or none if it has not run.
+    pub fn run(env: Env, run_id: u64, chunk: u32) -> Option<u32> {
+        env.storage().persistent().get(&DataKey::Run(run_id, chunk))
+    }
+}
+
+#[cfg(test)]
+mod test;

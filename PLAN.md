@@ -43,10 +43,12 @@ Consequences for the contract:
 - Naira legs are summed into **one** transfer to the anchor per call.
 - Production calls are capped at **50 payees** for headroom; larger payrolls use several calls under one run id.
 
-### Step 1: Contract and tests (15-17 Dec), Must
-- [ ] `payline_registry`: `init`, `add_payee`, `set_destination`, `remove_payee`, `run_payroll` (max 50 payees per call, one `run` event), `record_payout` (receipt for single payouts), `mark_bank_paid`, getters
-- [ ] Tests: owner-only destinations; admin and agent keys refused; splits must total 10000; receipts append-only; repeated run id and payout id refused; change during an open run applies next run
-- [ ] Deploy to testnet; contract ID in README
+### Step 1: Contract and tests (15-17 Dec), Must · **done 15 Dec**
+- [x] `payline_registry`: `invite_payee`, `accept_invite`, `set_destination`, `remove_payee`, `run_payroll` (max 50 legs, one event), `record_payout`, `mark_bank_paid`, `mark_refunded`, reads
+- [x] 13 contract tests + 2 math tests: owner-only destinations (admin, treasury, stranger and agent key refused); stale previews refused; splits validated; receipts append-only; runs, payees and payouts paid once; treasury signature required; settler-only records
+- [x] Deployed to testnet: [`CBNM2GO7XL2QZQUQRPIXTKCWBGCJO2O7G45O4EGGU76Q2TFDXFN5HUDP`](https://stellar.expert/explorer/testnet/contract/CBNM2GO7XL2QZQUQRPIXTKCWBGCJO2O7G45O4EGGU76Q2TFDXFN5HUDP)
+- [x] `pnpm smoke:registry` on testnet: invite, accept, payroll with the live CBN rate, refused redirect ([payroll tx](https://stellar.expert/explorer/testnet/tx/34bd8c3eafe72752679d467a16e79cbfa32950d33fd54651096316a7e74a05f9))
+- [x] `bankRef()` (HMAC) and `fetchCbnUsdRate()` in `packages/shared` (26 tests)
 
 ### Step 2: Sandbox anchor and bank rail (17-19 Dec), Must
 - [ ] SEP-10, SEP-38 `GET /prices`, `POST /quote`, `GET /quote/:id`

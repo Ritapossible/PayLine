@@ -64,12 +64,13 @@ Payline lets businesses, individuals, developers and AI agents pay any Nigerian 
 - **Only a payee's owner can change where their money goes** (`require_auth` on the owner).
 - For a human, the owner is the person. For an agent, the owner is its human or company; **the agent's own key cannot redirect its earnings.**
 - The employer can add, remove and set amounts, but has **no function that changes a destination**.
-- A destination change during an open run applies from the next run.
+- A payroll leg carries the destination the employer previewed (`expected_naira_bps`, `expected_bank_ref`); if the owner changed it since, the call fails with `DestinationChanged` and the engine re-previews.
+- Payees are invited by the admin and become active only when the owner accepts with a destination.
 - Splits must total exactly 10000 bps.
-- Only a **hash** of the bank account is on-chain. The readable account number stays in the anchor's database.
+- Only an **HMAC** of the bank account is on-chain (`BANK_REF_SECRET`, server-held). A plain SHA-256 of a 10-digit NUBAN can be brute-forced. The readable account number stays in the anchor's database.
 
 ### Rate receipt
-- Reference rate: the **CBN's published US dollar rate** for the day. Store the rate, its publication date, the source URL and a hash of the fetched page. Weekends and holidays use the latest published rate, and the receipt says which date it used.
+- Reference rate: the **CBN US dollar central rate** from the CBN's public API `https://www.cbn.gov.ng/api/GetAllExchangeRates` (`currency: "US DOLLAR"`, `centralrate`, `ratedate`). 14 Dec 2026: ₦1,397.0317. Store the rate, its date, the source URL and a SHA-256 of the response body (`fetchCbnUsdRate` in `packages/shared`). Weekends and holidays use the latest published rate, and the receipt says which date it used.
 - `gap_bps = (reference_rate - executed_rate) / reference_rate * 10000`. A positive gap means the payee got fewer naira than the reference.
 - **The fee is never inside the rate.** It is a separate USDC amount on its own line.
 - Receipts are **append-only**. Nobody can edit or delete them, including us.
@@ -81,7 +82,10 @@ Payline lets businesses, individuals, developers and AI agents pay any Nigerian 
 - **Name check:** Paystack resolve-account. Test-mode limits get checked on day 1.
 - **Testnet USDC:** Circle's testnet USDC on Stellar (issuer `GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5`). `pnpm setup:testnet` buys it with friendbot XLM on the testnet DEX.
 - **Failed bank payout:** USDC returns to the **payee's own wallet**, never to the employer.
-- **Mainnet path (README only):** a licensed anchor that speaks SEP-38 and SEP-24 or SEP-31, or a naira stablecoin on Stellar. NGNC (Link) and cNGN are candidates, **unverified** for Stellar availability and liquidity.
+- **How 10kobo pays banks (checked 15 Dec in their backend code):** not Paystack. They use **Switch** (onswitch.xyz) for USDC to naira payouts, naira to USDC and account lookup, and Payscribe for airtime and data. Switch returns a one-time deposit address; the partner pays the bank itself, so 10kobo never holds naira. **Switch does not support Stellar** (USDC on Base, Arbitrum, Solana, Polygon and others; cNGN on Base and BNB Chain), and its sandbox needs a sales call.
+- **Our sandbox anchor copies Switch's shape:** a deposit address per payout (our muxed `M...` address), USDC in, then the partner pays the bank. A mainnet partner then slots in behind the same `BankRail` interface without API changes.
+- **Paystack is for the testnet demo only.** On mainnet, Paystack transfers would mean holding a prefunded naira balance (custody), so mainnet uses an off-ramp partner instead.
+- **Mainnet path (README only):** a licensed anchor that speaks SEP-38 and SEP-24 or SEP-31, or a naira stablecoin on Stellar. NGNC (Link) and cNGN are candidates, **unverified** for Stellar availability and liquidity. Also: Switch reached by moving USDC from Stellar to Base with CCTP. Ask Switch whether Stellar support is planned.
 
 ### Agents
 - **Payers:** `POST /v1/payouts` with `{ bank_code, account_number, amount_ngn, reference }`. The first call returns 402 with the USDC amount, pay-to address, quote id, expiry and the resolved account name. The agent signs, retries with `X-PAYMENT`, the facilitator settles, and only then does the anchor pay the bank.

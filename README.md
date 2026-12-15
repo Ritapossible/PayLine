@@ -55,8 +55,8 @@ cd contracts && cargo test
 
 | Item | Value |
 |---|---|
-| `payline_registry` contract ID (testnet) | to be added |
-| Example payroll run tx | to be added |
+| `payline_registry` contract ID (testnet) | [`CBNM2GO7XL2QZQUQRPIXTKCWBGCJO2O7G45O4EGGU76Q2TFDXFN5HUDP`](https://stellar.expert/explorer/testnet/contract/CBNM2GO7XL2QZQUQRPIXTKCWBGCJO2O7G45O4EGGU76Q2TFDXFN5HUDP) |
+| Example payroll run tx (live CBN rate on the receipt) | [`34bd8c3eafe7...`](https://stellar.expert/explorer/testnet/tx/34bd8c3eafe72752679d467a16e79cbfa32950d33fd54651096316a7e74a05f9) |
 | Example agent payout tx | to be added |
 | Payees per payroll call (measured 14 Dec 2026) | 66 on testnet; we cap production calls at 50 ([details](deploy/bench-run-limit.json)) |
 
@@ -67,9 +67,9 @@ cd contracts && cargo test
 | Stellar settlement and receipts | Live on Stellar testnet |
 | Naira quotes | Our sandbox anchor, built to the SEP-38 spec |
 | Bank payouts and name check | Paystack test mode: no real money moves |
-| CBN reference rate | Read from the CBN's published rates |
+| CBN reference rate | Read live from the CBN's public rates API (`/api/GetAllExchangeRates`, US dollar central rate) |
 
-**About the reference rate:** the contract records the CBN rate that Payline supplies, with its date and a hash of the page we read. Anyone can re-fetch the CBN page for that date and compare the hash.
+**About the reference rate:** the contract records the CBN rate that Payline supplies and its date, and Payline keeps a SHA-256 of the exact CBN response it read. Anyone can query the CBN API for that date and compare.
 
 ## How it works
 
@@ -91,13 +91,13 @@ Bulk payouts and crypto payroll already exist (Stellar Disbursement Platform, To
 3. Only a payee's owner can change their destination (`require_auth` in the contract).
 4. No admin function can redirect pay.
 5. Receipts are append-only.
-6. Only a hash of each bank account is on-chain.
+6. Only an HMAC of each bank account is on-chain (a plain hash of a 10-digit number could be brute-forced).
 7. Agent caps and idempotency are checked in code, never in a prompt.
 8. Failed bank payouts refund the payee's own wallet, never the employer.
 
 ## Regulation and the mainnet path
 
-This is a testnet prototype. A mainnet version needs licensed partners for naira payouts (a SEP-38 anchor, or a naira stablecoin on Stellar) and KYC/AML for every user. It must also follow the SEC Nigeria and CBN rules on digital assets and stablecoins. Nigeria's Labour Act expects wages in legal tender, so the default split for Nigerian employees is naira-first.
+This is a testnet prototype. Paystack test mode stands in for the bank leg. A mainnet version replaces it with a licensed off-ramp partner that takes USDC and pays the bank itself (a SEP-38 anchor, a naira stablecoin on Stellar, or a partner such as Switch reached through CCTP), so Payline never holds naira. It also needs KYC/AML for every user. It must also follow the SEC Nigeria and CBN rules on digital assets and stablecoins. Nigeria's Labour Act expects wages in legal tender, so the default split for Nigerian employees is naira-first.
 
 ## License
 
