@@ -114,6 +114,15 @@ Payline lets businesses, individuals, developers and AI agents pay any Nigerian 
 - Payee wallets are contract addresses (C...), so they hold USDC without trustlines.
 - **Payline has its own keys, accounts and contracts.** Nothing is shared with CarePurse.
 
+### Payout API (decided 15 Dec)
+- **The API is an ordinary client of the anchor.** It signs in with SEP-10 using its own key (`API_ANCHOR_CLIENT_SECRET`, holds no money), finds the anchor's signing key in its `stellar.toml` (SEP-1), asks for a SEP-38 quote and creates the payout. It never reads the anchor's database, so a licensed anchor can replace ours.
+- **Its own records:** quotes and payouts per organization in schema `api`, with the anchor's ids. Another organization's quote or payout answers 404.
+- **Idempotency:** `(organization, reference)` returns the same payout; a different request with a used reference is `reference_used`. The anchor sees `pl:` + 40 hex of SHA-256(organization, reference), never the customer's reference, so a retry after a crash reaches the same anchor payout.
+- **Statuses:** the anchor's nine, all public (`funded` and `refunding` included: hiding them made a deposit that had arrived look unpaid). Reading a payout refreshes it until it is final; a worker (one at a time, advisory lock) syncs open payouts every few seconds. A slow anchor never hides a payout: the last known state is returned.
+- **Events** are written in the same transaction as the change (outbox), ordered by a sequence. `payout.settled` comes from the receipt appearing, not from seeing the `settled` status, because the anchor can pass through it between two reads (it did on testnet).
+- **Nomba test accounts:** `0000000201` returns code 201 with no transaction id ("rely on web hook"); the payout honestly stays `paying_bank` / `PENDING_BILLING`. Ordinary account numbers get an `API-TRANSFER-...` id. Smoke tests use an ordinary number for the paid path.
+- Unknown request fields are refused; CSV exports defuse spreadsheet formulas.
+
 ### Sign-in (decided 15 Dec)
 - **Two ways in, one account.** People new to crypto sign in with **Privy** (email or Google, no seed phrase), the same pattern as CarePurse. People with a Stellar wallet sign in with **SEP-10** (sign a challenge). The passkey smart-wallet plan (`smart-account-kit`) stays: it is how a signed-in employer approves money, not how they log in.
 - Each sign-in method is an **identity** (`privy` + `did:privy:...`, or `stellar` + `G...`). A user can link one of each: send the other method's token while signed in (`POST /v1/me/sign-in-methods`). An identity that already belongs to another account is refused (409), never moved or merged.

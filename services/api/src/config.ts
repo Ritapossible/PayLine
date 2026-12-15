@@ -15,6 +15,12 @@ export interface ApiConfig {
   /** Payline's own Privy app id; email and Google sign-in are off without it. */
   readonly privyAppId?: string;
   readonly corsOrigins: readonly string[];
+  /** The anchor that quotes and pays naira (ours on testnet), and the API's key for signing in to it. */
+  readonly anchorUrl: string;
+  readonly anchorClientKey: Keypair;
+  readonly contractId: string;
+  readonly usdcIssuer: string;
+  readonly syncIntervalMs: number;
 }
 
 export class ConfigError extends Error {
@@ -66,6 +72,18 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
       return o;
     });
 
+  const anchorClient = required(env, "API_ANCHOR_CLIENT_SECRET");
+  if (!StrKey.isValidEd25519SecretSeed(anchorClient)) throw new ConfigError("API_ANCHOR_CLIENT_SECRET is not a Stellar secret key");
+  const anchorUrl = (env["ANCHOR_URL"]?.trim() || "http://localhost:8787").replace(/\/+$/, "");
+  url("ANCHOR_URL", anchorUrl);
+  const contractId = required(env, "PAYLINE_CONTRACT_ID");
+  if (!StrKey.isValidContract(contractId)) throw new ConfigError("PAYLINE_CONTRACT_ID is not a contract address");
+  const usdcIssuer = required(env, "USDC_ISSUER");
+  if (!StrKey.isValidEd25519PublicKey(usdcIssuer)) throw new ConfigError("USDC_ISSUER is not a G... address");
+  const syncRaw = env["API_SYNC_MS"]?.trim() || "3000";
+  const syncIntervalMs = Number(syncRaw);
+  if (!Number.isInteger(syncIntervalMs) || syncIntervalMs < 500 || syncIntervalMs > 60_000) throw new ConfigError("API_SYNC_MS must be 500 to 60000");
+
   const privyAppId = env["PRIVY_APP_ID"]?.trim();
   const config: ApiConfig = {
     databaseUrl: required(env, "DATABASE_URL"),
@@ -75,6 +93,11 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     sep10SigningKey: Keypair.fromSecret(signing),
     sessionSecret,
     corsOrigins,
+    anchorUrl,
+    anchorClientKey: Keypair.fromSecret(anchorClient),
+    contractId,
+    usdcIssuer,
+    syncIntervalMs,
   };
   return privyAppId ? { ...config, privyAppId } : config;
 }

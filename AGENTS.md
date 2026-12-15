@@ -35,7 +35,7 @@ pnpm bench:limit             # optional: re-measures payees per call on testnet
 | `services/anchor` | Sandbox anchor: quotes, deposits, settler (`pnpm anchor`, `pnpm smoke:anchor`) |
 | `packages/stellar` | Testnet network, contract helpers and SEP-10, shared by scripts and services |
 | `packages/db` | Postgres helpers: one schema per service, migrations |
-| `services/api` | Payline API: Privy or Stellar sign-in, organizations, API keys (`pnpm api`, `pnpm smoke:api`) |
+| `services/api` | Payline API: Privy or Stellar sign-in, API keys, banks, quotes, payouts (`pnpm api`, `pnpm smoke:api`, `pnpm smoke:payouts`) |
 | `packages/bank-rail` | Bank payouts behind one interface (Nomba sandbox) |
 | `packages/shared` | Money, split and rate/gap math (integer only) |
 | `contracts/payroll_bench` | Benchmark contract used to size `run_payroll` |

@@ -59,11 +59,12 @@ Consequences for the contract:
 - [x] Settle: deposit seen, receipt via `record_payout`, bank transfer, `mark_bank_paid` once the provider confirms; refunds to `refund_to` with `mark_refunded` (done 15 Dec). `pnpm smoke:anchor` passes live: [paid path deposit](https://stellar.expert/explorer/testnet/tx/789809bc588546903c43a85b52f8473fe0def664f23b9ef08d78ff21d106890a), [receipt](https://stellar.expert/explorer/testnet/tx/042a5e6b5f423e426797683e57f9f6878cd6b4651f70d868cc0cfb0280788b38), [bank-refused refund](https://stellar.expert/explorer/testnet/tx/e8821d1b22ca389f4297b6567f777b78cd5f5798299bfc167fa86d6cb8197b42), [short deposit returned](https://stellar.expert/explorer/testnet/tx/09c2873cc2cbf3a96bf2ec5c20e1bf4685e56427dd59cea7624ff3b00502731f)
 
 ### Step 3: Payout API (20-21 Dec), Must
-- [ ] `services/api` (Fastify + Postgres): banks, resolve, quotes, payouts, list, CSV, receipts
+- [x] `services/api` (Fastify + Postgres): banks, resolve, quotes, payouts, list, CSV (done 15 Dec; `pnpm smoke:payouts` passes live: [deposit](https://stellar.expert/explorer/testnet/tx/81e9c3cd5ace446d002b9cba87767a52a40f67c2aa3b69f895a4d62d59e1387e), [receipt](https://stellar.expert/explorer/testnet/tx/28df3a8cc2302783297c201ddd8cdacfaae194184399752c96ce883b1d0466dc), [refund](https://stellar.expert/explorer/testnet/tx/a890ead90d8cfd1b5af46c545dbfc597ade26f2631be9b7a2b2a7b75ea7f2dd8))
+- [ ] Receipts endpoint with the on-chain proof
 - [x] Sign-in: Privy (email or Google) for people new to crypto and Stellar SEP-10, linked to one account; organizations (done 15 Dec, `pnpm smoke:api` passes live)
 - [x] Self-serve API keys (hashed at rest, `pl_test_` prefix, shown once, revocable) (done 15 Dec)
-- [ ] Idempotent `reference`
-- [ ] Payout state machine with the statuses in `API.md`
+- [x] Idempotent `reference`, also across a crash between the anchor and our database (done 15 Dec)
+- [x] Payout statuses from `API.md`, synced from the anchor, with an event outbox for webhooks (done 15 Dec)
 - [ ] Signed webhooks with retries
 - [ ] `openapi.yaml` kept in sync and checked in CI
 

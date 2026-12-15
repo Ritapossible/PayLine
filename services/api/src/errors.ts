@@ -5,9 +5,17 @@ export const ERROR_STATUS = {
   invalid_key: 401,
   forbidden: 403,
   not_found: 404,
+  quote_expired: 410,
   identity_in_use: 409,
   identity_conflict: 409,
+  quote_used: 409,
+  reference_used: 409,
+  account_not_found: 422,
+  invalid_amount: 422,
   too_many_keys: 422,
+  upstream_error: 502,
+  bank_unavailable: 503,
+  anchor_unavailable: 503,
   sign_in_unavailable: 503,
 } as const;
 

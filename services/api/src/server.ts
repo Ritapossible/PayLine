@@ -5,6 +5,7 @@ import type { Authenticator } from "./auth.js";
 import type { Db } from "./db.js";
 import { ApiError } from "./errors.js";
 import { createKey, listKeys, revokeKey, type ApiKey } from "./keys.js";
+import { registerPayoutRoutes, type PayoutRoutesOptions } from "./routes-payouts.js";
 
 export interface ServerOptions {
   readonly db: Db;
@@ -17,6 +18,8 @@ export interface ServerOptions {
   readonly baseUrl: string;
   /** Browser origins allowed to call the API (the dashboard). */
   readonly corsOrigins: readonly string[];
+  /** Banks, quotes and payouts; left out in tests that only cover accounts. */
+  readonly payouts?: Omit<PayoutRoutesOptions, "auth">;
   readonly logger?: boolean;
 }
 
@@ -150,6 +153,8 @@ export function buildServer(o: ServerOptions): FastifyInstance {
   app.delete<{ Params: { id: string } }>("/v1/api-keys/:id", async (request) =>
     keyBody(await revokeKey(o.db, await o.auth.session(request.headers.authorization), request.params.id)),
   );
+
+  if (o.payouts) registerPayoutRoutes(app, { ...o.payouts, auth: o.auth });
 
   return app;
 }

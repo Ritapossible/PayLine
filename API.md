@@ -44,10 +44,12 @@ One naira payment to one bank account, created from a quote.
 | Status | Meaning |
 |---|---|
 | `awaiting_funds` | Created. Waiting for the deposit (deposit mode) or the treasury signature (balance mode) |
+| `funded` | The exact USDC arrived; the on-chain receipt is being written |
 | `settled` | USDC settled on Stellar; receipt written on-chain |
 | `paying_bank` | The bank transfer is in progress |
 | `paid` | The bank confirmed; `bank_reference` is set |
 | `expired` | Funds did not arrive before `funds_deadline`; nothing moved |
+| `refunding` | The bank refused; the USDC is on its way back to `refund_to` |
 | `refunded` | The bank payout failed; USDC went back to `refund_to` |
 | `needs_support` | Something unexpected happened; do not pay again |
 
@@ -59,12 +61,17 @@ One naira payment to one bank account, created from a quote.
   "reference": "invoice-2291",
   "amount_ngn": "50000.00",
   "total_usdc": "31.7984111",
-  "funding": { "mode": "deposit", "deposit_address": "MBHT4F...AAAAAAAAAAAAE", "funds_deadline": "2026-12-15T10:05:00Z" },
+  "funding": { "mode": "deposit", "deposit_address": "MBHT4F...AAAAAAAAAAAAE", "asset": "USDC", "amount": "31.7984111", "funds_deadline": "2026-12-15T10:05:00Z" },
   "refund_to": "GB...",
   "stellar_tx": "8d0ac319...",
-  "receipt": { "contract_id": "C...", "receipt_id": 4182, "url": "https://payline.dev/r/po_01JF..." },
-  "bank_reference": "TRF_2x8...",
-  "created_at": "2026-12-15T10:00:12Z"
+  "receipt": { "contract_id": "C...", "tx": "28df3a8c...", "url": "https://stellar.expert/explorer/testnet/tx/28df3a8c..." },
+  "refund_tx": null,
+  "bank_reference": "API-TRANSFER-613BB-...",
+  "bank_transfer_id": "API-TRANSFER-613BB-...",
+  "failure": null,
+  "settlement": "Live Stellar Testnet settlement · sandbox bank payout",
+  "created_at": "2026-12-15T10:00:12Z",
+  "updated_at": "2026-12-15T10:01:40Z"
 }
 ```
 
@@ -87,11 +94,12 @@ A person or agent registered to an employer. The payee's owner sets the split an
 |---|---|
 | `GET /v1/banks` | Nigerian banks and their codes |
 | `POST /v1/bank-accounts/resolve` | `{ bank_code, account_number }` to `{ account_name }` |
-| `POST /v1/quotes` | `{ amount_ngn, bank_code, account_number }` to a Quote |
-| `POST /v1/payouts` | `{ quote_id, reference, funding_mode, refund_to? }` to a Payout |
-| `GET /v1/payouts/{id}` | One payout |
-| `GET /v1/payouts?status=&cursor=` | List payouts for this key |
-| `GET /v1/payouts.csv` | Export for accountants |
+| `POST /v1/quotes` | `{ amount_ngn, bank_code, account_number }` to a Quote (`amount_ngn` is a string, up to 2 decimals) |
+| `GET /v1/quotes/{id}` | One quote |
+| `POST /v1/payouts` | `{ quote_id, reference, funding_mode?, refund_to? }` to a Payout: 201 when created, 200 for a repeat of the same request. `funding_mode` is `deposit` until balance mode ships with the dashboard |
+| `GET /v1/payouts/{id}` | One payout, read fresh from the anchor until it is final |
+| `GET /v1/payouts?status=&cursor=&limit=` | Payouts of the organization, newest first; `next_cursor` for the next page (limit 1 to 100, default 25) |
+| `GET /v1/payouts.csv?from=&to=` | Export for accountants: whole UTC days, `to` inclusive, default the last 31 days, at most 366 days. Fields that a spreadsheet would read as a formula are prefixed with `'` |
 | `POST /v1/payroll-runs` | `{ run_id, lines: [{ payee_id, gross_usdc }] }` to a preview with quotes |
 | `POST /v1/payroll-runs/{id}/submit` | Signs and settles (balance mode) |
 | `GET /v1/payroll-runs/{id}` | Run status with every payout |
@@ -118,12 +126,12 @@ Dashboard calls send `Authorization: Bearer <Privy access token or Stellar sign-
 ## Idempotency, errors and limits
 
 - `POST /v1/payouts` requires `reference`; the same key and reference always returns the same payout. Other POSTs accept an `Idempotency-Key` header.
-- Errors are `{ "code": "...", "message": "..." }` with these codes: `invalid_request` (400), `unauthorized` (401), `invalid_key` (401), `forbidden` (403), `not_found` (404), `identity_in_use` (409), `identity_conflict` (409), `too_many_keys` (422), `sign_in_unavailable` (503), `account_not_found` (422), `below_minimum` (422), `over_payment_limit` (422), `over_daily_limit` (422), `quote_expired` (410), `reference_used` (409), `insufficient_allowance` (422, balance mode), `bank_unavailable` (503), `rate_limited` (429).
+- Errors are `{ "code": "...", "message": "..." }` with these codes: `invalid_request` (400), `unauthorized` (401), `invalid_key` (401), `forbidden` (403), `not_found` (404), `quote_expired` (410), `reference_used` (409), `quote_used` (409), `identity_in_use` (409), `identity_conflict` (409), `account_not_found` (422), `invalid_amount` (422, below the minimum or above the maximum; the message says which), `too_many_keys` (422), `over_payment_limit` (422), `over_daily_limit` (422), `insufficient_allowance` (422, balance mode), `rate_limited` (429), `upstream_error` (502), `bank_unavailable` (503), `anchor_unavailable` (503), `sign_in_unavailable` (503).
 - Testnet limits: ₦50,000 a payout and ₦100,000 a day for x402 (per wallet and per bank account); per-key daily limits for API keys, set by the owner.
 
 ## Webhooks
 
-Events: `payout.settled`, `payout.paid`, `payout.refunded`, `payout.expired`, `payout.needs_support`, `payroll_run.settled`.
+Events are written in the same database transaction as the change they report, in a strict order (`payout.settled` follows the on-chain receipt, so it is sent even if the payout moved on before we read it). Events: `payout.settled`, `payout.paid`, `payout.refunded`, `payout.expired`, `payout.needs_support`, `payroll_run.settled`.
 
 Each delivery is signed: `Payline-Signature: t=<unix>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">` with the endpoint secret, plus `Payline-Event-Id` for de-duplication. Reject signatures older than 5 minutes. Any 2xx acknowledges; failures retry with exponential backoff for 24 hours.
 

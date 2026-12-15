@@ -1,9 +1,13 @@
-import { Horizon, Networks } from "@stellar/stellar-sdk";
+import { Horizon, Networks, StrKey } from "@stellar/stellar-sdk";
+import { NombaRail } from "@payline/bank-rail";
 import { HORIZON_URL, Sep10, type ClaimChallenge } from "@payline/stellar";
 import type { FastifyInstance } from "fastify";
+import { AnchorClient } from "./anchor.js";
 import { Authenticator } from "./auth.js";
+import { Banks } from "./banks.js";
 import type { ApiConfig } from "./config.js";
 import { createDb, type Db } from "./db.js";
+import { PayoutService } from "./payouts.js";
 import { PrivyVerifier } from "./privy.js";
 import { buildServer } from "./server.js";
 
@@ -20,12 +24,28 @@ export function claimChallenge(db: Db): ClaimChallenge {
   };
 }
 
+/**
+ * Reads an anchor's stellar.toml (SEP-1) for the key that signs its SEP-10
+ * challenges and checks it runs on testnet.
+ */
+export async function discoverAnchor(baseUrl: string): Promise<{ signingKey: string; homeDomain: string }> {
+  const res = await fetch(`${baseUrl}/.well-known/stellar.toml`, { signal: AbortSignal.timeout(10_000) });
+  if (!res.ok) throw new Error(`anchor stellar.toml answered ${res.status}`);
+  const toml = await res.text();
+  const value = (key: string) => new RegExp(`^${key}\\s*=\\s*"([^"]*)"`, "m").exec(toml)?.[1];
+  const signingKey = value("SIGNING_KEY");
+  if (!signingKey || !StrKey.isValidEd25519PublicKey(signingKey)) throw new Error("anchor stellar.toml has no valid SIGNING_KEY");
+  if (value("NETWORK_PASSPHRASE") !== Networks.TESTNET) throw new Error("anchor is not on Stellar testnet");
+  return { signingKey, homeDomain: new URL(baseUrl).host };
+}
+
 export interface Runtime {
   readonly db: Db;
+  readonly payouts: PayoutService;
   http(logger: boolean): FastifyInstance;
 }
 
-export function createRuntime(config: ApiConfig): Runtime {
+export async function createRuntime(config: ApiConfig): Promise<Runtime> {
   const db = createDb(config.databaseUrl);
   const sep10 = new Sep10({
     claim: claimChallenge(db),
@@ -39,8 +59,22 @@ export function createRuntime(config: ApiConfig): Runtime {
   });
   const privy = config.privyAppId ? new PrivyVerifier({ appId: config.privyAppId }) : undefined;
   const auth = new Authenticator(privy ? { db, sep10, privy } : { db, sep10 });
+
+  const found = await discoverAnchor(config.anchorUrl);
+  const anchor = new AnchorClient({
+    baseUrl: config.anchorUrl,
+    key: config.anchorClientKey,
+    networkPassphrase: Networks.TESTNET,
+    anchorSigningKey: found.signingKey,
+    homeDomain: found.homeDomain,
+    usdcAsset: `stellar:USDC:${config.usdcIssuer}`,
+  });
+  const payouts = new PayoutService({ db, anchor });
+  const banks = new Banks(new NombaRail());
+
   return {
     db,
+    payouts,
     http: (logger) =>
       buildServer({
         db,
@@ -50,6 +84,7 @@ export function createRuntime(config: ApiConfig): Runtime {
         networkPassphrase: Networks.TESTNET,
         baseUrl: config.baseUrl,
         corsOrigins: config.corsOrigins,
+        payouts: { banks, payouts, contractId: config.contractId },
         logger,
       }),
   };

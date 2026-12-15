@@ -84,5 +84,20 @@
       "depositTx": "57983aa86e2a18f9fab109fbc6de865c71db0c55a2f26aeb04d7aa798a770019",
       "refundTx": "09c2873cc2cbf3a96bf2ec5c20e1bf4685e56427dd59cea7624ff3b00502731f"
     }
+  },
+  "api": {
+    "checkedAt": "2026-12-15T17:44:05.171Z",
+    "paid": {
+      "payout": "po_01M9XCTM6HE39EFZK23RX458T6",
+      "status": "paying_bank",
+      "depositTx": "81e9c3cd5ace446d002b9cba87767a52a40f67c2aa3b69f895a4d62d59e1387e",
+      "receiptTx": "28df3a8cc2302783297c201ddd8cdacfaae194184399752c96ce883b1d0466dc",
+      "bankTransferId": "API-TRANSFER-613BB-e185abf5-8ab1-4d33-adb3-738ccad5a46a"
+    },
+    "refused": {
+      "payout": "po_01M9XCV5CE6NNHJ8G07WZH1BZ7",
+      "depositTx": "957981f31fac6f4e33531ce6f301a9fc5a82782c33ac2384afb647ed28cf2935",
+      "refundTx": "a890ead90d8cfd1b5af46c545dbfc597ade26f2631be9b7a2b2a7b75ea7f2dd8"
+    }
   }
 }

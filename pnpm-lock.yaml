@@ -104,6 +104,9 @@ importers:
 
   services/api:
     dependencies:
+      '@payline/bank-rail':
+        specifier: workspace:*
+        version: link:../../packages/bank-rail
       '@payline/db':
         specifier: workspace:*
         version: link:../../packages/db

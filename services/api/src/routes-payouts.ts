@@ -1,0 +1,230 @@
+import { Readable } from "node:stream";
+import type { FastifyInstance } from "fastify";
+import { NGN_DECIMALS, USDC_DECIMALS, formatUnits, parseNgn } from "@payline/shared";
+import type { Authenticator, Principal } from "./auth.js";
+import type { Banks } from "./banks.js";
+import { ApiError } from "./errors.js";
+import { PAYOUT_STATUSES, type Actor, type Payout, type PayoutService, type PayoutStatus, type Quote } from "./payouts.js";
+
+export interface PayoutRoutesOptions {
+  readonly auth: Authenticator;
+  readonly banks: Banks;
+  readonly payouts: PayoutService;
+  /** The receipts contract on testnet, linked from every payout. */
+  readonly contractId: string;
+}
+
+const usdc = (units: bigint) => formatUnits(units, USDC_DECIMALS, USDC_DECIMALS);
+const ngn = (kobo: bigint) => formatUnits(kobo, NGN_DECIMALS, NGN_DECIMALS);
+const rate = (units: bigint) => formatUnits(units, 7, 7);
+const txUrl = (hash: string) => `https://stellar.expert/explorer/testnet/tx/${hash}`;
+
+export function quoteBody(q: Quote) {
+  return {
+    id: q.id,
+    amount_ngn: ngn(q.amountKobo),
+    pay_usdc: usdc(q.payUsdc),
+    fee_usdc: usdc(q.feeUsdc),
+    total_usdc: usdc(q.totalUsdc),
+    executed_rate: rate(q.executedRate),
+    reference_rate: rate(q.referenceRate),
+    reference_date: q.referenceDate,
+    gap_bps: q.gapBps,
+    bank: { code: q.bank.code, name: q.bank.name, account_number: q.bank.accountMasked, account_name: q.bank.accountName },
+    expires_at: q.expiresAt.toISOString(),
+    created_at: q.createdAt.toISOString(),
+  };
+}
+
+export function payoutBody(p: Payout, contractId: string) {
+  return {
+    id: p.id,
+    status: p.status,
+    quote_id: p.quoteId,
+    reference: p.reference,
+    amount_ngn: ngn(p.amountKobo),
+    total_usdc: usdc(p.totalUsdc),
+    funding: {
+      mode: p.fundingMode,
+      deposit_address: p.depositAddress,
+      asset: "USDC",
+      amount: usdc(p.totalUsdc),
+      funds_deadline: p.fundsDeadline.toISOString(),
+    },
+    refund_to: p.refundTo,
+    stellar_tx: p.depositTx,
+    receipt: p.receiptTx ? { contract_id: contractId, tx: p.receiptTx, url: txUrl(p.receiptTx) } : null,
+    refund_tx: p.refundTx,
+    bank_reference: p.bankReference,
+    bank_transfer_id: p.bankTransferId,
+    failure: p.failure,
+    settlement: "Live Stellar Testnet settlement · sandbox bank payout",
+    created_at: p.createdAt.toISOString(),
+    updated_at: p.updatedAt.toISOString(),
+  };
+}
+
+const actorOf = (p: Principal): Actor => (p.kind === "key" ? { organizationId: p.organizationId, keyId: p.keyId } : { organizationId: p.organizationId, userId: p.userId });
+
+const BANK_CODE = { type: "string", pattern: "^[0-9]{3,6}$" } as const;
+const ACCOUNT_NUMBER = { type: "string", pattern: "^[0-9]{10}$" } as const;
+
+// ---- CSV ----
+const CSV_COLUMNS = [
+  "payout_id", "created_at", "reference", "status", "amount_ngn", "pay_usdc", "fee_usdc", "total_usdc", "executed_rate",
+  "reference_rate", "reference_date", "gap_bps", "bank_name", "bank_code", "account_number", "account_name", "deposit_tx",
+  "receipt_tx", "refund_tx", "bank_reference", "network",
+] as const;
+
+/** One CSV field: quoted when needed, and never read as a formula by a spreadsheet. */
+export function csvField(value: string | number | null): string {
+  let text = value === null ? "" : String(value);
+  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+const DAY_MS = 86_400_000;
+
+export function registerPayoutRoutes(app: FastifyInstance, o: PayoutRoutesOptions): void {
+  const principal = (authorization: string | undefined) => o.auth.principal(authorization);
+
+  app.get("/v1/banks", async () => ({ data: (await o.banks.list()).map((b) => ({ code: b.code, name: b.name })) }));
+
+  app.post<{ Body: { bank_code: string; account_number: string } }>(
+    "/v1/bank-accounts/resolve",
+    {
+      schema: {
+        body: { type: "object", required: ["bank_code", "account_number"], additionalProperties: false, properties: { bank_code: BANK_CODE, account_number: ACCOUNT_NUMBER } },
+      },
+    },
+    async (request) => {
+      await principal(request.headers.authorization);
+      const r = await o.banks.resolve(request.body.bank_code, request.body.account_number);
+      return { bank_code: r.bankCode, bank_name: r.bankName, account_number: r.accountNumber, account_name: r.accountName };
+    },
+  );
+
+  app.post<{ Body: { amount_ngn: string; bank_code: string; account_number: string } }>(
+    "/v1/quotes",
+    {
+      schema: {
+        body: {
+          type: "object",
+          required: ["amount_ngn", "bank_code", "account_number"],
+          additionalProperties: false,
+          properties: { amount_ngn: { type: "string", pattern: "^[0-9]{1,10}(\\.[0-9]{1,2})?$" }, bank_code: BANK_CODE, account_number: ACCOUNT_NUMBER },
+        },
+      },
+    },
+    async (request, reply) => {
+      const who = await principal(request.headers.authorization);
+      const b = request.body;
+      const quote = await o.payouts.createQuote(who.organizationId, { amountKobo: parseNgn(b.amount_ngn), bankCode: b.bank_code, accountNumber: b.account_number });
+      return reply.status(201).send(quoteBody(quote));
+    },
+  );
+
+  app.get<{ Params: { id: string } }>("/v1/quotes/:id", async (request) => {
+    const who = await principal(request.headers.authorization);
+    return quoteBody(await o.payouts.getQuote(who.organizationId, request.params.id));
+  });
+
+  app.post<{ Body: { quote_id: string; reference: string; funding_mode?: "deposit"; refund_to?: string } }>(
+    "/v1/payouts",
+    {
+      schema: {
+        body: {
+          type: "object",
+          required: ["quote_id", "reference"],
+          additionalProperties: false,
+          properties: {
+            quote_id: { type: "string", maxLength: 64 },
+            reference: { type: "string", maxLength: 64 },
+            // Balance mode (a treasury signer limited on-chain) comes with the dashboard.
+            funding_mode: { type: "string", enum: ["deposit"] },
+            refund_to: { type: "string", maxLength: 56 },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const who = await principal(request.headers.authorization);
+      const b = request.body;
+      const { payout, created } = await o.payouts.createPayout(actorOf(who), {
+        quoteId: b.quote_id,
+        reference: b.reference,
+        ...(b.refund_to === undefined ? {} : { refundTo: b.refund_to }),
+      });
+      return reply.status(created ? 201 : 200).send(payoutBody(payout, o.contractId));
+    },
+  );
+
+  app.get<{ Params: { id: string } }>("/v1/payouts/:id", async (request) => {
+    const who = await principal(request.headers.authorization);
+    return payoutBody(await o.payouts.getPayout(who.organizationId, request.params.id), o.contractId);
+  });
+
+  app.get<{ Querystring: { status?: PayoutStatus; cursor?: string; limit?: number } }>(
+    "/v1/payouts",
+    {
+      schema: {
+        querystring: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            status: { type: "string", enum: [...PAYOUT_STATUSES] },
+            cursor: { type: "string", pattern: "^po_[0-9A-HJKMNP-TV-Z]{26}$" },
+            limit: { type: "integer", minimum: 1, maximum: 100 },
+          },
+        },
+      },
+    },
+    async (request) => {
+      const who = await principal(request.headers.authorization);
+      const q = request.query;
+      const page = await o.payouts.listPayouts(who.organizationId, {
+        limit: q.limit ?? 25,
+        ...(q.status ? { status: q.status } : {}),
+        ...(q.cursor ? { before: q.cursor } : {}),
+      });
+      return { data: page.data.map((p) => payoutBody(p, o.contractId)), next_cursor: page.nextCursor };
+    },
+  );
+
+  app.get<{ Querystring: { from?: string; to?: string } }>(
+    "/v1/payouts.csv",
+    {
+      schema: {
+        querystring: {
+          type: "object",
+          additionalProperties: false,
+          properties: { from: { type: "string", format: "date" }, to: { type: "string", format: "date" } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const who = await principal(request.headers.authorization);
+      // Whole UTC days; `to` is inclusive. Default: the last 31 days.
+      const today = new Date(new Date().toISOString().slice(0, 10));
+      const to = new Date((request.query.to ? new Date(request.query.to) : today).getTime() + DAY_MS);
+      const from = request.query.from ? new Date(request.query.from) : new Date(to.getTime() - 31 * DAY_MS);
+      if (from >= to) throw new ApiError("invalid_request", "from must be on or before to");
+      if (to.getTime() - from.getTime() > 366 * DAY_MS) throw new ApiError("invalid_request", "export at most 366 days at a time");
+
+      const rows = o.payouts.exportPayouts(who.organizationId, from, to);
+      async function* csv(): AsyncGenerator<string> {
+        yield `${CSV_COLUMNS.join(",")}\r\n`;
+        for await (const { payout: p, quote: q } of rows) {
+          const fields: (string | number | null)[] = [
+            p.id, p.createdAt.toISOString(), p.reference, p.status, ngn(p.amountKobo), usdc(q.payUsdc), usdc(q.feeUsdc), usdc(p.totalUsdc),
+            rate(q.executedRate), rate(q.referenceRate), q.referenceDate, q.gapBps, q.bank.name, q.bank.code, q.bank.accountMasked,
+            q.bank.accountName, p.depositTx, p.receiptTx, p.refundTx, p.bankReference, "stellar:testnet",
+          ];
+          yield `${fields.map(csvField).join(",")}\r\n`;
+        }
+      }
+      const name = `payline-payouts-${from.toISOString().slice(0, 10)}-to-${new Date(to.getTime() - DAY_MS).toISOString().slice(0, 10)}.csv`;
+      return reply.type("text/csv; charset=utf-8").header("content-disposition", `attachment; filename="${name}"`).send(Readable.from(csv()));
+    },
+  );
+}

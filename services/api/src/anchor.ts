@@ -1,0 +1,263 @@
+// The API talks to the anchor the way any Stellar client would: SEP-10 to sign
+// in, SEP-38 for a firm quote, then the anchor's payout endpoint. Nothing here
+// reaches into the anchor's database, so a licensed anchor can replace ours.
+import { Keypair, TransactionBuilder, WebAuth } from "@stellar/stellar-sdk";
+import { decodeJwt } from "jose";
+import { NGN_DECIMALS, USDC_DECIMALS, formatUnits, parseUnits } from "@payline/shared";
+
+export class AnchorError extends Error {
+  override readonly name = "AnchorError";
+  constructor(
+    /** HTTP status from the anchor, or 0 when it could not be reached. */
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+  /** The anchor was unreachable or failed on its side: safe to try again later. */
+  get transient(): boolean {
+    return this.status === 0 || this.status >= 500;
+  }
+}
+
+export interface AnchorQuote {
+  readonly id: string;
+  readonly expiresAt: Date;
+  readonly amountKobo: bigint;
+  readonly payUsdc: bigint;
+  readonly feeUsdc: bigint;
+  readonly totalUsdc: bigint;
+  readonly bank: { readonly code: string; readonly name: string; readonly accountMasked: string; readonly accountName: string };
+  readonly executedRate: bigint;
+  readonly referenceRate: bigint;
+  readonly referenceDate: string;
+  readonly gapBps: number;
+}
+
+export type AnchorPayoutStatus = "awaiting_funds" | "funded" | "settled" | "paying_bank" | "paid" | "expired" | "refunding" | "refunded" | "needs_support";
+const STATUSES = new Set<string>(["awaiting_funds", "funded", "settled", "paying_bank", "paid", "expired", "refunding", "refunded", "needs_support"]);
+
+export interface AnchorPayout {
+  readonly id: string;
+  readonly status: AnchorPayoutStatus;
+  readonly quoteId: string;
+  readonly reference: string;
+  readonly depositAddress: string;
+  readonly fundsDeadline: Date;
+  readonly totalUsdc: bigint;
+  readonly refundTo: string | null;
+  readonly depositTx: string | null;
+  readonly receiptTx: string | null;
+  readonly refundTx: string | null;
+  readonly bankStatus: string | null;
+  readonly bankTransferId: string | null;
+  readonly bankReference: string | null;
+  readonly failure: string | null;
+}
+
+export interface AnchorClientOptions {
+  /** Anchor base URL, e.g. http://localhost:8787. */
+  readonly baseUrl: string;
+  /** The API's own Stellar key for SEP-10 at the anchor. Holds no money. */
+  readonly key: Keypair;
+  readonly networkPassphrase: string;
+  /** The anchor's SEP-10 signing key; challenges signed by anyone else are refused. */
+  readonly anchorSigningKey: string;
+  readonly homeDomain: string;
+  readonly usdcAsset: string;
+  readonly timeoutMs?: number;
+  readonly fetch?: typeof fetch;
+}
+
+// ---- response checks: the anchor is another service, so nothing is trusted by shape alone ----
+
+type Json = Record<string, unknown>;
+const obj = (v: unknown, at: string): Json => {
+  if (v && typeof v === "object" && !Array.isArray(v)) return v as Json;
+  throw new AnchorError(502, "unexpected_response", `anchor response: ${at} is not an object`);
+};
+const str = (o: Json, k: string): string => {
+  const v = o[k];
+  if (typeof v === "string" && v.length > 0) return v;
+  throw new AnchorError(502, "unexpected_response", `anchor response: ${k} is missing`);
+};
+const optStr = (o: Json, k: string): string | null => {
+  const v = o[k];
+  if (v === null || v === undefined) return null;
+  if (typeof v === "string") return v;
+  throw new AnchorError(502, "unexpected_response", `anchor response: ${k} is not a string`);
+};
+const int = (o: Json, k: string): number => {
+  const v = o[k];
+  if (typeof v === "number" && Number.isSafeInteger(v)) return v;
+  throw new AnchorError(502, "unexpected_response", `anchor response: ${k} is not an integer`);
+};
+const amount = (o: Json, k: string, decimals: number): bigint => {
+  try {
+    return parseUnits(str(o, k), decimals);
+  } catch (error) {
+    if (error instanceof AnchorError) throw error;
+    throw new AnchorError(502, "unexpected_response", `anchor response: ${k} is not an amount`);
+  }
+};
+const date = (o: Json, k: string): Date => {
+  const d = new Date(str(o, k));
+  if (Number.isNaN(d.getTime())) throw new AnchorError(502, "unexpected_response", `anchor response: ${k} is not a date`);
+  return d;
+};
+
+export function parseQuote(body: unknown): AnchorQuote {
+  const q = obj(body, "quote");
+  const bank = obj(q["payline_bank"], "payline_bank");
+  const rates = obj(q["payline_rates"], "payline_rates");
+  const fee = obj(q["fee"], "fee");
+  const totalUsdc = amount(q, "sell_amount", USDC_DECIMALS);
+  const feeUsdc = amount(fee, "total", USDC_DECIMALS);
+  if (feeUsdc < 0n || feeUsdc > totalUsdc) throw new AnchorError(502, "unexpected_response", "anchor response: fee is larger than the total");
+  return {
+    id: str(q, "id"),
+    expiresAt: date(q, "expires_at"),
+    amountKobo: amount(q, "buy_amount", NGN_DECIMALS),
+    payUsdc: totalUsdc - feeUsdc,
+    feeUsdc,
+    totalUsdc,
+    bank: { code: str(bank, "code"), name: str(bank, "name"), accountMasked: str(bank, "account_number"), accountName: str(bank, "account_name") },
+    executedRate: amount(rates, "executed_rate", 7),
+    referenceRate: amount(rates, "reference_rate", 7),
+    referenceDate: str(rates, "reference_date"),
+    gapBps: int(rates, "gap_bps"),
+  };
+}
+
+export function parsePayout(body: unknown): AnchorPayout {
+  const p = obj(body, "payout");
+  const funding = obj(p["funding"], "funding");
+  const stellar = obj(p["stellar"], "stellar");
+  const bank = obj(p["bank"], "bank");
+  const status = str(p, "status");
+  if (!STATUSES.has(status)) throw new AnchorError(502, "unexpected_response", `anchor response: unknown status ${status}`);
+  return {
+    id: str(p, "id"),
+    status: status as AnchorPayoutStatus,
+    quoteId: str(p, "quote_id"),
+    reference: str(p, "reference"),
+    depositAddress: str(funding, "deposit_address"),
+    fundsDeadline: date(funding, "funds_deadline"),
+    totalUsdc: amount(p, "total_usdc", USDC_DECIMALS),
+    refundTo: optStr(p, "refund_to"),
+    depositTx: optStr(stellar, "deposit_tx"),
+    receiptTx: optStr(stellar, "receipt_tx"),
+    refundTx: optStr(stellar, "refund_tx"),
+    bankStatus: optStr(bank, "status"),
+    bankTransferId: optStr(bank, "transfer_id"),
+    bankReference: optStr(bank, "reference"),
+    failure: optStr(p, "failure"),
+  };
+}
+
+export class AnchorClient {
+  readonly #o: AnchorClientOptions;
+  readonly #fetch: typeof fetch;
+  #token: { value: string; expiresAt: number } | null = null;
+  #signingIn: Promise<string> | null = null;
+
+  constructor(options: AnchorClientOptions) {
+    this.#o = { ...options, baseUrl: options.baseUrl.replace(/\/+$/, "") };
+    this.#fetch = options.fetch ?? fetch;
+  }
+
+  createQuote(input: { amountKobo: bigint; bankCode: string; accountNumber: string }): Promise<AnchorQuote> {
+    return this.#authed("POST", "/sep38/quote", {
+      sell_asset: this.#o.usdcAsset,
+      buy_asset: "iso4217:NGN",
+      buy_amount: formatUnits(input.amountKobo, NGN_DECIMALS, NGN_DECIMALS),
+      context: "sep31",
+      buy_delivery_method: "bank_account",
+      payline_bank_code: input.bankCode,
+      payline_account_number: input.accountNumber,
+    }).then(parseQuote);
+  }
+
+  /** Idempotent at the anchor: the same reference returns the same payout. */
+  createPayout(input: { quoteId: string; reference: string; refundTo?: string }): Promise<AnchorPayout> {
+    return this.#authed("POST", "/payouts", {
+      quote_id: input.quoteId,
+      reference: input.reference,
+      ...(input.refundTo === undefined ? {} : { refund_to: input.refundTo }),
+    }).then(parsePayout);
+  }
+
+  getPayout(id: string): Promise<AnchorPayout> {
+    return this.#authed("GET", `/payouts/${encodeURIComponent(id)}`).then(parsePayout);
+  }
+
+  async #authed(method: string, path: string, body?: unknown): Promise<unknown> {
+    const first = await this.#request(method, path, body, await this.#currentToken());
+    if (first.status !== 401) return this.#result(first);
+    // The token may have been revoked or the anchor restarted with a new secret: sign in again, once.
+    this.#token = null;
+    return this.#result(await this.#request(method, path, body, await this.#currentToken()));
+  }
+
+  #currentToken(): Promise<string> {
+    if (this.#token && this.#token.expiresAt - 60_000 > Date.now()) return Promise.resolve(this.#token.value);
+    // Concurrent callers share one sign-in.
+    this.#signingIn ??= this.#signIn().finally(() => {
+      this.#signingIn = null;
+    });
+    return this.#signingIn;
+  }
+
+  async #signIn(): Promise<string> {
+    const { key, networkPassphrase, anchorSigningKey, homeDomain } = this.#o;
+    const challenge = obj(await this.#result(await this.#request("GET", `/auth?account=${key.publicKey()}`)), "challenge");
+    const xdr = str(challenge, "transaction");
+    // Check the challenge really comes from the anchor and is for our account before signing it.
+    try {
+      const read = WebAuth.readChallengeTx(xdr, anchorSigningKey, networkPassphrase, homeDomain, homeDomain);
+      if (read.clientAccountID !== key.publicKey()) throw new Error("challenge is for another account");
+    } catch (error) {
+      throw new AnchorError(502, "bad_challenge", `anchor sent an invalid SEP-10 challenge: ${(error as Error).message}`);
+    }
+    const tx = TransactionBuilder.fromXDR(xdr, networkPassphrase);
+    tx.sign(key);
+    const res = obj(await this.#result(await this.#request("POST", "/auth", { transaction: tx.toXDR() })), "token");
+    const value = str(res, "token");
+    const exp = decodeJwt(value).exp;
+    this.#token = { value, expiresAt: typeof exp === "number" ? exp * 1000 : Date.now() + 5 * 60_000 };
+    return value;
+  }
+
+  async #request(method: string, path: string, body?: unknown, token?: string): Promise<{ status: number; body: unknown }> {
+    const headers: Record<string, string> = { accept: "application/json" };
+    if (token) headers["authorization"] = `Bearer ${token}`;
+    if (body !== undefined) headers["content-type"] = "application/json";
+    let res: Response;
+    try {
+      res = await this.#fetch(`${this.#o.baseUrl}${path}`, {
+        method,
+        headers,
+        signal: AbortSignal.timeout(this.#o.timeoutMs ?? 15_000),
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    } catch (error) {
+      throw new AnchorError(0, "anchor_unavailable", `anchor unreachable: ${(error as Error).message}`);
+    }
+    let parsed: unknown = null;
+    try {
+      parsed = await res.json();
+    } catch {
+      if (res.ok) throw new AnchorError(502, "unexpected_response", "anchor answered with something that is not JSON");
+    }
+    return { status: res.status, body: parsed };
+  }
+
+  #result(res: { status: number; body: unknown }): unknown {
+    if (res.status >= 200 && res.status < 300) return res.body;
+    const b = res.body && typeof res.body === "object" ? (res.body as Json) : {};
+    const code = typeof b["code"] === "string" ? b["code"] : "anchor_error";
+    const message = typeof b["error"] === "string" ? b["error"] : `anchor answered ${res.status}`;
+    throw new AnchorError(res.status, code, message);
+  }
+}

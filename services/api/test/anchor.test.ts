@@ -1,0 +1,88 @@
+import { afterAll, describe, expect, it } from "vitest";
+import { Keypair, Networks } from "@stellar/stellar-sdk";
+import { AnchorClient, AnchorError, parsePayout, parseQuote } from "../src/anchor.js";
+import { ANCHOR_HOME, ANCHOR_URL, FakeAnchor, USDC_ASSET } from "./fake-anchor.js";
+
+describe("AnchorClient", () => {
+  const fake = new FakeAnchor();
+  afterAll(() => fake.app.close());
+  const client = (anchorSigningKey: string, fetchImpl: typeof fetch = fake.fetch) =>
+    new AnchorClient({
+      baseUrl: ANCHOR_URL,
+      key: Keypair.random(),
+      networkPassphrase: Networks.TESTNET,
+      anchorSigningKey,
+      homeDomain: ANCHOR_HOME,
+      usdcAsset: USDC_ASSET,
+      fetch: fetchImpl,
+    });
+
+  it("refuses to sign a challenge that the anchor's key did not sign", async () => {
+    const impostor = client(Keypair.random().publicKey());
+    await expect(impostor.getPayout("po_x")).rejects.toMatchObject({ code: "bad_challenge" });
+  });
+
+  it("shares one sign-in between concurrent requests", async () => {
+    fake.reset();
+    const c = client(fake.signingKey.publicKey());
+    await Promise.all(Array.from({ length: 5 }, () => c.createQuote({ amountKobo: 5_000_000n, bankCode: "058", accountNumber: "0123456789" })));
+    expect(fake.calls.filter((x) => x === "POST /auth")).toHaveLength(1);
+  });
+
+  it("reports an unreachable anchor as transient", async () => {
+    const down = client(fake.signingKey.publicKey(), () => Promise.reject(new TypeError("fetch failed")));
+    const error = await down.getPayout("po_x").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(AnchorError);
+    expect((error as AnchorError).transient).toBe(true);
+  });
+});
+
+describe("anchor response checks", () => {
+  const goodQuote = () => ({
+    id: "qt_1",
+    expires_at: "2026-12-15T10:05:00Z",
+    sell_amount: "36.3324439",
+    buy_amount: "50000.00",
+    fee: { total: "0.1807585" },
+    payline_bank: { code: "058", name: "GTBank", account_number: "******6789", account_name: "ADA OKAFOR" },
+    payline_rates: { executed_rate: "1383.0613830", reference_rate: "1397.0317000", reference_date: "2026-12-14", gap_bps: 100 },
+  });
+
+  it("reads a well-formed quote exactly", () => {
+    const q = parseQuote(goodQuote());
+    expect(q).toMatchObject({ totalUsdc: 363_324_439n, feeUsdc: 1_807_585n, payUsdc: 361_516_854n, amountKobo: 5_000_000n, gapBps: 100 });
+  });
+
+  it("refuses quotes with missing, malformed or impossible fields", () => {
+    const cases: [string, (q: ReturnType<typeof goodQuote>) => unknown][] = [
+      ["no id", (q) => ({ ...q, id: "" })],
+      ["amount with too many decimals", (q) => ({ ...q, sell_amount: "36.33244391" })],
+      ["fee above total", (q) => ({ ...q, fee: { total: "40" } })],
+      ["bad date", (q) => ({ ...q, expires_at: "soon" })],
+      ["fractional gap", (q) => ({ ...q, payline_rates: { ...q.payline_rates, gap_bps: 1.5 } })],
+      ["no bank", (q) => ({ ...q, payline_bank: null })],
+    ];
+    for (const [, mutate] of cases) expect(() => parseQuote(mutate(goodQuote()))).toThrow(AnchorError);
+  });
+
+  it("refuses a payout with an unknown status", () => {
+    const fake = new FakeAnchor();
+    const body = fake.body({
+      id: "po_1",
+      account: "G",
+      quote_id: "qt_1",
+      reference: "r",
+      status: "awaiting_funds",
+      refund_to: null,
+      deposit_tx: null,
+      receipt_tx: null,
+      refund_tx: null,
+      bank_status: null,
+      transfer_id: null,
+      bank_reference: null,
+      failure: null,
+    });
+    expect(() => parsePayout({ ...body, funding: { ...body.funding, funds_deadline: "2026-12-15T10:05:00Z" } })).not.toThrow();
+    expect(() => parsePayout({ ...body, status: "lost", funding: { ...body.funding, funds_deadline: "2026-12-15T10:05:00Z" } })).toThrow(/unknown status/);
+  });
+});

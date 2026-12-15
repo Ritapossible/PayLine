@@ -7,9 +7,11 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "start": "tsx src/main.ts",
-    "smoke": "tsx smoke/accounts.ts"
+    "smoke": "tsx smoke/accounts.ts",
+    "smoke:payouts": "tsx smoke/payouts.ts"
   },
   "dependencies": {
+    "@payline/bank-rail": "workspace:*",
     "@payline/db": "workspace:*",
     "@payline/shared": "workspace:*",
     "@payline/stellar": "workspace:*",

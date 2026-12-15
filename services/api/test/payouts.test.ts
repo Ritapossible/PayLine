@@ -1,0 +1,334 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { Keypair } from "@stellar/stellar-sdk";
+import { anchorReference } from "../src/payouts.js";
+import { csvField } from "../src/routes-payouts.js";
+import { CONTRACT_ID, bearer, harness, truncate, url, type Harness } from "./helpers.js";
+
+interface QuoteBody {
+  id: string;
+  amount_ngn: string;
+  pay_usdc: string;
+  fee_usdc: string;
+  total_usdc: string;
+  executed_rate: string;
+  gap_bps: number;
+  bank: { code: string; name: string; account_number: string; account_name: string };
+}
+interface PayoutBody {
+  id: string;
+  status: string;
+  quote_id: string;
+  reference: string;
+  amount_ngn: string;
+  total_usdc: string;
+  funding: { mode: string; deposit_address: string; amount: string; funds_deadline: string };
+  refund_to: string | null;
+  stellar_tx: string | null;
+  receipt: { contract_id: string; tx: string; url: string } | null;
+  bank_reference: string | null;
+  settlement: string;
+  network: string;
+}
+
+describe.skipIf(!url)("banks, quotes and payouts", () => {
+  let h: Harness;
+  let user: string;
+  let key: string;
+  beforeAll(async () => {
+    h = await harness();
+  });
+  afterAll(() => h.close());
+  beforeEach(async () => {
+    await truncate(h.db);
+    h.anchor.reset();
+    h.rail.down = false;
+    user = await h.privyToken("did:privy:employer01");
+    const created = await h.app.inject({ method: "POST", url: "/v1/api-keys", headers: bearer(user), payload: { name: "server" } });
+    key = created.json<{ secret: string }>().secret;
+  });
+
+  const quote = async (token = key, payload: Record<string, string> = {}) =>
+    h.app.inject({
+      method: "POST",
+      url: "/v1/quotes",
+      headers: bearer(token),
+      payload: { amount_ngn: "50000", bank_code: "058", account_number: "0123456789", ...payload },
+    });
+  const payout = async (payload: Record<string, string>, token = key) => h.app.inject({ method: "POST", url: "/v1/payouts", headers: bearer(token), payload });
+  const newQuote = async () => (await quote()).json<QuoteBody>();
+
+  describe("banks and name checks", () => {
+    it("lists banks without a key", async () => {
+      const res = await h.app.inject({ method: "GET", url: "/v1/banks" });
+      expect(res.statusCode).toBe(200);
+      expect(res.json<{ data: { code: string }[] }>().data.map((b) => b.code)).toEqual(["044", "058"]);
+    });
+
+    it("resolves an account name for a caller with a key", async () => {
+      const res = await h.app.inject({ method: "POST", url: "/v1/bank-accounts/resolve", headers: bearer(key), payload: { bank_code: "058", account_number: "0123456789" } });
+      expect(res.json()).toMatchObject({ bank_name: "Guaranty Trust Bank", account_name: "ADA OKAFOR", network: "stellar:testnet" });
+      const anonymous = await h.app.inject({ method: "POST", url: "/v1/bank-accounts/resolve", payload: { bank_code: "058", account_number: "0123456789" } });
+      expect(anonymous.statusCode).toBe(401);
+    });
+
+    it("says when the account or the bank is not there", async () => {
+      const missing = await h.app.inject({ method: "POST", url: "/v1/bank-accounts/resolve", headers: bearer(key), payload: { bank_code: "058", account_number: "9999999999" } });
+      expect(missing.statusCode).toBe(422);
+      expect(missing.json()).toMatchObject({ code: "account_not_found" });
+      const unknownBank = await h.app.inject({ method: "POST", url: "/v1/bank-accounts/resolve", headers: bearer(key), payload: { bank_code: "999", account_number: "0123456789" } });
+      expect(unknownBank.json()).toMatchObject({ code: "invalid_request" });
+      const badShape = await h.app.inject({ method: "POST", url: "/v1/bank-accounts/resolve", headers: bearer(key), payload: { bank_code: "058", account_number: "12345" } });
+      expect(badShape.statusCode).toBe(400);
+    });
+
+    it("answers 503 when the bank provider is down", async () => {
+      h.rail.down = true;
+      const res = await h.app.inject({ method: "POST", url: "/v1/bank-accounts/resolve", headers: bearer(key), payload: { bank_code: "058", account_number: "0123456789" } });
+      // The bank list was cached by earlier tests in this file, so the name check itself is what fails.
+      expect(res.statusCode).toBe(503);
+      expect(res.json()).toMatchObject({ code: "bank_unavailable" });
+    });
+  });
+
+  describe("quotes", () => {
+    it("returns a firm quote with the fee as its own line and the bank's account name", async () => {
+      const res = await quote();
+      expect(res.statusCode).toBe(201);
+      const q = res.json<QuoteBody>();
+      expect(q).toMatchObject({
+        amount_ngn: "50000.00",
+        total_usdc: "36.3324439",
+        fee_usdc: "0.1807585",
+        pay_usdc: "36.1516854",
+        executed_rate: "1383.0613830",
+        gap_bps: 100,
+        bank: { code: "058", name: "Guaranty Trust Bank", account_number: "******6789", account_name: "ADA OKAFOR" },
+      });
+      expect(q.id).toMatch(/^qt_[0-9A-Z]{26}$/);
+      const read = await h.app.inject({ method: "GET", url: `/v1/quotes/${q.id}`, headers: bearer(user) });
+      expect(read.json<QuoteBody>().id).toBe(q.id);
+    });
+
+    it("keeps quotes to their organization", async () => {
+      const q = await newQuote();
+      const stranger = await h.privyToken("did:privy:stranger02");
+      const res = await h.app.inject({ method: "GET", url: `/v1/quotes/${q.id}`, headers: bearer(stranger) });
+      expect(res.statusCode).toBe(404);
+    });
+
+    it("maps the anchor's refusals to the API's codes", async () => {
+      const notFound = await quote(key, { account_number: "5555555555" });
+      expect(notFound.statusCode).toBe(422);
+      expect(notFound.json()).toMatchObject({ code: "account_not_found" });
+      const tooSmall = await quote(key, { amount_ngn: "1" });
+      expect(tooSmall.statusCode).toBe(422);
+      expect(tooSmall.json()).toMatchObject({ code: "invalid_amount", message: "the smallest payout is ₦100.00" });
+      const badAmount = await quote(key, { amount_ngn: "50,000" });
+      expect(badAmount.statusCode).toBe(400);
+      h.anchor.failWith = { status: 503, code: "internal" };
+      const down = await quote();
+      expect(down.statusCode).toBe(503);
+      expect(down.json()).toMatchObject({ code: "anchor_unavailable" });
+    });
+  });
+
+  describe("payouts", () => {
+    it("creates a deposit-mode payout with its own muxed address", async () => {
+      const q = await newQuote();
+      const refundTo = Keypair.random().publicKey();
+      const res = await payout({ quote_id: q.id, reference: "invoice-2291", refund_to: refundTo });
+      expect(res.statusCode).toBe(201);
+      const p = res.json<PayoutBody>();
+      expect(p).toMatchObject({
+        status: "awaiting_funds",
+        quote_id: q.id,
+        reference: "invoice-2291",
+        amount_ngn: "50000.00",
+        total_usdc: "36.3324439",
+        funding: { mode: "deposit", amount: "36.3324439" },
+        refund_to: refundTo,
+        receipt: null,
+        settlement: "Live Stellar Testnet settlement · sandbox bank payout",
+        network: "stellar:testnet",
+      });
+      expect(p.funding.deposit_address).toMatch(/^M/);
+      // The anchor never sees the customer's reference, only one derived from it.
+      const atAnchor = [...h.anchor.payouts.values()][0];
+      expect(atAnchor?.reference).toMatch(/^pl:[0-9a-f]{40}$/);
+    });
+
+    it("is idempotent on reference, and refuses a reused reference for something else", async () => {
+      const q = await newQuote();
+      const first = await payout({ quote_id: q.id, reference: "run-1" });
+      const again = await payout({ quote_id: q.id, reference: "run-1" }, user);
+      expect(again.statusCode).toBe(200);
+      expect(again.json<PayoutBody>().id).toBe(first.json<PayoutBody>().id);
+
+      const other = await newQuote();
+      const clash = await payout({ quote_id: other.id, reference: "run-1" });
+      expect(clash.statusCode).toBe(409);
+      expect(clash.json()).toMatchObject({ code: "reference_used" });
+      const withRefund = await payout({ quote_id: q.id, reference: "run-1", refund_to: Keypair.random().publicKey() });
+      expect(withRefund.json()).toMatchObject({ code: "reference_used" });
+    });
+
+    it("gives concurrent identical requests one payout", async () => {
+      const q = await newQuote();
+      const results = await Promise.all(Array.from({ length: 6 }, () => payout({ quote_id: q.id, reference: "same-time" })));
+      const ids = new Set(results.map((r) => r.json<PayoutBody>().id));
+      expect(ids.size).toBe(1);
+      expect(h.anchor.payouts.size).toBe(1);
+      const rows = await h.db.query("select count(*)::int as n from payouts");
+      expect(rows.rows[0]).toEqual({ n: 1 });
+    });
+
+    it("recovers when the anchor created a payout but we did not record it", async () => {
+      const q = await newQuote();
+      await payout({ quote_id: q.id, reference: "crash-1" });
+      // Simulate a crash between the anchor's answer and our insert.
+      await h.db.query("delete from payouts");
+      const retry = await payout({ quote_id: q.id, reference: "crash-1" });
+      expect(retry.statusCode).toBe(201);
+      expect(h.anchor.payouts.size).toBe(1);
+      expect([...h.anchor.payouts.keys()][0]).toBe((await h.db.query<{ a: string }>("select anchor_payout_id as a from payouts")).rows[0]?.a);
+    });
+
+    it("refuses a used quote, an expired quote, another organization's quote, and bad input", async () => {
+      const q = await newQuote();
+      await payout({ quote_id: q.id, reference: "a-1" });
+      const used = await payout({ quote_id: q.id, reference: "a-2" });
+      expect(used.statusCode).toBe(409);
+      expect(used.json()).toMatchObject({ code: "quote_used" });
+
+      h.anchor.quoteTtlMs = -1000;
+      const stale = await newQuote();
+      const expired = await payout({ quote_id: stale.id, reference: "a-3" });
+      expect(expired.statusCode).toBe(410);
+      expect(expired.json()).toMatchObject({ code: "quote_expired" });
+      h.anchor.quoteTtlMs = 300_000;
+
+      const theirs = await newQuote();
+      const stranger = await h.privyToken("did:privy:stranger03");
+      expect((await payout({ quote_id: theirs.id, reference: "a-4" }, stranger)).statusCode).toBe(404);
+
+      for (const bad of [
+        { quote_id: theirs.id, reference: "has space" },
+        { quote_id: theirs.id, reference: "ok", refund_to: "not-an-address" },
+        { quote_id: theirs.id, reference: "ok", funding_mode: "balance" },
+        { quote_id: theirs.id, reference: "ok", amount: "1" },
+      ]) {
+        expect((await payout(bad)).statusCode).toBe(400);
+      }
+    });
+
+    it("follows the anchor through settle and paid, recording each event once", async () => {
+      const p = (await payout({ quote_id: (await newQuote()).id, reference: "track-1" })).json<PayoutBody>();
+      const anchorId = [...h.anchor.payouts.keys()][0] ?? "";
+      const get = async () => (await h.app.inject({ method: "GET", url: `/v1/payouts/${p.id}`, headers: bearer(key) })).json<PayoutBody>();
+
+      h.anchor.move(anchorId, { status: "settled", deposit_tx: "d".repeat(64), receipt_tx: "r".repeat(64) });
+      const settled = await get();
+      expect(settled).toMatchObject({ status: "settled", stellar_tx: "d".repeat(64) });
+      expect(settled.receipt).toEqual({ contract_id: CONTRACT_ID, tx: "r".repeat(64), url: `https://stellar.expert/explorer/testnet/tx/${"r".repeat(64)}` });
+      await get(); // no change, no new event
+
+      h.anchor.move(anchorId, { status: "paid", bank_reference: "API-TRANSFER-1", transfer_id: "API-TRANSFER-1" });
+      expect((await get()).bank_reference).toBe("API-TRANSFER-1");
+
+      // A paid payout is final: no more calls to the anchor.
+      const before = h.anchor.calls.length;
+      await get();
+      expect(h.anchor.calls.length).toBe(before);
+
+      const events = await h.db.query<{ type: string }>("select type from events where payout_id = $1 order by seq", [p.id]);
+      expect(events.rows.map((e) => e.type)).toEqual(["payout.settled", "payout.paid"]);
+    });
+
+    it("answers with the last known state while the anchor is down", async () => {
+      const p = (await payout({ quote_id: (await newQuote()).id, reference: "down-1" })).json<PayoutBody>();
+      h.anchor.failWith = { status: 503, code: "internal" };
+      const res = await h.app.inject({ method: "GET", url: `/v1/payouts/${p.id}`, headers: bearer(key) });
+      expect(res.statusCode).toBe(200);
+      expect(res.json<PayoutBody>().status).toBe("awaiting_funds");
+    });
+
+    it("sends payout.settled even when the anchor passed through settled between two reads", async () => {
+      const p = (await payout({ quote_id: (await newQuote()).id, reference: "skip-1" })).json<PayoutBody>();
+      const anchorId = [...h.anchor.payouts.keys()][0] ?? "";
+      h.anchor.move(anchorId, { status: "refunded", deposit_tx: "d".repeat(64), receipt_tx: "r".repeat(64), refund_tx: "f".repeat(64) });
+      await h.app.inject({ method: "GET", url: `/v1/payouts/${p.id}`, headers: bearer(key) });
+      const events = await h.db.query<{ type: string }>("select type from events where payout_id = $1 order by seq", [p.id]);
+      expect(events.rows.map((e) => e.type)).toEqual(["payout.settled", "payout.refunded"]);
+    });
+
+    it("syncs due payouts in the background and backs off failures", async () => {
+      const p = (await payout({ quote_id: (await newQuote()).id, reference: "bg-1" })).json<PayoutBody>();
+      const anchorId = [...h.anchor.payouts.keys()][0] ?? "";
+      h.anchor.move(anchorId, { status: "refunded", refund_tx: "f".repeat(64), failure: "bank refused the transfer" });
+      await h.db.query("update payouts set next_sync_at = now() - interval '1 second'");
+      expect(await h.payouts.syncDue()).toBe(1);
+      const row = await h.db.query<{ status: string; next_sync_at: Date | null }>("select status, next_sync_at from payouts where id = $1", [p.id]);
+      expect(row.rows[0]).toEqual({ status: "refunded", next_sync_at: null });
+      expect(await h.payouts.syncDue()).toBe(0);
+    });
+
+    it("signs in to the anchor again when its token stops working", async () => {
+      await newQuote();
+      h.anchor.revokeTokens();
+      const res = await quote();
+      expect(res.statusCode).toBe(201);
+      // One fresh sign-in, and the refused quote request sent again once.
+      expect(h.anchor.calls.filter((c) => c === "POST /auth")).toHaveLength(1);
+      expect(h.anchor.calls.filter((c) => c === "POST /sep38/quote")).toHaveLength(3);
+    });
+
+    it("lists payouts newest first with a cursor and a status filter", async () => {
+      const ids: string[] = [];
+      for (let i = 0; i < 5; i++) ids.push((await payout({ quote_id: (await newQuote()).id, reference: `list-${i}` })).json<PayoutBody>().id);
+      const first = await h.app.inject({ method: "GET", url: "/v1/payouts?limit=2", headers: bearer(key) });
+      const page1 = first.json<{ data: PayoutBody[]; next_cursor: string }>();
+      expect(page1.data.map((p) => p.id)).toEqual([ids[4], ids[3]]);
+      const second = await h.app.inject({ method: "GET", url: `/v1/payouts?limit=2&cursor=${page1.next_cursor}`, headers: bearer(key) });
+      expect(second.json<{ data: PayoutBody[] }>().data.map((p) => p.id)).toEqual([ids[2], ids[1]]);
+      const last = await h.app.inject({ method: "GET", url: `/v1/payouts?limit=2&cursor=${ids[1]}`, headers: bearer(key) });
+      expect(last.json()).toMatchObject({ next_cursor: null });
+      const paid = await h.app.inject({ method: "GET", url: "/v1/payouts?status=paid", headers: bearer(key) });
+      expect(paid.json<{ data: unknown[] }>().data).toEqual([]);
+      expect((await h.app.inject({ method: "GET", url: "/v1/payouts?status=lost", headers: bearer(key) })).statusCode).toBe(400);
+    });
+
+    it("exports CSV for accountants, safe to open in a spreadsheet", async () => {
+      await payout({ quote_id: (await newQuote()).id, reference: "-csv-1" });
+      await payout({ quote_id: (await quote(key, { account_number: "0000000001" })).json<QuoteBody>().id, reference: "csv-2" });
+      const res = await h.app.inject({ method: "GET", url: "/v1/payouts.csv", headers: bearer(key) });
+      expect(res.statusCode).toBe(200);
+      expect(res.headers["content-type"]).toContain("text/csv");
+      const lines = res.body.trim().split("\r\n");
+      expect(lines[0]).toBe(
+        "payout_id,created_at,reference,status,amount_ngn,pay_usdc,fee_usdc,total_usdc,executed_rate,reference_rate,reference_date,gap_bps,bank_name,bank_code,account_number,account_name,deposit_tx,receipt_tx,refund_tx,bank_reference,network",
+      );
+      expect(lines).toHaveLength(3);
+      expect(lines[1]).toContain(",'-csv-1,awaiting_funds,50000.00,36.1516854,0.1807585,36.3324439,");
+      expect(lines[2]).toContain(`,"'=HYPERLINK(""x"")",`);
+      const range = await h.app.inject({ method: "GET", url: "/v1/payouts.csv?from=2026-01-01&to=2025-01-01", headers: bearer(key) });
+      expect(range.statusCode).toBe(400);
+    });
+  });
+});
+
+describe("helpers", () => {
+  it("derives a stable anchor reference per organization", () => {
+    expect(anchorReference("org_A", "inv-1")).toBe(anchorReference("org_A", "inv-1"));
+    expect(anchorReference("org_A", "inv-1")).not.toBe(anchorReference("org_B", "inv-1"));
+    expect(anchorReference("org_A", "inv-1")).toMatch(/^pl:[0-9a-f]{40}$/);
+  });
+
+  it("escapes CSV fields and defuses formulas", () => {
+    expect(csvField("plain")).toBe("plain");
+    expect(csvField(null)).toBe("");
+    expect(csvField(42)).toBe("42");
+    expect(csvField('a,"b"')).toBe('"a,""b"""');
+    expect(csvField("=1+1")).toBe("'=1+1");
+    expect(csvField("@SUM(A1)")).toBe("'@SUM(A1)");
+  });
+});

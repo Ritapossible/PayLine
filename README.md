@@ -49,8 +49,9 @@ pnpm test              # TypeScript unit tests
 pnpm smoke:bank        # live check against the Nomba sandbox: banks, name lookup, a transfer, a refused transfer
 pnpm smoke:anchor      # live end to end on testnet: deposit, on-chain receipt, Nomba transfer, refunds (needs Postgres)
 pnpm anchor            # run the sandbox anchor worker
-pnpm api               # run the Payline API (sign-in, organizations, API keys)
+pnpm api               # run the Payline API (sign-in, API keys, banks, quotes, payouts)
 pnpm smoke:api         # live: Stellar sign-in with the treasury, create, use and revoke an API key (API running)
+pnpm smoke:payouts     # live through the API with a key: quote, payout, deposit, receipt, Nomba transfer, refund (anchor and API running)
 cd contracts && cargo test
 ```
 
@@ -67,6 +68,8 @@ cd contracts && cargo test
 | Its on-chain receipt (`record_payout`) | [`042a5e6b5f42...`](https://stellar.expert/explorer/testnet/tx/042a5e6b5f423e426797683e57f9f6878cd6b4651f70d868cc0cfb0280788b38) |
 | Refund after the bank refused (receipt marked refunded) | [`e8821d1b22ca...`](https://stellar.expert/explorer/testnet/tx/e8821d1b22ca389f4297b6567f777b78cd5f5798299bfc167fa86d6cb8197b42) |
 | Example sandbox bank transfer (Nomba id) | `API-TRANSFER-613BB-f3272fbe-fc17-41d4-8e57-2102fabf93e2`, saved in [`deploy/testnet.json`](deploy/testnet.json) under `bankRail` |
+| Payout through the REST API with an API key: deposit, receipt, Nomba transfer | [`81e9c3cd5ace...`](https://stellar.expert/explorer/testnet/tx/81e9c3cd5ace446d002b9cba87767a52a40f67c2aa3b69f895a4d62d59e1387e), [receipt `28df3a8cc230...`](https://stellar.expert/explorer/testnet/tx/28df3a8cc2302783297c201ddd8cdacfaae194184399752c96ce883b1d0466dc), `API-TRANSFER-613BB-e185abf5-8ab1-4d33-adb3-738ccad5a46a` |
+| Same API, bank refused, USDC returned | [`a890ead90d8c...`](https://stellar.expert/explorer/testnet/tx/a890ead90d8cfd1b5af46c545dbfc597ade26f2631be9b7a2b2a7b75ea7f2dd8) |
 | Payees per payroll call (measured 14 Dec 2026) | 66 on testnet; we cap production calls at 50 ([details](deploy/bench-run-limit.json)) |
 
 ## What's finished and what's sandbox

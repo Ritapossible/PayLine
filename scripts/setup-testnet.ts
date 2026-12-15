@@ -139,6 +139,11 @@ async function main(): Promise<void> {
     env.set("API_SESSION_SECRET", randomBytes(32).toString("hex"));
     console.log("created API_SESSION_SECRET (saved to .env)");
   }
+  // The API signs in to the anchor (SEP-10) with its own key. It never holds money.
+  if (env.get("API_ANCHOR_CLIENT_SECRET") === undefined) {
+    env.set("API_ANCHOR_CLIENT_SECRET", Keypair.random().secret());
+    console.log("created API_ANCHOR_CLIENT_SECRET (saved to .env)");
+  }
 
   const usdcContractId = USDC.contractId(NETWORK_PASSPHRASE);
   env.set("USDC_ISSUER", USDC_ISSUER);
