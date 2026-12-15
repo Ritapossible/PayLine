@@ -16,7 +16,7 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm -F @payline/shared build
+      - run: pnpm -F @payline/shared -F @payline/bank-rail build
       - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm test

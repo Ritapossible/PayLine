@@ -21,7 +21,7 @@ One contract call pays everyone and writes the receipts. Three clients talk to t
  =================================================================|=======
                                                                   | USDC + quote id
  Naira side, sandbox                                              v
-   Paystack test mode   <---- pays naira ----   Sandbox anchor
+   Nomba sandbox        <---- pays naira ----   Sandbox anchor
    name check, transfers                        SEP-10, SEP-38, payout watcher,
                                                 reports bank refs to the contract
 ```
@@ -38,6 +38,7 @@ The employer and agents never touch bank rails directly. USDC settles on-chain f
 | Payroll engine | `services/engine` | Split, quote, reference rate, preview, build the `run_payroll` call |
 | SDK | `packages/sdk` | Typed client from `openapi.yaml`, `verifyWebhook()` |
 | Sandbox anchor | `services/anchor` | SEP-10, SEP-38 quotes, payout watcher, bank payouts, refunds |
+| Bank rail | `packages/bank-rail` | `BankRail` interface and the Nomba sandbox adapter; final transfer status only from the provider |
 | Shared | `packages/shared` | Types, 7-decimal money helpers, rate and gap math |
 | Scripts | `scripts` | Deploy contract, seed demo accounts, agent demo script |
 

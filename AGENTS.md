@@ -32,6 +32,7 @@ pnpm bench:limit             # optional: re-measures payees per call on testnet
 
 | Path | What |
 |---|---|
+| `packages/bank-rail` | Bank payouts behind one interface (Nomba sandbox) |
 | `packages/shared` | Money, split and rate/gap math (integer only) |
 | `contracts/payroll_bench` | Benchmark contract used to size `run_payroll` |
 | `scripts` | Testnet setup and benchmark scripts |

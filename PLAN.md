@@ -7,7 +7,7 @@ Solo build for Stellar Hacks: Full Orbit. One payout engine with four ways in: t
 | Feature | Surface | Priority | Notes |
 |---|---|---|---|
 | `payline_registry` contract: payees, owner-only destinations, payroll run, payout receipts | Core | Must | Owner signs every destination change |
-| Sandbox anchor: SEP-10, SEP-38 firm quotes, muxed deposit addresses, bank payout, refunds | Core | Must | Paystack test mode |
+| Sandbox anchor: SEP-10, SEP-38 firm quotes, muxed deposit addresses, bank payout, refunds | Core | Must | Nomba sandbox |
 | Rate receipts on-chain + public receipt page | Core | Must | Executed rate, CBN rate, gap in bps, fee |
 | Bank list and account name check | Core | Must | Shown before any money moves |
 | REST API: quotes, payouts, statuses, self-serve API keys, idempotency | Developers | Must | Spec in `API.md` |
@@ -33,7 +33,7 @@ Solo build for Stellar Hacks: Full Orbit. One payout engine with four ways in: t
 - [x] Passkey wallets: **`smart-account-kit`** (stellar org, OpenZeppelin smart accounts, same Stellar SDK 17)
 - [x] x402 facilitator: **x402.org** (supports `stellar:testnet`, fees sponsored, no key). OpenZeppelin Channels needs a key; kept as an option.
 - [x] Measured payees per call: **66** on testnet (see below)
-- [ ] Paystack test mode: blocked until a test secret key is added to the environment. Public bank list already works without a key.
+- [x] Sandbox bank chosen 15 Dec: Nomba (Paystack and Flutterwave block transfers without a registered business; see MEMORY.md)
 - [ ] Confirm the judging criteria on the DoraHacks page (it blocks automated reads)
 
 **Per-call limit (measured).** `contracts/payroll_bench` does the same per-payee work as `run_payroll`. `pnpm bench:limit` binary-searched with real testnet transactions: 66 payees succeed ([tx](https://stellar.expert/explorer/testnet/tx/00fa8e6900c205dce5afa7e481cf06c4c1388dfd4b3d03b4386124baf4b1ccfa)) and 67 fail. The binding limit is the **16,384-byte event budget per transaction**: each USDC transfer emits about 248 bytes. CPU use at 66 payees is about 39M instructions, well under its limit.
@@ -53,7 +53,8 @@ Consequences for the contract:
 ### Step 2: Sandbox anchor and bank rail (17-19 Dec), Must
 - [ ] SEP-10, SEP-38 `GET /prices`, `POST /quote`, `GET /quote/:id`
 - [ ] Muxed deposit address per payout; Horizon stream matches deposits to payouts
-- [ ] Paystack adapter behind a `BankRail` interface: banks, resolve, transfer, transfer status (needs the test key)
+- [x] `packages/bank-rail`: `BankRail` interface and Nomba adapter (banks, name lookup, transfer, status check with credentials), 15 tests; `pnpm smoke:bank` passes live against the Nomba sandbox (done 15 Dec)
+- [ ] Nomba sandbox credentials for final status, if a CAC-free signup turns up; until then transfers stay `pending`
 - [ ] Settle: deposit seen, receipt via `record_payout`, bank transfer, `mark_bank_paid`; refunds to `refund_to`
 
 ### Step 3: Payout API (20-21 Dec), Must
@@ -116,7 +117,7 @@ No new features after this point. Only the items in this plan and fixes.
 | Risk | Effect | Fallback |
 |---|---|---|
 | Soroban limits cap payees per call low | Big payrolls need many calls | Several calls under one run id; document the measured limit |
-| Paystack test mode blocks name check or transfers | No sandbox bank leg | Flutterwave sandbox, else a clearly labelled mock bank |
+| Nomba's public sandbox changes or goes down | No sandbox bank leg | The `BankRail` interface takes another provider; Flutterwave if support enables transfers |
 | Passkey wallet library friction | Day lost on wallets | Freighter for the demo employer |
 | x402 facilitator on testnet unreliable | Agent demo breaks | Our own facilitator, as in CarePurse V1 |
 | Quote expires during signing | Run fails | 60-second buffer, visible timers, re-quote button |

@@ -14,7 +14,8 @@
     "setup:testnet": "tsx scripts/setup-testnet.ts",
     "bench:limit": "tsx scripts/bench-run-limit.ts",
     "deploy:registry": "tsx scripts/deploy-registry.ts",
-    "smoke:registry": "tsx scripts/smoke-registry.ts"
+    "smoke:registry": "tsx scripts/smoke-registry.ts",
+    "smoke:bank": "tsx scripts/smoke-bank-rail.ts"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

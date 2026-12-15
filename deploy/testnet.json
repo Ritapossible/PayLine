@@ -38,5 +38,24 @@
     "inviteTx": "05bab4a075a0e79aea35b972ed6dff65ca95195c0cef0cb809ed1503bd9ed88c",
     "acceptTx": "8c423408b048d321abb3f1e53f5e6709dfde1ba0812d490aebea88a51c50096b",
     "payrollTx": "34bd8c3eafe72752679d467a16e79cbfa32950d33fd54651096316a7e74a05f9"
+  },
+  "bankRail": {
+    "provider": "nomba",
+    "environment": "sandbox.nomba.com (no real money)",
+    "credentials": "none (public sandbox)",
+    "checkedAt": "2026-12-15T12:49:02.122Z",
+    "banks": 633,
+    "transfer": {
+      "reference": "pl_smoke_ok_mxop76mx1484a4",
+      "nombaId": "API-TRANSFER-613BB-f3272fbe-fc17-41d4-8e57-2102fabf93e2",
+      "providerStatus": "PENDING_BILLING",
+      "state": "pending",
+      "amountNgn": "1500.00"
+    },
+    "refusal": {
+      "reference": "pl_smoke_nsf_mxop76mx1484a4",
+      "code": "insufficient_balance",
+      "providerCode": "400"
+    }
   }
 }

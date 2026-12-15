@@ -46,6 +46,7 @@ pnpm install
 cp .env.example .env
 pnpm setup:testnet     # creates and funds the treasury, anchor and settler accounts, buys testnet USDC
 pnpm test              # TypeScript unit tests
+pnpm smoke:bank        # live check against the Nomba sandbox: banks, name lookup, a transfer, a refused transfer
 cd contracts && cargo test
 ```
 
@@ -58,6 +59,7 @@ cd contracts && cargo test
 | `payline_registry` contract ID (testnet) | [`CBNM2GO7XL2QZQUQRPIXTKCWBGCJO2O7G45O4EGGU76Q2TFDXFN5HUDP`](https://stellar.expert/explorer/testnet/contract/CBNM2GO7XL2QZQUQRPIXTKCWBGCJO2O7G45O4EGGU76Q2TFDXFN5HUDP) |
 | Example payroll run tx (live CBN rate on the receipt) | [`34bd8c3eafe7...`](https://stellar.expert/explorer/testnet/tx/34bd8c3eafe72752679d467a16e79cbfa32950d33fd54651096316a7e74a05f9) |
 | Example agent payout tx | to be added |
+| Example sandbox bank transfer (Nomba id) | `API-TRANSFER-613BB-f3272fbe-fc17-41d4-8e57-2102fabf93e2`, saved in [`deploy/testnet.json`](deploy/testnet.json) under `bankRail` |
 | Payees per payroll call (measured 14 Dec 2026) | 66 on testnet; we cap production calls at 50 ([details](deploy/bench-run-limit.json)) |
 
 ## What's finished and what's sandbox
@@ -66,7 +68,7 @@ cd contracts && cargo test
 |---|---|
 | Stellar settlement and receipts | Live on Stellar testnet |
 | Naira quotes | Our sandbox anchor, built to the SEP-38 spec |
-| Bank payouts and name check | Paystack test mode: no real money moves |
+| Bank payouts and name check | Nomba sandbox: real API calls with Nomba transaction ids, no real money moves |
 | CBN reference rate | Read live from the CBN's public rates API (`/api/GetAllExchangeRates`, US dollar central rate) |
 
 **About the reference rate:** the contract records the CBN rate that Payline supplies and its date, and Payline keeps a SHA-256 of the exact CBN response it read. Anyone can query the CBN API for that date and compare.
@@ -97,7 +99,7 @@ Bulk payouts and crypto payroll already exist (Stellar Disbursement Platform, To
 
 ## Regulation and the mainnet path
 
-This is a testnet prototype. Paystack test mode stands in for the bank leg. A mainnet version replaces it with a licensed off-ramp partner that takes USDC and pays the bank itself (a SEP-38 anchor, a naira stablecoin on Stellar, or a partner such as Switch reached through CCTP), so Payline never holds naira. It also needs KYC/AML for every user. It must also follow the SEC Nigeria and CBN rules on digital assets and stablecoins. Nigeria's Labour Act expects wages in legal tender, so the default split for Nigerian employees is naira-first.
+This is a testnet prototype. Nomba's sandbox stands in for the bank leg (Paystack and Flutterwave only allow test transfers for registered businesses). A mainnet version replaces it with a licensed off-ramp partner that takes USDC and pays the bank itself (a SEP-38 anchor, a naira stablecoin on Stellar, or a partner such as Switch reached through CCTP), so Payline never holds naira. It also needs KYC/AML for every user. It must also follow the SEC Nigeria and CBN rules on digital assets and stablecoins. Nigeria's Labour Act expects wages in legal tender, so the default split for Nigerian employees is naira-first.
 
 ## License
 
