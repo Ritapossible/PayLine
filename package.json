@@ -15,7 +15,9 @@
     "bench:limit": "tsx scripts/bench-run-limit.ts",
     "deploy:registry": "tsx scripts/deploy-registry.ts",
     "smoke:registry": "tsx scripts/smoke-registry.ts",
-    "smoke:bank": "tsx scripts/smoke-bank-rail.ts"
+    "smoke:bank": "tsx scripts/smoke-bank-rail.ts",
+    "smoke:anchor": "pnpm -F @payline/anchor smoke",
+    "anchor": "pnpm -F @payline/anchor start"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

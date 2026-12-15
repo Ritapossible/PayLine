@@ -32,6 +32,8 @@ pnpm bench:limit             # optional: re-measures payees per call on testnet
 
 | Path | What |
 |---|---|
+| `services/anchor` | Sandbox anchor: quotes, deposits, settler (`pnpm anchor`, `pnpm smoke:anchor`) |
+| `packages/stellar` | Testnet network and contract helpers shared by scripts and services |
 | `packages/bank-rail` | Bank payouts behind one interface (Nomba sandbox) |
 | `packages/shared` | Money, split and rate/gap math (integer only) |
 | `contracts/payroll_bench` | Benchmark contract used to size `run_payroll` |

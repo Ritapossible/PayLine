@@ -51,11 +51,12 @@ Consequences for the contract:
 - [x] `bankRef()` (HMAC) and `fetchCbnUsdRate()` in `packages/shared` (26 tests)
 
 ### Step 2: Sandbox anchor and bank rail (17-19 Dec), Must
-- [ ] SEP-10, SEP-38 `GET /prices`, `POST /quote`, `GET /quote/:id`
-- [ ] Muxed deposit address per payout; Horizon stream matches deposits to payouts
+- [ ] SEP-10, SEP-38 HTTP endpoints `GET /prices`, `POST /quote`, `GET /quote/:id` (the quote engine behind them is done)
+- [x] Quote engine: CBN rate, published 1% anchor spread, 0.5% fee as its own line, account name from the bank, firm for 5 minutes (done 15 Dec)
+- [x] Muxed deposit address per payout; the watcher polls Horizon from a saved cursor and matches deposits by muxed id (done 15 Dec)
 - [x] `packages/bank-rail`: `BankRail` interface and Nomba adapter (banks, name lookup, transfer, status check with credentials), 15 tests; `pnpm smoke:bank` passes live against the Nomba sandbox (done 15 Dec)
 - [ ] Nomba sandbox credentials for final status, if a CAC-free signup turns up; until then transfers stay `pending`
-- [ ] Settle: deposit seen, receipt via `record_payout`, bank transfer, `mark_bank_paid`; refunds to `refund_to`
+- [x] Settle: deposit seen, receipt via `record_payout`, bank transfer, `mark_bank_paid` once the provider confirms; refunds to `refund_to` with `mark_refunded` (done 15 Dec). `pnpm smoke:anchor` passes live: [paid path deposit](https://stellar.expert/explorer/testnet/tx/789809bc588546903c43a85b52f8473fe0def664f23b9ef08d78ff21d106890a), [receipt](https://stellar.expert/explorer/testnet/tx/042a5e6b5f423e426797683e57f9f6878cd6b4651f70d868cc0cfb0280788b38), [bank-refused refund](https://stellar.expert/explorer/testnet/tx/e8821d1b22ca389f4297b6567f777b78cd5f5798299bfc167fa86d6cb8197b42), [short deposit returned](https://stellar.expert/explorer/testnet/tx/09c2873cc2cbf3a96bf2ec5c20e1bf4685e56427dd59cea7624ff3b00502731f)
 
 ### Step 3: Payout API (20-21 Dec), Must
 - [ ] `services/api` (Fastify + Postgres): banks, resolve, quotes, payouts, list, CSV, receipts

@@ -9,9 +9,9 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { Address, Keypair, nativeToScVal } from "@stellar/stellar-sdk";
-import { ROOT, mergeDeploy } from "./lib/deploy-file.js";
+import { ROOT, mergeDeploy } from "@payline/stellar";
 import { EnvFile } from "./lib/env-file.js";
-import { deployWasm } from "./lib/soroban.js";
+import { deployWasm } from "@payline/stellar";
 
 const WASM = resolve(ROOT, "contracts/target/wasm32v1-none/release/payline_registry.wasm");
 const FEE_BPS = 50; // 0.5%, shown on every receipt as its own line

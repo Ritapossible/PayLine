@@ -10,7 +10,7 @@ import {
   scValToNative,
   xdr,
 } from "@stellar/stellar-sdk";
-import { NETWORK_PASSPHRASE } from "./stellar.js";
+import { NETWORK_PASSPHRASE } from "./network.js";
 
 export const RPC_URL = "https://soroban-testnet.stellar.org";
 export const server = new rpc.Server(RPC_URL);

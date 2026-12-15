@@ -14,7 +14,7 @@
 import { randomBytes } from "node:crypto";
 import { resolve } from "node:path";
 import { formatUsdc, parseUsdc } from "@payline/shared";
-import { DEPLOY_FILE, ROOT, mergeDeploy } from "./lib/deploy-file.js";
+import { DEPLOY_FILE, ROOT, mergeDeploy } from "@payline/stellar";
 import { EnvFile } from "./lib/env-file.js";
 import {
   Asset,
@@ -29,7 +29,7 @@ import {
   horizon,
   loadAccount,
   submitClassic,
-} from "./lib/stellar.js";
+} from "@payline/stellar";
 
 const RPC_URL = "https://soroban-testnet.stellar.org";
 

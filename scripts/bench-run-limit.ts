@@ -14,7 +14,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Address, Keypair, StrKey, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import { EnvFile } from "./lib/env-file.js";
-import { SimulationFailed, call, deployWasm, invoke, type ResourceReport } from "./lib/soroban.js";
+import { SimulationFailed, call, deployWasm, invoke, type ResourceReport } from "@payline/stellar";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const WASM = resolve(ROOT, "contracts/target/wasm32v1-none/release/payroll_bench.wasm");

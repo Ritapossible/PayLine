@@ -90,6 +90,16 @@ Payline lets businesses, individuals, developers and AI agents pay any Nigerian 
 - **The sandbox bank is for the testnet demo only.** On mainnet, a payments provider's transfers would mean holding a prefunded naira balance (custody), so mainnet uses an off-ramp partner instead.
 - **Mainnet path (README only):** a licensed anchor that speaks SEP-38 and SEP-24 or SEP-31, or a naira stablecoin on Stellar. NGNC (Link) and cNGN are candidates, **unverified** for Stellar availability and liquidity. Also: Switch reached by moving USDC from Stellar to Base with CCTP. Ask Switch whether Stellar support is planned.
 
+### Sandbox anchor (decided 15 Dec)
+- **Price:** the CBN central rate less a published anchor spread (`ANCHOR_SPREAD_BPS`, default 100 = 1%), then Payline's fee (the contract's `fee_bps`, 50) as its own line. USDC needed is rounded up so the bank account always gets the full naira quoted. The quote shows the executed rate exactly as the contract recomputes it.
+- **Quotes last 5 minutes** (`QUOTE_TTL_SECONDS`), and the payout's funds deadline is the quote's expiry.
+- **Deposit matching:** each payout gets a muxed address (`M...`) on the anchor account; the muxed id is also the on-chain `payout_id`. Only the exact total, in time, to a payout still awaiting funds is accepted. Short, over, late, second and unknown-address deposits all go back to the sender. Payments to the anchor's plain `G` address are not deposits (liquidity top-ups) and are left alone.
+- **Order of steps:** deposit matched, receipt on-chain (`record_payout`), then the bank transfer. The status moves to `paying_bank` before the transfer call, so a crash mid-call can never send a second transfer.
+- **Fee earned only on success:** the fee goes to the fees account after `mark_bank_paid`. A refund returns the full total, fee included.
+- **Durable on-chain steps:** every signed transaction is stored in `chain_ops` before submission. After a crash the same envelope is confirmed or resubmitted; a replacement is built only once the stored one has expired (or hit a bad sequence) and can never land. A transaction that fails on-chain stops the payout as `needs_support`.
+- **One worker:** a Postgres advisory lock lets only one anchor worker act at a time. The watcher polls Horizon (not a stream) and resumes from its saved cursor.
+- **Expiry:** unfunded payouts expire 5 minutes after the deadline, so a deposit that landed in time is matched first.
+
 ### Agents
 - **Payers:** `POST /v1/payouts` with `{ bank_code, account_number, amount_ngn, reference }`. The first call returns 402 with the USDC amount, pay-to address, quote id, expiry and the resolved account name. The agent signs, retries with `X-PAYMENT`, the facilitator settles, and only then does the anchor pay the bank.
 - **Caps in code** per agent wallet: ₦50,000 a payment and ₦100,000 a day (sandbox values). `reference` is the idempotency key. Expired quotes are refused. Limits never go in an agent prompt.

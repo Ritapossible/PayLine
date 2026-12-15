@@ -1,0 +1,221 @@
+import { big, type Queryable } from "./db/index.js";
+
+export type PayoutStatus =
+  | "awaiting_funds"
+  | "funded"
+  | "settled"
+  | "paying_bank"
+  | "paid"
+  | "refunding"
+  | "refunded"
+  | "expired"
+  | "needs_support";
+
+/** The only moves a payout may make. Anything else is a bug and is refused. */
+export const TRANSITIONS: Readonly<Record<PayoutStatus, readonly PayoutStatus[]>> = {
+  awaiting_funds: ["funded", "expired"],
+  funded: ["settled", "refunding", "needs_support"],
+  settled: ["paying_bank", "refunding", "needs_support"],
+  paying_bank: ["paid", "refunding", "needs_support"],
+  refunding: ["refunded", "needs_support"],
+  paid: [],
+  refunded: [],
+  expired: [],
+  needs_support: [],
+};
+
+export interface QuoteRow {
+  readonly id: string;
+  readonly amountKobo: bigint;
+  readonly payUsdc: bigint;
+  readonly feeUsdc: bigint;
+  readonly totalUsdc: bigint;
+  readonly offeredRate: bigint;
+  readonly executedRate: bigint;
+  readonly referenceRate: bigint;
+  readonly referenceDate: string;
+  readonly referenceSha256: string;
+  readonly gapBps: number;
+  readonly spreadBps: number;
+  readonly feeBps: number;
+  readonly bankCode: string;
+  readonly bankName: string;
+  readonly accountNumber: string;
+  readonly accountName: string;
+  readonly bankRef: Buffer;
+  readonly expiresAt: Date;
+  readonly createdAt: Date;
+}
+
+export interface PayoutRow {
+  readonly id: string;
+  readonly muxId: bigint;
+  readonly quoteId: string;
+  readonly reference: string;
+  readonly status: PayoutStatus;
+  readonly depositAddress: string;
+  readonly fundsDeadline: Date;
+  readonly refundTo: string | null;
+  readonly depositTx: string | null;
+  readonly depositFrom: string | null;
+  readonly recordTx: string | null;
+  readonly bankProvider: string | null;
+  readonly bankTransferId: string | null;
+  readonly bankStatus: string | null;
+  readonly bankReference: string | null;
+  readonly refundTx: string | null;
+  readonly feeTx: string | null;
+  readonly failure: string | null;
+  readonly createdAt: Date;
+  readonly updatedAt: Date;
+}
+
+type Row = Record<string, unknown>;
+
+const str = (v: unknown): string => String(v);
+const optStr = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));
+const date = (v: unknown): Date => (v instanceof Date ? v : new Date(String(v)));
+const isoDate = (v: unknown): string => (v instanceof Date ? v.toISOString().slice(0, 10) : String(v).slice(0, 10));
+
+export function toQuote(r: Row): QuoteRow {
+  return {
+    id: str(r["id"]),
+    amountKobo: big(r["amount_kobo"]),
+    payUsdc: big(r["pay_usdc"]),
+    feeUsdc: big(r["fee_usdc"]),
+    totalUsdc: big(r["total_usdc"]),
+    offeredRate: big(r["offered_rate"]),
+    executedRate: big(r["executed_rate"]),
+    referenceRate: big(r["reference_rate"]),
+    referenceDate: isoDate(r["reference_date"]),
+    referenceSha256: str(r["reference_sha256"]),
+    gapBps: Number(r["gap_bps"]),
+    spreadBps: Number(r["spread_bps"]),
+    feeBps: Number(r["fee_bps"]),
+    bankCode: str(r["bank_code"]),
+    bankName: str(r["bank_name"]),
+    accountNumber: str(r["account_number"]),
+    accountName: str(r["account_name"]),
+    bankRef: r["bank_ref"] as Buffer,
+    expiresAt: date(r["expires_at"]),
+    createdAt: date(r["created_at"]),
+  };
+}
+
+export function toPayout(r: Row): PayoutRow {
+  return {
+    id: str(r["id"]),
+    muxId: big(r["mux_id"]),
+    quoteId: str(r["quote_id"]),
+    reference: str(r["reference"]),
+    status: str(r["status"]) as PayoutStatus,
+    depositAddress: str(r["deposit_address"]),
+    fundsDeadline: date(r["funds_deadline"]),
+    refundTo: optStr(r["refund_to"]),
+    depositTx: optStr(r["deposit_tx"]),
+    depositFrom: optStr(r["deposit_from"]),
+    recordTx: optStr(r["record_tx"]),
+    bankProvider: optStr(r["bank_provider"]),
+    bankTransferId: optStr(r["bank_transfer_id"]),
+    bankStatus: optStr(r["bank_status"]),
+    bankReference: optStr(r["bank_reference"]),
+    refundTx: optStr(r["refund_tx"]),
+    feeTx: optStr(r["fee_tx"]),
+    failure: optStr(r["failure"]),
+    createdAt: date(r["created_at"]),
+    updatedAt: date(r["updated_at"]),
+  };
+}
+
+export async function getQuote(db: Queryable, id: string): Promise<QuoteRow | null> {
+  const { rows } = await db.query("select * from quotes where id = $1", [id]);
+  return rows[0] ? toQuote(rows[0] as Row) : null;
+}
+
+export async function getPayout(db: Queryable, id: string): Promise<PayoutRow | null> {
+  const { rows } = await db.query("select * from payouts where id = $1", [id]);
+  return rows[0] ? toPayout(rows[0] as Row) : null;
+}
+
+export async function getPayoutByReference(db: Queryable, reference: string): Promise<PayoutRow | null> {
+  const { rows } = await db.query("select * from payouts where reference = $1", [reference]);
+  return rows[0] ? toPayout(rows[0] as Row) : null;
+}
+
+export class TransitionError extends Error {
+  override readonly name = "TransitionError";
+}
+
+/** Columns a transition may set besides the status. */
+export interface PayoutChanges {
+  depositTx?: string;
+  depositFrom?: string;
+  recordTx?: string;
+  bankProvider?: string;
+  bankTransferId?: string | null;
+  bankStatus?: string;
+  bankReference?: string;
+  refundTx?: string;
+  feeTx?: string;
+  failure?: string;
+}
+
+const COLUMN: Record<keyof PayoutChanges, string> = {
+  depositTx: "deposit_tx",
+  depositFrom: "deposit_from",
+  recordTx: "record_tx",
+  bankProvider: "bank_provider",
+  bankTransferId: "bank_transfer_id",
+  bankStatus: "bank_status",
+  bankReference: "bank_reference",
+  refundTx: "refund_tx",
+  feeTx: "fee_tx",
+  failure: "failure",
+};
+
+/**
+ * Moves a payout from `from` to `to`, compare-and-set: it only succeeds if the
+ * payout is still in `from`, so two workers can never both act on one payout.
+ */
+export async function transition(
+  db: Queryable,
+  id: string,
+  from: PayoutStatus,
+  to: PayoutStatus,
+  changes: PayoutChanges = {},
+): Promise<PayoutRow> {
+  if (!TRANSITIONS[from].includes(to)) throw new TransitionError(`payout ${id}: ${from} -> ${to} is not allowed`);
+  const sets = ["status = $3", "updated_at = now()"];
+  const values: unknown[] = [id, from, to];
+  for (const [key, value] of Object.entries(changes) as [keyof PayoutChanges, unknown][]) {
+    if (value === undefined) continue;
+    values.push(value);
+    sets.push(`${COLUMN[key]} = $${values.length}`);
+  }
+  const { rows } = await db.query(`update payouts set ${sets.join(", ")} where id = $1 and status = $2 returning *`, values);
+  if (!rows[0]) throw new TransitionError(`payout ${id} is no longer ${from}`);
+  return toPayout(rows[0] as Row);
+}
+
+/** Updates bank fields without changing the status (e.g. a newer provider status while still pending). */
+export async function updateBankStatus(db: Queryable, id: string, status: PayoutStatus, bankStatus: string): Promise<void> {
+  await db.query("update payouts set bank_status = $3, updated_at = now() where id = $1 and status = $2", [id, status, bankStatus]);
+}
+
+export async function payoutsIn(db: Queryable, status: PayoutStatus, limit = 20): Promise<PayoutRow[]> {
+  const { rows } = await db.query("select * from payouts where status = $1 order by updated_at limit $2", [status, limit]);
+  return rows.map((r) => toPayout(r as Row));
+}
+
+export async function getCursor(db: Queryable, name: string): Promise<string | null> {
+  const { rows } = await db.query<{ paging_token: string }>("select paging_token from cursors where name = $1", [name]);
+  return rows[0]?.paging_token ?? null;
+}
+
+export async function setCursor(db: Queryable, name: string, token: string): Promise<void> {
+  await db.query(
+    `insert into cursors (name, paging_token) values ($1, $2)
+     on conflict (name) do update set paging_token = excluded.paging_token, updated_at = now()`,
+    [name, token],
+  );
+}

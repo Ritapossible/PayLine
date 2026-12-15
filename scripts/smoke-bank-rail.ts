@@ -13,7 +13,7 @@
 import { randomBytes } from "node:crypto";
 import { BankRailError, NombaRail, type TransferRequest } from "@payline/bank-rail";
 import { maskAccount } from "@payline/shared";
-import { mergeDeploy } from "./lib/deploy-file.js";
+import { mergeDeploy } from "@payline/stellar";
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`bank smoke failed: ${message}`);

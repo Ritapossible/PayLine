@@ -39,7 +39,7 @@ Four ways in, one payout engine:
 
 ## How to run
 
-Requirements: Node 22+, pnpm 10, Rust with the `wasm32v1-none` target, and Stellar CLI 30+.
+Requirements: Node 22+, pnpm 10, Rust with the `wasm32v1-none` target, Stellar CLI 30+, and Postgres 16 for the anchor.
 
 ```bash
 pnpm install
@@ -47,6 +47,8 @@ cp .env.example .env
 pnpm setup:testnet     # creates and funds the treasury, anchor and settler accounts, buys testnet USDC
 pnpm test              # TypeScript unit tests
 pnpm smoke:bank        # live check against the Nomba sandbox: banks, name lookup, a transfer, a refused transfer
+pnpm smoke:anchor      # live end to end on testnet: deposit, on-chain receipt, Nomba transfer, refunds (needs Postgres)
+pnpm anchor            # run the sandbox anchor worker
 cd contracts && cargo test
 ```
 
@@ -59,6 +61,9 @@ cd contracts && cargo test
 | `payline_registry` contract ID (testnet) | [`CBNM2GO7XL2QZQUQRPIXTKCWBGCJO2O7G45O4EGGU76Q2TFDXFN5HUDP`](https://stellar.expert/explorer/testnet/contract/CBNM2GO7XL2QZQUQRPIXTKCWBGCJO2O7G45O4EGGU76Q2TFDXFN5HUDP) |
 | Example payroll run tx (live CBN rate on the receipt) | [`34bd8c3eafe7...`](https://stellar.expert/explorer/testnet/tx/34bd8c3eafe72752679d467a16e79cbfa32950d33fd54651096316a7e74a05f9) |
 | Example agent payout tx | to be added |
+| Example payout deposit to a muxed address | [`789809bc5885...`](https://stellar.expert/explorer/testnet/tx/789809bc588546903c43a85b52f8473fe0def664f23b9ef08d78ff21d106890a) |
+| Its on-chain receipt (`record_payout`) | [`042a5e6b5f42...`](https://stellar.expert/explorer/testnet/tx/042a5e6b5f423e426797683e57f9f6878cd6b4651f70d868cc0cfb0280788b38) |
+| Refund after the bank refused (receipt marked refunded) | [`e8821d1b22ca...`](https://stellar.expert/explorer/testnet/tx/e8821d1b22ca389f4297b6567f777b78cd5f5798299bfc167fa86d6cb8197b42) |
 | Example sandbox bank transfer (Nomba id) | `API-TRANSFER-613BB-f3272fbe-fc17-41d4-8e57-2102fabf93e2`, saved in [`deploy/testnet.json`](deploy/testnet.json) under `bankRail` |
 | Payees per payroll call (measured 14 Dec 2026) | 66 on testnet; we cap production calls at 50 ([details](deploy/bench-run-limit.json)) |
 

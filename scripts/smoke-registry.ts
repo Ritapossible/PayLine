@@ -11,11 +11,11 @@
 import { resolve } from "node:path";
 import { Keypair, Operation, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { bankRef, fetchCbnUsdRate, formatUnits, parseUsdc } from "@payline/shared";
-import { ROOT, mergeDeploy } from "./lib/deploy-file.js";
+import { ROOT, mergeDeploy } from "@payline/stellar";
 import { EnvFile } from "./lib/env-file.js";
-import { destination, optionAddress, payeeKind, payrollLeg, payrollSource, scv } from "./lib/registry-scval.js";
-import { call, invoke, read } from "./lib/soroban.js";
-import { USDC, balanceOf, fundWithFriendbot, horizon, loadAccount, submitClassic } from "./lib/stellar.js";
+import { destination, optionAddress, payeeKind, payrollLeg, payrollSource, scv } from "@payline/stellar";
+import { call, invoke, read } from "@payline/stellar";
+import { USDC, balanceOf, fundWithFriendbot, horizon, loadAccount, submitClassic } from "@payline/stellar";
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`smoke check failed: ${message}`);

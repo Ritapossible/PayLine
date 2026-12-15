@@ -1,0 +1,74 @@
+import { BPS_DENOMINATOR, assertBps, executedRate, feeFor, gapBps, usdcForNaira } from "@payline/shared";
+
+/** Smallest and largest single payout the sandbox anchor quotes, in kobo. */
+export const MIN_PAYOUT_KOBO = 100_00n; // ₦100
+export const MAX_PAYOUT_KOBO = 5_000_000_00n; // ₦5,000,000
+
+export class PricingError extends Error {
+  override readonly name = "PricingError";
+}
+
+export interface PriceInput {
+  /** Naira the bank account receives, in kobo. */
+  readonly amountKobo: bigint;
+  /** CBN central rate, naira per USD, 7-decimal fixed point. */
+  readonly referenceRate: bigint;
+  /**
+   * The anchor's spread below the reference rate, in bps. This is the anchor's
+   * price for converting; it is published, not hidden.
+   */
+  readonly spreadBps: number;
+  /** Payline's fee in bps of the USDC paid for the naira. Must match the contract's fee_bps. */
+  readonly feeBps: number;
+}
+
+export interface Price {
+  readonly amountKobo: bigint;
+  /** USDC (7 decimals) that buys the naira. This is what the receipt calls usdc_paid. */
+  readonly payUsdc: bigint;
+  /** Payline's fee, a separate line, never inside the rate. */
+  readonly feeUsdc: bigint;
+  /** What the payer sends: payUsdc + feeUsdc. */
+  readonly totalUsdc: bigint;
+  /** The rate the anchor offers before rounding. */
+  readonly offeredRate: bigint;
+  /**
+   * The rate actually delivered, computed exactly as the contract computes it
+   * from (payUsdc, amountKobo). This is the number on the receipt.
+   */
+  readonly executedRate: bigint;
+  readonly referenceRate: bigint;
+  /** Basis points below the reference rate; positive means fewer naira than CBN. */
+  readonly gapBps: number;
+}
+
+/**
+ * Prices a fixed naira payout. Every step is integer math and rounds against
+ * the anchor, never against the payee: the USDC needed is rounded up, so the
+ * bank account always gets the full naira amount quoted.
+ */
+export function priceNairaPayout(input: PriceInput): Price {
+  const { amountKobo, referenceRate } = input;
+  if (amountKobo < MIN_PAYOUT_KOBO) throw new PricingError("amount is below the ₦100 minimum");
+  if (amountKobo > MAX_PAYOUT_KOBO) throw new PricingError("amount is above the ₦5,000,000 sandbox maximum");
+  if (referenceRate <= 0n) throw new PricingError("reference rate must be positive");
+  const spread = assertBps(input.spreadBps, "spreadBps");
+  if (spread >= BPS_DENOMINATOR) throw new PricingError("spread must be below 100%");
+
+  const offeredRate = (referenceRate * (BPS_DENOMINATOR - spread)) / BPS_DENOMINATOR;
+  if (offeredRate <= 0n) throw new PricingError("offered rate rounds to zero");
+  const payUsdc = usdcForNaira(amountKobo, offeredRate);
+  const feeUsdc = feeFor(payUsdc, input.feeBps);
+  const delivered = executedRate(payUsdc, amountKobo);
+
+  return {
+    amountKobo,
+    payUsdc,
+    feeUsdc,
+    totalUsdc: payUsdc + feeUsdc,
+    offeredRate,
+    executedRate: delivered,
+    referenceRate,
+    gapBps: gapBps(referenceRate, delivered),
+  };
+}

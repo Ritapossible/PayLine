@@ -57,5 +57,32 @@
       "code": "insufficient_balance",
       "providerCode": "400"
     }
+  },
+  "anchor": {
+    "checkedAt": "2026-12-15T13:10:04.322Z",
+    "account": "GDF6AAMXSE2SQTUMVHO7BWFPLXVEHTUJDNX6C3HE3LO5Y7UJ2YMBAS6U",
+    "bankRail": "nomba public sandbox",
+    "paid": {
+      "payout": "po_01M9WX4Y3J5ZC9XZ0PGZVSRPY3",
+      "amountNgn": "1500.00",
+      "totalUsdc": "1.0899734",
+      "depositAddress": "MDF6AAMXSE2SQTUMVHO7BWFPLXVEHTUJDNX6C3HE3LO5Y7UJ2YMBAAAAAAAAAAAD5K5WI",
+      "depositTx": "789809bc588546903c43a85b52f8473fe0def664f23b9ef08d78ff21d106890a",
+      "recordTx": "042a5e6b5f423e426797683e57f9f6878cd6b4651f70d868cc0cfb0280788b38",
+      "nombaId": "API-TRANSFER-613BB-86bafcb7-aa24-4faf-8e87-696b923bf794",
+      "bankStatus": "PENDING_BILLING",
+      "gapBps": 100
+    },
+    "bankRefused": {
+      "payout": "po_01M9WX56SK03BC5D6P4RMYAR74",
+      "depositTx": "4bea448328fbaf308dbda64e3428dd66585459a941a85d661fc2b8f48384dc6b",
+      "refundTx": "e8821d1b22ca389f4297b6567f777b78cd5f5798299bfc167fa86d6cb8197b42",
+      "receipt": "Refunded"
+    },
+    "wrongAmount": {
+      "payout": "po_01M9WX5STETHD0RAM1EBPEW8SM",
+      "depositTx": "57983aa86e2a18f9fab109fbc6de865c71db0c55a2f26aeb04d7aa798a770019",
+      "refundTx": "09c2873cc2cbf3a96bf2ec5c20e1bf4685e56427dd59cea7624ff3b00502731f"
+    }
   }
 }

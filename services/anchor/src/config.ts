@@ -1,0 +1,78 @@
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+import { Keypair, StrKey } from "@stellar/stellar-sdk";
+import type { NombaCredentials } from "@payline/bank-rail";
+
+export interface AnchorConfig {
+  readonly databaseUrl: string;
+  readonly anchor: Keypair;
+  readonly settler: Keypair;
+  readonly contractId: string;
+  readonly usdcIssuer: string;
+  readonly bankRefSecret: string;
+  readonly spreadBps: number;
+  readonly quoteTtlSeconds: number;
+  readonly pollIntervalMs: number;
+  readonly nomba?: NombaCredentials;
+}
+
+export class ConfigError extends Error {
+  override readonly name = "ConfigError";
+}
+
+/** Loads the repository's .env (if present) without overriding variables already set. */
+export function loadEnvFile(root: string): void {
+  const file = resolve(root, ".env");
+  if (existsSync(file)) process.loadEnvFile(file);
+}
+
+function required(env: NodeJS.ProcessEnv, name: string): string {
+  const value = env[name]?.trim();
+  if (!value) throw new ConfigError(`${name} is not set`);
+  return value;
+}
+
+function integer(env: NodeJS.ProcessEnv, name: string, fallback: number, min: number, max: number): number {
+  const raw = env[name]?.trim();
+  if (!raw) return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < min || value > max) throw new ConfigError(`${name} must be an integer from ${min} to ${max}`);
+  return value;
+}
+
+function secretKey(env: NodeJS.ProcessEnv, name: string): Keypair {
+  const value = required(env, name);
+  if (!StrKey.isValidEd25519SecretSeed(value)) throw new ConfigError(`${name} is not a Stellar secret key`);
+  return Keypair.fromSecret(value);
+}
+
+export function readConfig(env: NodeJS.ProcessEnv = process.env): AnchorConfig {
+  if ((env["STELLAR_NETWORK"] ?? "testnet") !== "testnet") throw new ConfigError("Payline runs on Stellar testnet only");
+  const contractId = required(env, "PAYLINE_CONTRACT_ID");
+  if (!StrKey.isValidContract(contractId)) throw new ConfigError("PAYLINE_CONTRACT_ID is not a contract address");
+  const usdcIssuer = required(env, "USDC_ISSUER");
+  if (!StrKey.isValidEd25519PublicKey(usdcIssuer)) throw new ConfigError("USDC_ISSUER is not a G... address");
+  const bankRefSecret = required(env, "BANK_REF_SECRET");
+  if (Buffer.byteLength(bankRefSecret) < 32) throw new ConfigError("BANK_REF_SECRET must be at least 32 bytes");
+
+  const nombaId = env["NOMBA_CLIENT_ID"]?.trim();
+  const nombaSecret = env["NOMBA_CLIENT_SECRET"]?.trim();
+  const nombaAccount = env["NOMBA_ACCOUNT_ID"]?.trim();
+  const nombaParts = [nombaId, nombaSecret, nombaAccount].filter(Boolean).length;
+  if (nombaParts !== 0 && nombaParts !== 3) throw new ConfigError("set all of NOMBA_CLIENT_ID, NOMBA_CLIENT_SECRET and NOMBA_ACCOUNT_ID, or none");
+
+  const config: AnchorConfig = {
+    databaseUrl: required(env, "DATABASE_URL"),
+    anchor: secretKey(env, "ANCHOR_SECRET"),
+    settler: secretKey(env, "SETTLER_SECRET"),
+    contractId,
+    usdcIssuer,
+    bankRefSecret,
+    spreadBps: integer(env, "ANCHOR_SPREAD_BPS", 100, 0, 1000),
+    quoteTtlSeconds: integer(env, "QUOTE_TTL_SECONDS", 300, 60, 3600),
+    pollIntervalMs: integer(env, "ANCHOR_POLL_MS", 5000, 1000, 60_000),
+  };
+  return nombaParts === 3
+    ? { ...config, nomba: { clientId: nombaId ?? "", clientSecret: nombaSecret ?? "", accountId: nombaAccount ?? "" } }
+    : config;
+}

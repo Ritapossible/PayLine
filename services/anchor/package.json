@@ -1,0 +1,23 @@
+{
+  "name": "@payline/anchor",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "start": "tsx src/main.ts",
+    "smoke": "tsx smoke/e2e.ts"
+  },
+  "dependencies": {
+    "@payline/bank-rail": "workspace:*",
+    "@payline/shared": "workspace:*",
+    "@payline/stellar": "workspace:*",
+    "@stellar/stellar-sdk": "^17.5.0",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1",
+    "tsx": "^4.23.16"
+  }
+}

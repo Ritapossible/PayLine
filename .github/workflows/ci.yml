@@ -8,6 +8,18 @@ on:
 jobs:
   typescript:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: payline
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: payline_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U payline" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://payline:ci-only@127.0.0.1:5432/payline_test
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -16,7 +28,7 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm -F @payline/shared -F @payline/bank-rail build
+      - run: pnpm -F "./packages/**" build
       - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm test

@@ -9,6 +9,7 @@
   "dependencies": {
     "@payline/bank-rail": "workspace:*",
     "@payline/shared": "workspace:*",
+    "@payline/stellar": "workspace:*",
     "@stellar/stellar-sdk": "^17.5.0"
   }
 }

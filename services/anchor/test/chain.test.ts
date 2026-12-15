@@ -1,0 +1,169 @@
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { Account, Keypair, Networks, Operation, TransactionBuilder, rpc, xdr, type Transaction } from "@stellar/stellar-sdk";
+import { loadEnvFile } from "../src/config.js";
+import { Chain, ChainBusy, ChainOpFailed } from "../src/chain.js";
+import { createDb, migrate, type Db } from "../src/db/index.js";
+
+loadEnvFile(resolve(dirname(fileURLToPath(import.meta.url)), "../../.."));
+const url = process.env["TEST_DATABASE_URL"];
+const signer = Keypair.random();
+const T0 = Date.parse("2026-12-15T10:00:00Z");
+
+/** A signed transaction whose time bounds end 60 s after `nowMs`. */
+function signedTx(sequence: string, nowMs: number): Transaction {
+  const tx = new TransactionBuilder(new Account(signer.publicKey(), sequence), {
+    fee: "100",
+    networkPassphrase: Networks.TESTNET,
+    timebounds: { minTime: 0, maxTime: Math.floor(nowMs / 1000) + 60 },
+  })
+    .addOperation(Operation.bumpSequence({ bumpTo: "1" }))
+    .build();
+  tx.sign(signer);
+  return tx;
+}
+
+type Landed = "SUCCESS" | "FAILED" | "NOT_FOUND";
+
+/** Just enough of rpc.Server to drive Chain.once. */
+class FakeServer {
+  landed = new Map<string, Landed>();
+  sent: string[] = [];
+  nextSend: { status: string; code?: string } = { status: "PENDING" };
+  landOnSend: Landed = "SUCCESS";
+
+  getTransaction(hash: string) {
+    return Promise.resolve({ status: this.landed.get(hash) ?? "NOT_FOUND" });
+  }
+  sendTransaction(tx: Transaction) {
+    const hash = Buffer.from(tx.hash()).toString("hex");
+    this.sent.push(hash);
+    const reply = this.nextSend;
+    if (reply.status === "ERROR") {
+      return Promise.resolve({
+        status: "ERROR",
+        hash,
+        errorResult: { result: { type: reply.code } } as unknown as xdr.TransactionResult,
+      });
+    }
+    if (reply.status === "PENDING") this.landed.set(hash, this.landOnSend);
+    return Promise.resolve({ status: reply.status, hash });
+  }
+  pollTransaction(hash: string) {
+    return this.getTransaction(hash);
+  }
+}
+
+describe.skipIf(!url)("Chain.once", () => {
+  let db: Db;
+  let server: FakeServer;
+  let now = T0;
+  let built = 0;
+  const chain = () => new Chain({ db, server: server as unknown as rpc.Server, networkPassphrase: Networks.TESTNET, now: () => now });
+  const prepare = () => {
+    built++;
+    return Promise.resolve(signedTx(String(built), now));
+  };
+
+  beforeAll(async () => {
+    db = createDb(url ?? "");
+    await db.query("drop schema public cascade; create schema public;");
+    await migrate(db);
+  });
+  afterAll(async () => {
+    await db.end();
+  });
+  beforeEach(async () => {
+    server = new FakeServer();
+    now = T0;
+    built = 0;
+    await db.query("truncate chain_ops");
+  });
+
+  it("stores the envelope before sending and returns the same hash on repeat calls", async () => {
+    const first = await chain().once("po_1", "refund", prepare);
+    const again = await chain().once("po_1", "refund", prepare);
+    expect(again).toBe(first);
+    expect(built).toBe(1);
+    expect(server.sent).toEqual([first]);
+    const { rows } = await db.query("select status from chain_ops where tx_hash = $1", [first]);
+    expect(rows[0]).toEqual({ status: "succeeded" });
+  });
+
+  it("after a crash, finds the stored transaction on-chain instead of building another", async () => {
+    const tx = signedTx("7", now);
+    const hash = Buffer.from(tx.hash()).toString("hex");
+    await db.query(
+      "insert into chain_ops (subject, kind, tx_hash, envelope_xdr, max_time, status) values ('po_2', 'refund', $1, $2, $3, 'prepared')",
+      [hash, tx.toXDR(), new Date(now + 60_000)],
+    );
+    server.landed.set(hash, "SUCCESS");
+    expect(await chain().once("po_2", "refund", prepare)).toBe(hash);
+    expect(built).toBe(0);
+    expect(server.sent).toEqual([]);
+  });
+
+  it("resubmits the same bytes while the stored transaction can still land", async () => {
+    const tx = signedTx("8", now);
+    const hash = Buffer.from(tx.hash()).toString("hex");
+    await db.query(
+      "insert into chain_ops (subject, kind, tx_hash, envelope_xdr, max_time, status) values ('po_3', 'refund', $1, $2, $3, 'prepared')",
+      [hash, tx.toXDR(), new Date(now + 60_000)],
+    );
+    expect(await chain().once("po_3", "refund", prepare)).toBe(hash);
+    expect(server.sent).toEqual([hash]);
+    expect(built).toBe(0);
+  });
+
+  it("builds a replacement only once the stored one has provably expired", async () => {
+    const tx = signedTx("9", now);
+    const hash = Buffer.from(tx.hash()).toString("hex");
+    await db.query(
+      "insert into chain_ops (subject, kind, tx_hash, envelope_xdr, max_time, status) values ('po_4', 'refund', $1, $2, $3, 'prepared')",
+      [hash, tx.toXDR(), new Date(now + 60_000)],
+    );
+    now += 60_000 + 16_000;
+    const replacement = await chain().once("po_4", "refund", prepare);
+    expect(replacement).not.toBe(hash);
+    expect(built).toBe(1);
+    const { rows } = await db.query("select tx_hash, status from chain_ops where subject = 'po_4' order by id");
+    expect(rows).toEqual([
+      { tx_hash: hash, status: "dropped" },
+      { tx_hash: replacement, status: "succeeded" },
+    ]);
+  });
+
+  it("rebuilds after a bad sequence number, which can never land", async () => {
+    server.nextSend = { status: "ERROR", code: "txBadSeq" };
+    const pending = chain().once("po_5", "refund", async () => {
+      if (built === 1) server.nextSend = { status: "PENDING" }; // the replacement goes through
+      return prepare();
+    });
+    await expect(pending).resolves.toMatch(/^[0-9a-f]{64}$/);
+    expect(built).toBe(2);
+  });
+
+  it("stops for a person when the transaction failed on-chain, and stays stopped", async () => {
+    server.landOnSend = "FAILED";
+    await expect(chain().once("po_6", "refund", prepare)).rejects.toBeInstanceOf(ChainOpFailed);
+    await expect(chain().once("po_6", "refund", prepare)).rejects.toBeInstanceOf(ChainOpFailed);
+    expect(built).toBe(1);
+  });
+
+  it("waits for the next tick when the network is busy", async () => {
+    server.nextSend = { status: "TRY_AGAIN_LATER" };
+    await expect(chain().once("po_7", "refund", prepare)).rejects.toBeInstanceOf(ChainBusy);
+    const { rows } = await db.query("select status from chain_ops where subject = 'po_7'");
+    expect(rows).toEqual([{ status: "prepared" }]);
+  });
+});
+
+// Keep the enum names aligned with what Chain compares against.
+describe("rpc status names", () => {
+  it("match the SDK's enum", () => {
+    expect(rpc.Api.GetTransactionStatus.SUCCESS).toBe("SUCCESS");
+    expect(rpc.Api.GetTransactionStatus.FAILED).toBe("FAILED");
+    expect(rpc.Api.GetTransactionStatus.NOT_FOUND).toBe("NOT_FOUND");
+  });
+});

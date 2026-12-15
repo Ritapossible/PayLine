@@ -1,0 +1,263 @@
+import { Asset, Keypair, xdr } from "@stellar/stellar-sdk";
+import { BankRailError, type BankRail, type TransferResult } from "@payline/bank-rail";
+import { RegistryError, payoutRecord, payoutSource, registryErrorCode } from "@payline/stellar";
+import { big, type Db } from "./db/index.js";
+import { Chain, ChainBusy, SimulationRefused } from "./chain.js";
+import {
+  getQuote,
+  payoutsIn,
+  transition,
+  updateBankStatus,
+  type PayoutRow,
+  type QuoteRow,
+} from "./store.js";
+
+export interface SettlerOptions {
+  readonly db: Db;
+  readonly chain: Chain;
+  readonly rail: BankRail;
+  readonly contractId: string;
+  /** Signs record_payout, mark_bank_paid and mark_refunded. */
+  readonly settler: Keypair;
+  /** Holds deposits; sends refunds and forwards fees. */
+  readonly anchor: Keypair;
+  readonly feesAccount: string;
+  readonly usdc: Asset;
+  readonly senderName: string;
+  /** A payout still awaiting funds this long after its deadline expires. */
+  readonly expiryGraceMs?: number;
+  readonly log?: (message: string) => void;
+}
+
+/** Bank statuses we set ourselves while a transfer call is in flight. */
+const SENDING = "sending";
+const UNKNOWN = "unknown";
+
+export class Settler {
+  readonly #o: SettlerOptions;
+
+  constructor(options: SettlerOptions) {
+    this.#o = options;
+  }
+
+  /** One pass over everything that can move. Safe to run repeatedly; each step is idempotent. */
+  async tick(): Promise<void> {
+    await this.#expire();
+    await this.#refundStrayDeposits();
+    for (const p of await payoutsIn(this.#o.db, "funded")) await this.#guard(p, () => this.#record(p));
+    for (const p of await payoutsIn(this.#o.db, "settled")) await this.#guard(p, () => this.#sendToBank(p));
+    for (const p of await payoutsIn(this.#o.db, "paying_bank")) await this.#guard(p, () => this.#checkBank(p));
+    for (const p of await payoutsIn(this.#o.db, "refunding")) await this.#guard(p, () => this.#refund(p));
+  }
+
+  /** Transient trouble waits for the next tick; anything else stops the payout for a person. */
+  async #guard(payout: PayoutRow, step: () => Promise<void>): Promise<void> {
+    try {
+      await step();
+    } catch (error) {
+      const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+      const transient = error instanceof ChainBusy || (error instanceof BankRailError && error.retryable);
+      this.#o.log?.(`${payout.id} (${payout.status}): ${transient ? "will retry" : "needs support"}: ${message}`);
+      if (transient) return;
+      await transition(this.#o.db, payout.id, payout.status, "needs_support", { failure: message }).catch(() => undefined);
+    }
+  }
+
+  async #quote(payout: PayoutRow): Promise<QuoteRow> {
+    const quote = await getQuote(this.#o.db, payout.quoteId);
+    if (!quote) throw new Error(`payout ${payout.id} has no quote`);
+    return quote;
+  }
+
+  async #expire(): Promise<void> {
+    const grace = this.#o.expiryGraceMs ?? 5 * 60_000;
+    const { rowCount } = await this.#o.db.query(
+      `update payouts set status = 'expired', updated_at = now()
+       where status = 'awaiting_funds' and funds_deadline < now() - make_interval(secs => $1)`,
+      [grace / 1000],
+    );
+    if (rowCount) this.#o.log?.(`expired ${rowCount} payout(s) that were never funded`);
+  }
+
+  /** Wrong amount, late, or unknown deposit address: the USDC goes back to whoever sent it. */
+  async #refundStrayDeposits(): Promise<void> {
+    const { rows } = await this.#o.db.query<{ operation_id: string; from_account: string; amount_usdc: string }>(
+      "select operation_id, from_account, amount_usdc from deposits where disposition = 'refund_due' order by created_at limit 20",
+    );
+    for (const d of rows) {
+      try {
+        const hash = await this.#o.chain.once(`deposit:${d.operation_id}`, "refund", () =>
+          this.#o.chain.preparePayment(this.#o.anchor, d.from_account, this.#o.usdc, big(d.amount_usdc)),
+        );
+        await this.#o.db.query("update deposits set disposition = 'refunded', refund_tx = $2 where operation_id = $1", [d.operation_id, hash]);
+        this.#o.log?.(`returned stray deposit ${d.operation_id} to ${d.from_account}: ${hash}`);
+      } catch (error) {
+        this.#o.log?.(`stray deposit ${d.operation_id}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+  }
+
+  /** funded -> settled: the receipt goes on-chain before any bank call. */
+  async #record(payout: PayoutRow): Promise<void> {
+    const quote = await this.#quote(payout);
+    if (!payout.depositTx) throw new Error("funded payout has no deposit transaction");
+    const args = [
+      payoutRecord({
+        payoutId: payout.muxId,
+        bankRef: quote.bankRef,
+        usdcPaid: quote.payUsdc,
+        ngnOut: quote.amountKobo,
+        referenceRate: quote.referenceRate,
+        referenceDate: Number(quote.referenceDate.replaceAll("-", "")),
+        feeUsdc: quote.feeUsdc,
+        quoteId: quote.id,
+        depositTx: Buffer.from(payout.depositTx, "hex"),
+      }),
+    ];
+    let recordTx: string;
+    try {
+      recordTx = await this.#o.chain.once(payout.id, "record_payout", () =>
+        this.#o.chain.prepareContractCall(this.#o.settler, this.#o.contractId, "record_payout", args),
+      );
+    } catch (error) {
+      // Recorded by an earlier transaction whose bookkeeping we lost: the receipt is what matters.
+      if (error instanceof SimulationRefused && registryErrorCode(error.message) === RegistryError.PayoutExists) {
+        recordTx = "recorded-earlier";
+      } else {
+        throw error;
+      }
+    }
+    await transition(this.#o.db, payout.id, "funded", "settled", { recordTx });
+    this.#o.log?.(`${payout.id}: receipt on-chain (${recordTx})`);
+  }
+
+  /**
+   * settled -> paying_bank. The status changes before the transfer call, so a
+   * crash mid-call can never lead to a second transfer: on restart the payout
+   * is found in paying_bank with no answer and goes to a status check.
+   */
+  async #sendToBank(payout: PayoutRow): Promise<void> {
+    const quote = await this.#quote(payout);
+    const sending = await transition(this.#o.db, payout.id, "settled", "paying_bank", {
+      bankProvider: this.#o.rail.provider,
+      bankStatus: SENDING,
+    });
+    let result: TransferResult;
+    try {
+      result = await this.#o.rail.sendTransfer({
+        reference: payout.id,
+        amountKobo: quote.amountKobo,
+        bankCode: quote.bankCode,
+        accountNumber: quote.accountNumber,
+        accountName: quote.accountName,
+        narration: `Payline ${payout.reference}`.slice(0, 100),
+        senderName: this.#o.senderName,
+      });
+    } catch (error) {
+      if (error instanceof BankRailError && error.code !== "outcome_unknown") {
+        // The provider refused outright; no naira moved. Return the USDC.
+        await transition(this.#o.db, payout.id, "paying_bank", "refunding", { bankStatus: error.code, failure: error.message });
+        this.#o.log?.(`${payout.id}: bank refused (${error.code}); refunding`);
+        return;
+      }
+      await updateBankStatus(this.#o.db, payout.id, "paying_bank", UNKNOWN);
+      throw error;
+    }
+    await this.#o.db.query("update payouts set bank_transfer_id = $2, bank_status = $3, updated_at = now() where id = $1", [
+      payout.id,
+      result.providerId,
+      result.providerStatus,
+    ]);
+    this.#o.log?.(`${payout.id}: sent to ${result.provider}, ${result.providerStatus} (${result.providerId ?? "no id yet"})`);
+    await this.#onBankResult({ ...sending, bankTransferId: result.providerId, bankStatus: result.providerStatus }, result);
+  }
+
+  /** paying_bank: only the provider can say paid, failed or refunded. */
+  async #checkBank(payout: PayoutRow): Promise<void> {
+    const unsure = payout.bankStatus === SENDING || payout.bankStatus === UNKNOWN;
+    if (!this.#o.rail.canQueryStatus) {
+      if (unsure) {
+        throw new Error("the transfer call got no answer and this bank rail cannot check status; do not resend");
+      }
+      return; // pending; with no status check available it stays pending
+    }
+    const result = await this.#o.rail.getTransfer(payout.id);
+    await this.#onBankResult(payout, result);
+  }
+
+  async #onBankResult(payout: PayoutRow, result: TransferResult): Promise<void> {
+    if (result.amountKobo !== (await this.#quote(payout)).amountKobo) {
+      throw new Error(`provider reports ${result.amountKobo} kobo, quote was for a different amount`);
+    }
+    switch (result.state) {
+      case "pending":
+        if (result.providerStatus !== payout.bankStatus) await updateBankStatus(this.#o.db, payout.id, "paying_bank", result.providerStatus);
+        return;
+      case "succeeded":
+        await this.#markPaid(payout, result);
+        return;
+      case "failed":
+      case "refunded":
+        await transition(this.#o.db, payout.id, "paying_bank", "refunding", {
+          bankStatus: result.providerStatus,
+          failure: `bank transfer ${result.state}`,
+        });
+        this.#o.log?.(`${payout.id}: bank transfer ${result.state}; refunding`);
+        return;
+    }
+  }
+
+  /** paying_bank -> paid: the bank reference goes on the receipt, then the fee is earned. */
+  async #markPaid(payout: PayoutRow, result: TransferResult): Promise<void> {
+    const quote = await this.#quote(payout);
+    const bankReference = result.providerId ?? payout.id;
+    await this.#o.chain.once(payout.id, "mark_bank_paid", () =>
+      this.#o.chain.prepareContractCall(this.#o.settler, this.#o.contractId, "mark_bank_paid", [
+        payoutSource(payout.muxId),
+        xdr.ScVal.scvString(bankReference),
+      ]),
+    );
+    const feeTx =
+      quote.feeUsdc > 0n
+        ? await this.#o.chain.once(payout.id, "fee", () =>
+            this.#o.chain.preparePayment(this.#o.anchor, this.#o.feesAccount, this.#o.usdc, quote.feeUsdc),
+          )
+        : undefined;
+    await transition(this.#o.db, payout.id, "paying_bank", "paid", {
+      bankStatus: result.providerStatus,
+      bankReference,
+      ...(feeTx === undefined ? {} : { feeTx }),
+    });
+    this.#o.log?.(`${payout.id}: paid, bank reference ${bankReference}`);
+  }
+
+  /** refunding -> refunded: the full amount, fee included, goes back; the receipt says so. */
+  async #refund(payout: PayoutRow): Promise<void> {
+    const quote = await this.#quote(payout);
+    const to = payout.refundTo ?? payout.depositFrom;
+    if (!to) throw new Error("no refund address and no depositor on record");
+    const refundTx = await this.#o.chain.once(payout.id, "refund", () =>
+      this.#o.chain.preparePayment(this.#o.anchor, to, this.#o.usdc, quote.totalUsdc),
+    );
+    if (await this.#hasReceipt(payout)) {
+      await this.#o.chain.once(payout.id, "mark_refunded", () =>
+        this.#o.chain.prepareContractCall(this.#o.settler, this.#o.contractId, "mark_refunded", [
+          payoutSource(payout.muxId),
+          xdr.ScVal.scvBytes(Buffer.from(refundTx, "hex")),
+        ]),
+      );
+    }
+    await transition(this.#o.db, payout.id, "refunding", "refunded", { refundTx });
+    this.#o.log?.(`${payout.id}: refunded ${to} in ${refundTx}`);
+  }
+
+  async #hasReceipt(payout: PayoutRow): Promise<boolean> {
+    try {
+      await this.#o.chain.read(this.#o.settler.publicKey(), this.#o.contractId, "receipt", [payoutSource(payout.muxId)]);
+      return true;
+    } catch (error) {
+      if (error instanceof SimulationRefused && registryErrorCode(error.message) === RegistryError.ReceiptNotFound) return false;
+      throw error;
+    }
+  }
+}

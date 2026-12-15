@@ -1,0 +1,102 @@
+import { Asset, Horizon, Networks, rpc, scValToNative } from "@stellar/stellar-sdk";
+import { NombaRail, type BankRail } from "@payline/bank-rail";
+import { fetchCbnUsdRate, type ReferenceRate } from "@payline/shared";
+import { HORIZON_URL, RPC_URL } from "@payline/stellar";
+import { Chain } from "./chain.js";
+import type { AnchorConfig } from "./config.js";
+import { createDb, type Db } from "./db/index.js";
+import { QuoteService } from "./quotes.js";
+import { Settler } from "./settler.js";
+
+export interface Runtime {
+  readonly db: Db;
+  readonly horizon: Horizon.Server;
+  readonly chain: Chain;
+  readonly rail: BankRail;
+  readonly usdc: Asset;
+  readonly feeBps: number;
+  readonly feesAccount: string;
+  readonly quotes: QuoteService;
+  readonly settler: Settler;
+}
+
+interface RegistryConfig {
+  anchor: string;
+  settler: string;
+  token: string;
+  fee_to: string;
+  fee_bps: number;
+}
+
+/**
+ * Wires the anchor together and checks it against the deployed contract:
+ * our anchor and settler keys, the USDC token and the fee must be exactly
+ * what payline_registry was constructed with, or we refuse to start.
+ */
+export async function createRuntime(config: AnchorConfig, log: (message: string) => void): Promise<Runtime> {
+  const db = createDb(config.databaseUrl);
+  const server = new rpc.Server(RPC_URL);
+  const chain = new Chain({ db, server, networkPassphrase: Networks.TESTNET });
+  const usdc = new Asset("USDC", config.usdcIssuer);
+
+  const raw = await chain.read(config.settler.publicKey(), config.contractId, "config", []);
+  if (!raw) throw new Error("payline_registry returned no config");
+  const registry = scValToNative(raw) as RegistryConfig;
+  const mismatch: string[] = [];
+  if (registry.anchor !== config.anchor.publicKey()) mismatch.push("ANCHOR_SECRET is not the contract's anchor");
+  if (registry.settler !== config.settler.publicKey()) mismatch.push("SETTLER_SECRET is not the contract's settler");
+  if (registry.token !== usdc.contractId(Networks.TESTNET)) mismatch.push("USDC_ISSUER does not match the contract's token");
+  if (mismatch.length) throw new Error(`refusing to start: ${mismatch.join("; ")}`);
+
+  const rail = new NombaRail(config.nomba ? { credentials: config.nomba } : {});
+  const rates = cachedRate(() => fetchCbnUsdRate(), 10 * 60_000);
+  const quotes = new QuoteService({
+    db,
+    rail,
+    referenceRate: rates,
+    bankRefSecret: config.bankRefSecret,
+    anchorAccount: config.anchor.publicKey(),
+    spreadBps: config.spreadBps,
+    feeBps: registry.fee_bps,
+    quoteTtlSeconds: config.quoteTtlSeconds,
+  });
+  const settler = new Settler({
+    db,
+    chain,
+    rail,
+    contractId: config.contractId,
+    settler: config.settler,
+    anchor: config.anchor,
+    feesAccount: registry.fee_to,
+    usdc,
+    senderName: "Payline",
+    log,
+  });
+  return {
+    db,
+    horizon: new Horizon.Server(HORIZON_URL),
+    chain,
+    rail,
+    usdc,
+    feeBps: registry.fee_bps,
+    feesAccount: registry.fee_to,
+    quotes,
+    settler,
+  };
+}
+
+/** Caches the CBN rate; concurrent callers share one fetch, and a failed fetch is not cached. */
+export function cachedRate(fetchRate: () => Promise<ReferenceRate>, ttlMs: number): () => Promise<ReferenceRate> {
+  let cached: { at: number; value: Promise<ReferenceRate> } | undefined;
+  return () => {
+    const now = Date.now();
+    if (!cached || now - cached.at > ttlMs) {
+      const value = fetchRate();
+      cached = { at: now, value };
+      value.catch(() => {
+        if (cached?.value === value) cached = undefined;
+      });
+    }
+    return cached.value;
+  };
+}
