@@ -8,7 +8,8 @@ import { createDb, type Db } from "./db/index.js";
 import { QuoteService } from "./quotes.js";
 import { Settler } from "./settler.js";
 import { buildServer } from "./http/server.js";
-import { Sep10 } from "./http/sep10.js";
+import { Sep10 } from "@payline/stellar";
+import { claimChallenge } from "./http/challenges.js";
 import type { FastifyInstance } from "fastify";
 
 export interface Runtime {
@@ -80,7 +81,7 @@ export async function createRuntime(config: AnchorConfig, log: (message: string)
   });
   const horizon = new Horizon.Server(HORIZON_URL);
   const sep10 = new Sep10({
-    db,
+    claim: claimChallenge(db),
     horizon,
     signingKey: config.sep10SigningKey,
     jwtSecret: config.sep10JwtSecret,

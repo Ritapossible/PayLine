@@ -8,7 +8,8 @@ import { parseUnits, type ReferenceRate } from "@payline/shared";
 import { loadEnvFile } from "../src/config.js";
 import { createDb, migrate, type Db } from "../src/db/index.js";
 import { buildServer } from "../src/http/server.js";
-import { Sep10 } from "../src/http/sep10.js";
+import { Sep10 } from "@payline/stellar";
+import { claimChallenge } from "../src/http/challenges.js";
 import { QuoteService } from "../src/quotes.js";
 
 loadEnvFile(resolve(dirname(fileURLToPath(import.meta.url)), "../../.."));
@@ -72,7 +73,7 @@ describe.skipIf(!url)("anchor HTTP", () => {
       quoteTtlSeconds: 300,
     });
     const sep10 = new Sep10({
-      db,
+      claim: claimChallenge(db),
       horizon,
       signingKey,
       jwtSecret: "j".repeat(32),

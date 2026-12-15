@@ -32,6 +32,16 @@ importers:
 
   packages/bank-rail: {}
 
+  packages/db:
+    dependencies:
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
+    devDependencies:
+      '@types/pg':
+        specifier: ^8.23.1
+        version: 8.23.1
+
   packages/shared: {}
 
   packages/stellar:
@@ -39,6 +49,9 @@ importers:
       '@stellar/stellar-sdk':
         specifier: ^17.5.0
         version: 17.5.0
+      jose:
+        specifier: 6.3.1
+        version: 6.3.1
 
   scripts:
     dependencies:
@@ -60,6 +73,9 @@ importers:
       '@payline/bank-rail':
         specifier: workspace:*
         version: link:../../packages/bank-rail
+      '@payline/db':
+        specifier: workspace:*
+        version: link:../../packages/db
       '@payline/shared':
         specifier: workspace:*
         version: link:../../packages/shared

@@ -6,7 +6,7 @@ import { QuoteError, type QuoteService } from "../quotes.js";
 import { getPayout, getQuote, type PayoutRow, type QuoteRow } from "../store.js";
 import type { Db } from "../db/index.js";
 import type { ReferenceRate } from "@payline/shared";
-import { AuthError, type Sep10 } from "./sep10.js";
+import { Sep10Error, type Sep10 } from "@payline/stellar";
 import { assetIds, priceBody, quoteBody, ratio } from "./sep38.js";
 
 export interface ServerOptions {
@@ -54,7 +54,7 @@ export function buildServer(o: ServerOptions): FastifyInstance {
 
   app.setErrorHandler((error, _request, reply) => {
     if (error instanceof HttpError) return reply.status(error.status).send({ error: error.message, code: error.code });
-    if (error instanceof AuthError) return reply.status(401).send({ error: error.message, code: "unauthorized" });
+    if (error instanceof Sep10Error) return reply.status(401).send({ error: error.message, code: "unauthorized" });
     if (error instanceof QuoteError) return reply.status(QUOTE_STATUS[error.code]).send({ error: error.message, code: error.code });
     if (error instanceof PricingError || error instanceof MoneyError) return reply.status(400).send({ error: error.message, code: "invalid_amount" });
     if (error instanceof BankRailError) {

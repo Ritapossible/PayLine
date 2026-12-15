@@ -1,19 +1,25 @@
 import { createHash } from "node:crypto";
 import { Horizon, Keypair, NotFoundError, StrKey, WebAuth } from "@stellar/stellar-sdk";
 import { SignJWT, jwtVerify } from "jose";
-import type { Db } from "../db/index.js";
 
 /** How long a signed challenge may take to come back, and how long the token lasts. */
 const CHALLENGE_SECONDS = 300;
 const TOKEN_SECONDS = 3600;
 
-export class AuthError extends Error {
-  override readonly name = "AuthError";
+export class Sep10Error extends Error {
+  override readonly name = "Sep10Error";
 }
 
+/**
+ * Records a challenge as used. Returns false when it was already used, so each
+ * signed challenge buys exactly one token. Services keep this in their own table.
+ */
+export type ClaimChallenge = (challenge: { readonly txHash: string; readonly account: string; readonly expiresAt: Date }) => Promise<boolean>;
+
 export interface Sep10Options {
-  readonly db: Db;
-  readonly horizon: Horizon.Server;
+  readonly claim: ClaimChallenge;
+  /** Only `loadAccount` is used: to read an existing account's signers and thresholds. */
+  readonly horizon: Pick<Horizon.Server, "loadAccount">;
   readonly signingKey: Keypair;
   readonly jwtSecret: string;
   readonly homeDomain: string;
@@ -39,7 +45,7 @@ export class Sep10 {
   }
 
   challenge(account: string): string {
-    if (!StrKey.isValidEd25519PublicKey(account)) throw new AuthError("account must be a G... Stellar address");
+    if (!StrKey.isValidEd25519PublicKey(account)) throw new Sep10Error("account must be a G... Stellar address");
     return WebAuth.buildChallengeTx(
       this.#o.signingKey,
       account,
@@ -80,16 +86,12 @@ export class Sep10 {
         WebAuth.verifyChallengeTxSigners(challengeXdr, signingKey.publicKey(), networkPassphrase, [account], homeDomain, webAuthDomain);
       }
     } catch (error) {
-      if (error instanceof WebAuth.InvalidChallengeError) throw new AuthError(error.message);
+      if (error instanceof WebAuth.InvalidChallengeError) throw new Sep10Error(error.message);
       throw error;
     }
 
-    const used = await this.#o.db.query(
-      "insert into sep10_challenges (tx_hash, account, expires_at) values ($1, $2, to_timestamp($3)) on conflict do nothing",
-      [hash, account, maxTime],
-    );
-    if (used.rowCount === 0) throw new AuthError("this challenge has already been used");
-    await this.#o.db.query("delete from sep10_challenges where expires_at < now() - interval '1 hour'");
+    const fresh = await this.#o.claim({ txHash: hash, account, expiresAt: new Date(maxTime * 1000) });
+    if (!fresh) throw new Sep10Error("this challenge has already been used");
 
     const now = Math.floor(Date.now() / 1000);
     return new SignJWT({})
@@ -102,17 +104,22 @@ export class Sep10 {
       .sign(this.#key);
   }
 
-  /** Returns the authenticated account for a bearer token, or throws AuthError. */
-  async verify(authorization: string | undefined): Promise<string> {
+  /** Returns the authenticated account for an `Authorization: Bearer` header, or throws Sep10Error. */
+  verify(authorization: string | undefined): Promise<string> {
     const match = /^Bearer\s+(.+)$/i.exec(authorization ?? "");
-    if (!match?.[1]) throw new AuthError("missing bearer token");
+    if (!match?.[1]) return Promise.reject(new Sep10Error("missing bearer token"));
+    return this.verifyToken(match[1]);
+  }
+
+  /** Returns the authenticated account for a token this server issued, or throws Sep10Error. */
+  async verifyToken(token: string): Promise<string> {
     try {
-      const { payload } = await jwtVerify(match[1], this.#key, { issuer: this.#o.issuer, algorithms: ["HS256"] });
-      if (typeof payload.sub !== "string" || !StrKey.isValidEd25519PublicKey(payload.sub)) throw new AuthError("token has no account");
+      const { payload } = await jwtVerify(token, this.#key, { issuer: this.#o.issuer, algorithms: ["HS256"] });
+      if (typeof payload.sub !== "string" || !StrKey.isValidEd25519PublicKey(payload.sub)) throw new Sep10Error("token has no account");
       return payload.sub;
     } catch (error) {
-      if (error instanceof AuthError) throw error;
-      throw new AuthError("invalid or expired token");
+      if (error instanceof Sep10Error) throw error;
+      throw new Sep10Error("invalid or expired token");
     }
   }
 
