@@ -44,6 +44,7 @@ export interface QuoteRow {
   readonly accountName: string;
   readonly bankRef: Buffer;
   readonly expiresAt: Date;
+  readonly account: string | null;
   readonly createdAt: Date;
 }
 
@@ -66,6 +67,7 @@ export interface PayoutRow {
   readonly refundTx: string | null;
   readonly feeTx: string | null;
   readonly failure: string | null;
+  readonly account: string | null;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 }
@@ -98,6 +100,7 @@ export function toQuote(r: Row): QuoteRow {
     accountName: str(r["account_name"]),
     bankRef: r["bank_ref"] as Buffer,
     expiresAt: date(r["expires_at"]),
+    account: optStr(r["account"]),
     createdAt: date(r["created_at"]),
   };
 }
@@ -122,6 +125,7 @@ export function toPayout(r: Row): PayoutRow {
     refundTx: optStr(r["refund_tx"]),
     feeTx: optStr(r["fee_tx"]),
     failure: optStr(r["failure"]),
+    account: optStr(r["account"]),
     createdAt: date(r["created_at"]),
     updatedAt: date(r["updated_at"]),
   };
@@ -137,8 +141,8 @@ export async function getPayout(db: Queryable, id: string): Promise<PayoutRow | 
   return rows[0] ? toPayout(rows[0] as Row) : null;
 }
 
-export async function getPayoutByReference(db: Queryable, reference: string): Promise<PayoutRow | null> {
-  const { rows } = await db.query("select * from payouts where reference = $1", [reference]);
+export async function getPayoutByReference(db: Queryable, account: string | null, reference: string): Promise<PayoutRow | null> {
+  const { rows } = await db.query("select * from payouts where coalesce(account, '') = coalesce($1, '') and reference = $2", [account, reference]);
   return rows[0] ? toPayout(rows[0] as Row) : null;
 }
 

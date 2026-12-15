@@ -120,6 +120,16 @@ async function main(): Promise<void> {
     env.set("BANK_REF_SECRET", randomBytes(32).toString("hex"));
     console.log("created BANK_REF_SECRET (saved to .env)");
   }
+  // SEP-10: the anchor signs login challenges with its own key (never funded,
+  // never holds money) and signs tokens with a separate secret.
+  if (env.get("SEP10_SIGNING_SECRET") === undefined) {
+    env.set("SEP10_SIGNING_SECRET", Keypair.random().secret());
+    console.log("created SEP10_SIGNING_SECRET (saved to .env)");
+  }
+  if (env.get("SEP10_JWT_SECRET") === undefined) {
+    env.set("SEP10_JWT_SECRET", randomBytes(32).toString("hex"));
+    console.log("created SEP10_JWT_SECRET (saved to .env)");
+  }
 
   const usdcContractId = USDC.contractId(NETWORK_PASSPHRASE);
   env.set("USDC_ISSUER", USDC_ISSUER);

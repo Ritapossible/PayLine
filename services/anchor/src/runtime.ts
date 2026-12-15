@@ -7,6 +7,9 @@ import type { AnchorConfig } from "./config.js";
 import { createDb, type Db } from "./db/index.js";
 import { QuoteService } from "./quotes.js";
 import { Settler } from "./settler.js";
+import { buildServer } from "./http/server.js";
+import { Sep10 } from "./http/sep10.js";
+import type { FastifyInstance } from "fastify";
 
 export interface Runtime {
   readonly db: Db;
@@ -18,6 +21,9 @@ export interface Runtime {
   readonly feesAccount: string;
   readonly quotes: QuoteService;
   readonly settler: Settler;
+  readonly referenceRate: () => Promise<ReferenceRate>;
+  /** Builds the HTTP server (SEP-10, SEP-38, payouts). Not listening until the caller says so. */
+  readonly http: (logger?: boolean) => FastifyInstance;
 }
 
 interface RegistryConfig {
@@ -72,9 +78,35 @@ export async function createRuntime(config: AnchorConfig, log: (message: string)
     senderName: "Payline",
     log,
   });
+  const horizon = new Horizon.Server(HORIZON_URL);
+  const sep10 = new Sep10({
+    db,
+    horizon,
+    signingKey: config.sep10SigningKey,
+    jwtSecret: config.sep10JwtSecret,
+    homeDomain: config.homeDomain,
+    webAuthDomain: config.homeDomain,
+    issuer: `${config.baseUrl}/auth`,
+    networkPassphrase: Networks.TESTNET,
+  });
+  const http = (logger = false) =>
+    buildServer({
+      db,
+      quotes,
+      sep10,
+      referenceRate: rates,
+      usdcIssuer: config.usdcIssuer,
+      signingKey: config.sep10SigningKey.publicKey(),
+      anchorAccount: config.anchor.publicKey(),
+      networkPassphrase: Networks.TESTNET,
+      baseUrl: config.baseUrl,
+      spreadBps: config.spreadBps,
+      feeBps: registry.fee_bps,
+      logger,
+    });
   return {
     db,
-    horizon: new Horizon.Server(HORIZON_URL),
+    horizon,
     chain,
     rail,
     usdc,
@@ -82,6 +114,8 @@ export async function createRuntime(config: AnchorConfig, log: (message: string)
     feesAccount: registry.fee_to,
     quotes,
     settler,
+    referenceRate: rates,
+    http,
   };
 }
 

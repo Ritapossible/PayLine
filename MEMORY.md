@@ -99,6 +99,9 @@ Payline lets businesses, individuals, developers and AI agents pay any Nigerian 
 - **Durable on-chain steps:** every signed transaction is stored in `chain_ops` before submission. After a crash the same envelope is confirmed or resubmitted; a replacement is built only once the stored one has expired (or hit a bad sequence) and can never land. A transaction that fails on-chain stops the payout as `needs_support`.
 - **One worker:** a Postgres advisory lock lets only one anchor worker act at a time. The watcher polls Horizon (not a stream) and resumes from its saved cursor.
 - **Expiry:** unfunded payouts expire 5 minutes after the deadline, so a deposit that landed in time is matched first.
+- **SEP-10:** challenges are signed by a dedicated key (`SEP10_SIGNING_SECRET`) that never holds money; tokens are HS256 JWTs (`SEP10_JWT_SECRET`), 1 hour. An existing account must meet its medium threshold; a new account must sign with its master key. Each signed challenge buys one token (replays refused).
+- **Ownership:** quotes and payouts belong to the SEP-10 account that made them. Another account's quote or payout answers 404, never 403, so ids reveal nothing. Payout references are unique per account.
+- **SEP-38 scope:** USDC to NGN only, and only a fixed naira amount (`buy_amount`); `sell_amount` is refused with an explanation. The bank account travels in extension fields `payline_bank_code` and `payline_account_number`; the quote returns `payline_bank` (masked number, resolved name) and `payline_rates` (executed rate, CBN rate, date, source hash, gap, spread, fee).
 
 ### Agents
 - **Payers:** `POST /v1/payouts` with `{ bank_code, account_number, amount_ngn, reference }`. The first call returns 402 with the USDC amount, pay-to address, quote id, expiry and the resolved account name. The agent signs, retries with `X-PAYMENT`, the facilitator settles, and only then does the anchor pay the bank.

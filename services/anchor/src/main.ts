@@ -1,7 +1,8 @@
 /**
- * The sandbox anchor's worker: watches the anchor account for deposits and
- * moves payouts through settle, bank payout and refunds. One worker at a time
- * holds a Postgres advisory lock; a second copy waits instead of double-acting.
+ * The sandbox anchor: the HTTP server (SEP-10, SEP-38, payouts) and the worker
+ * that watches the anchor account for deposits and moves payouts through
+ * settle, bank payout and refunds. The HTTP side can run in many copies; only
+ * one worker acts at a time (Postgres advisory lock), others wait.
  */
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,6 +19,10 @@ const config = readConfig();
 const runtime = await createRuntime(config, log);
 const applied = await migrate(runtime.db);
 if (applied.length) log(`applied migrations: ${applied.join(", ")}`);
+
+const app = runtime.http(true);
+await app.listen({ port: config.port, host: "0.0.0.0" });
+log(`HTTP on ${config.baseUrl} (SEP-10 /auth, SEP-38 /sep38, /payouts)`);
 
 const lock = await runtime.db.connect();
 log("waiting for the worker lock");
@@ -38,6 +43,7 @@ while (!controller.signal.aborted) {
 }
 
 log("stopping");
+await app.close();
 await lock.query("select pg_advisory_unlock($1)", [LOCK_WORKER]).catch(() => undefined);
 lock.release();
 await runtime.db.end();

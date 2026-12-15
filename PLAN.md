@@ -51,7 +51,7 @@ Consequences for the contract:
 - [x] `bankRef()` (HMAC) and `fetchCbnUsdRate()` in `packages/shared` (26 tests)
 
 ### Step 2: Sandbox anchor and bank rail (17-19 Dec), Must
-- [ ] SEP-10, SEP-38 HTTP endpoints `GET /prices`, `POST /quote`, `GET /quote/:id` (the quote engine behind them is done)
+- [x] HTTP (done 15 Dec): SEP-10 `/auth`, SEP-38 `/sep38/info`, `/prices`, `/price`, `POST /quote`, `GET /quote/:id`, Payline `POST /payouts`, `GET /payouts/:id`, and `/.well-known/stellar.toml`; checked live with a real SEP-10 login and a Nomba name lookup
 - [x] Quote engine: CBN rate, published 1% anchor spread, 0.5% fee as its own line, account name from the bank, firm for 5 minutes (done 15 Dec)
 - [x] Muxed deposit address per payout; the watcher polls Horizon from a saved cursor and matches deposits by muxed id (done 15 Dec)
 - [x] `packages/bank-rail`: `BankRail` interface and Nomba adapter (banks, name lookup, transfer, status check with credentials), 15 tests; `pnpm smoke:bank` passes live against the Nomba sandbox (done 15 Dec)

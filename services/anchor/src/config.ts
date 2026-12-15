@@ -13,6 +13,12 @@ export interface AnchorConfig {
   readonly spreadBps: number;
   readonly quoteTtlSeconds: number;
   readonly pollIntervalMs: number;
+  readonly sep10SigningKey: Keypair;
+  readonly sep10JwtSecret: string;
+  readonly port: number;
+  /** Public base URL; its host is the SEP-10 home domain. */
+  readonly baseUrl: string;
+  readonly homeDomain: string;
   readonly nomba?: NombaCredentials;
 }
 
@@ -55,6 +61,16 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AnchorConfig {
   const bankRefSecret = required(env, "BANK_REF_SECRET");
   if (Buffer.byteLength(bankRefSecret) < 32) throw new ConfigError("BANK_REF_SECRET must be at least 32 bytes");
 
+  const sep10JwtSecret = required(env, "SEP10_JWT_SECRET");
+  if (Buffer.byteLength(sep10JwtSecret) < 32) throw new ConfigError("SEP10_JWT_SECRET must be at least 32 bytes");
+  const baseUrl = (env["ANCHOR_BASE_URL"]?.trim() || "http://localhost:8787").replace(/\/+$/, "");
+  let homeDomain: string;
+  try {
+    homeDomain = new URL(baseUrl).host;
+  } catch {
+    throw new ConfigError("ANCHOR_BASE_URL is not a URL");
+  }
+
   const nombaId = env["NOMBA_CLIENT_ID"]?.trim();
   const nombaSecret = env["NOMBA_CLIENT_SECRET"]?.trim();
   const nombaAccount = env["NOMBA_ACCOUNT_ID"]?.trim();
@@ -71,6 +87,11 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AnchorConfig {
     spreadBps: integer(env, "ANCHOR_SPREAD_BPS", 100, 0, 1000),
     quoteTtlSeconds: integer(env, "QUOTE_TTL_SECONDS", 300, 60, 3600),
     pollIntervalMs: integer(env, "ANCHOR_POLL_MS", 5000, 1000, 60_000),
+    sep10SigningKey: secretKey(env, "SEP10_SIGNING_SECRET"),
+    sep10JwtSecret,
+    port: integer(env, "ANCHOR_PORT", 8787, 1, 65_535),
+    baseUrl,
+    homeDomain,
   };
   return nombaParts === 3
     ? { ...config, nomba: { clientId: nombaId ?? "", clientSecret: nombaSecret ?? "", accountId: nombaAccount ?? "" } }

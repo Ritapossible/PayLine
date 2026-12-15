@@ -66,7 +66,7 @@ export class QuoteService {
    * The account name comes from the bank before any money moves; the transfer
    * later uses this exact name.
    */
-  async createQuote(input: { amountKobo: bigint; bankCode: string; accountNumber: string }): Promise<QuoteRow> {
+  async createQuote(input: { amountKobo: bigint; bankCode: string; accountNumber: string; account?: string }): Promise<QuoteRow> {
     const bank = await this.bank(input.bankCode);
     const account = await this.#o.rail.resolveAccount(input.bankCode, input.accountNumber);
     const reference = await this.#o.referenceRate();
@@ -80,8 +80,8 @@ export class QuoteService {
     const { rows } = await this.#o.db.query(
       `insert into quotes (id, amount_kobo, pay_usdc, fee_usdc, total_usdc, offered_rate, executed_rate,
          reference_rate, reference_date, reference_sha256, gap_bps, spread_bps, fee_bps,
-         bank_code, bank_name, account_number, account_name, bank_ref, expires_at, created_at)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
+         bank_code, bank_name, account_number, account_name, bank_ref, expires_at, created_at, account)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
        returning *`,
       [
         newId("qt", now.getTime()),
@@ -104,6 +104,7 @@ export class QuoteService {
         bankRef(this.#o.bankRefSecret, input.bankCode, input.accountNumber),
         new Date(now.getTime() + this.#o.quoteTtlSeconds * 1000),
         now,
+        input.account ?? null,
       ],
     );
     return toQuote(rows[0] as Record<string, unknown>);
@@ -113,7 +114,7 @@ export class QuoteService {
    * Turns a quote into a payout with its own deposit address. `reference` is
    * the caller's idempotency key: repeating the call returns the same payout.
    */
-  async createPayout(input: { quoteId: string; reference: string; refundTo?: string }): Promise<PayoutRow> {
+  async createPayout(input: { quoteId: string; reference: string; refundTo?: string; account?: string }): Promise<PayoutRow> {
     if (!REFERENCE.test(input.reference)) {
       throw new QuoteError("invalid_reference", "reference must be 1 to 64 letters, digits or _ . : -");
     }
@@ -121,11 +122,13 @@ export class QuoteService {
       throw new QuoteError("invalid_refund_address", "refund_to must be a G... Stellar address");
     }
 
-    const existing = await getPayoutByReference(this.#o.db, input.reference);
+    const account = input.account ?? null;
+    const existing = await getPayoutByReference(this.#o.db, account, input.reference);
     if (existing) return sameRequest(existing, input);
 
     const quote = await getQuote(this.#o.db, input.quoteId);
-    if (!quote) throw new QuoteError("quote_not_found", `quote ${input.quoteId} does not exist`);
+    // Another account's quote is reported as missing, never as someone else's.
+    if (!quote || quote.account !== account) throw new QuoteError("quote_not_found", `quote ${input.quoteId} does not exist`);
     if (quote.expiresAt.getTime() <= this.#now().getTime()) throw new QuoteError("quote_expired", `quote ${quote.id} has expired`);
 
     const { rows: seq } = await this.#o.db.query<{ id: string }>("select nextval('payout_mux_id')::text as id");
@@ -133,16 +136,16 @@ export class QuoteService {
     const depositAddress = new MuxedAccount(new Account(this.#o.anchorAccount, "0"), muxId.toString()).accountId();
 
     const { rows } = await this.#o.db.query(
-      `insert into payouts (id, mux_id, quote_id, reference, deposit_address, funds_deadline, refund_to)
-       values ($1, $2, $3, $4, $5, $6, $7)
+      `insert into payouts (id, mux_id, quote_id, reference, deposit_address, funds_deadline, refund_to, account)
+       values ($1, $2, $3, $4, $5, $6, $7, $8)
        on conflict do nothing
        returning *`,
-      [newId("po", this.#now().getTime()), muxId.toString(), quote.id, input.reference, depositAddress, quote.expiresAt, input.refundTo ?? null],
+      [newId("po", this.#now().getTime()), muxId.toString(), quote.id, input.reference, depositAddress, quote.expiresAt, input.refundTo ?? null, account],
     );
     if (rows[0]) return toPayout(rows[0] as Record<string, unknown>);
 
     // Lost a race: either the same reference (idempotent repeat) or the quote was taken.
-    const raced = await getPayoutByReference(this.#o.db, input.reference);
+    const raced = await getPayoutByReference(this.#o.db, account, input.reference);
     if (raced) return sameRequest(raced, input);
     throw new QuoteError("quote_used", `quote ${quote.id} already has a payout`);
   }

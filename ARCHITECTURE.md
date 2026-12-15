@@ -37,7 +37,7 @@ The employer and agents never touch bank rails directly. USDC settles on-chain f
 | Payout API | `services/api` | REST API, API keys, idempotency, payout state machine, webhooks, x402 endpoint, MCP server |
 | Payroll engine | `services/engine` | Split, quote, reference rate, preview, build the `run_payroll` call |
 | SDK | `packages/sdk` | Typed client from `openapi.yaml`, `verifyWebhook()` |
-| Sandbox anchor | `services/anchor` | Quotes, muxed deposit addresses, Horizon deposit watcher, settler (receipt, bank payout, refunds); SEP-10/SEP-38 HTTP next |
+| Sandbox anchor | `services/anchor` | SEP-10 auth, SEP-38 quotes, payouts with muxed deposit addresses, Horizon deposit watcher, settler (receipt, bank payout, refunds) |
 | Stellar helpers | `packages/stellar` | Testnet network, Soroban invoke/read, contract ScVal encoders, `deploy/testnet.json` |
 | Bank rail | `packages/bank-rail` | `BankRail` interface and the Nomba sandbox adapter; final transfer status only from the provider |
 | Shared | `packages/shared` | Types, 7-decimal money helpers, rate and gap math |

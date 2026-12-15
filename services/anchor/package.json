@@ -14,6 +14,8 @@
     "@payline/shared": "workspace:*",
     "@payline/stellar": "workspace:*",
     "@stellar/stellar-sdk": "^17.5.0",
+    "fastify": "5.12.9",
+    "jose": "6.3.1",
     "pg": "^8.23.1"
   },
   "devDependencies": {
