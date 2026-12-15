@@ -49,6 +49,8 @@ pnpm test              # TypeScript unit tests
 pnpm smoke:bank        # live check against the Nomba sandbox: banks, name lookup, a transfer, a refused transfer
 pnpm smoke:anchor      # live end to end on testnet: deposit, on-chain receipt, Nomba transfer, refunds (needs Postgres)
 pnpm anchor            # run the sandbox anchor worker
+pnpm api               # run the Payline API (sign-in, organizations, API keys)
+pnpm smoke:api         # live: Stellar sign-in with the treasury, create, use and revoke an API key (API running)
 cd contracts && cargo test
 ```
 

@@ -2,7 +2,7 @@ import { Account, MuxedAccount, StrKey } from "@stellar/stellar-sdk";
 import type { Bank, BankRail } from "@payline/bank-rail";
 import { bankRef, type ReferenceRate } from "@payline/shared";
 import type { Db } from "./db/index.js";
-import { newId } from "./ids.js";
+import { newId } from "@payline/shared";
 import { priceNairaPayout } from "./pricing.js";
 import { getPayoutByReference, getQuote, toPayout, toQuote, type PayoutRow, type QuoteRow } from "./store.js";
 

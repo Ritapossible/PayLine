@@ -1,0 +1,80 @@
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
+import { Keypair, StrKey } from "@stellar/stellar-sdk";
+
+export interface ApiConfig {
+  readonly databaseUrl: string;
+  readonly port: number;
+  /** Public base URL; its host is the SEP-10 home domain. */
+  readonly baseUrl: string;
+  readonly homeDomain: string;
+  /** Signs SEP-10 challenges for Stellar sign-in. Holds no money. */
+  readonly sep10SigningKey: Keypair;
+  /** HS256 key for Stellar sign-in tokens. */
+  readonly sessionSecret: string;
+  /** Payline's own Privy app id; email and Google sign-in are off without it. */
+  readonly privyAppId?: string;
+  readonly corsOrigins: readonly string[];
+}
+
+export class ConfigError extends Error {
+  override readonly name = "ConfigError";
+}
+
+/** Loads the repository's .env (if present) without overriding variables already set. */
+export function loadEnvFile(root: string): void {
+  const file = resolve(root, ".env");
+  if (existsSync(file)) process.loadEnvFile(file);
+}
+
+function required(env: NodeJS.ProcessEnv, name: string): string {
+  const value = env[name]?.trim();
+  if (!value) throw new ConfigError(`${name} is not set`);
+  return value;
+}
+
+function url(name: string, value: string): URL {
+  try {
+    return new URL(value);
+  } catch {
+    throw new ConfigError(`${name} is not a URL`);
+  }
+}
+
+export function readConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
+  if ((env["STELLAR_NETWORK"] ?? "testnet") !== "testnet") throw new ConfigError("Payline runs on Stellar testnet only");
+
+  const signing = required(env, "API_SEP10_SIGNING_SECRET");
+  if (!StrKey.isValidEd25519SecretSeed(signing)) throw new ConfigError("API_SEP10_SIGNING_SECRET is not a Stellar secret key");
+  const sessionSecret = required(env, "API_SESSION_SECRET");
+  if (Buffer.byteLength(sessionSecret) < 32) throw new ConfigError("API_SESSION_SECRET must be at least 32 bytes");
+
+  const portRaw = env["API_PORT"]?.trim() || "8788";
+  const port = Number(portRaw);
+  if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new ConfigError("API_PORT must be a port number");
+
+  const baseUrl = (env["API_BASE_URL"]?.trim() || `http://localhost:${port}`).replace(/\/+$/, "");
+  const homeDomain = url("API_BASE_URL", baseUrl).host;
+
+  const corsOrigins = (env["API_CORS_ORIGINS"] ?? "")
+    .split(",")
+    .map((o) => o.trim())
+    .filter(Boolean)
+    .map((o) => {
+      const parsed = url("API_CORS_ORIGINS", o);
+      if (parsed.origin !== o) throw new ConfigError(`API_CORS_ORIGINS entries must be bare origins like https://app.example.com, got ${o}`);
+      return o;
+    });
+
+  const privyAppId = env["PRIVY_APP_ID"]?.trim();
+  const config: ApiConfig = {
+    databaseUrl: required(env, "DATABASE_URL"),
+    port,
+    baseUrl,
+    homeDomain,
+    sep10SigningKey: Keypair.fromSecret(signing),
+    sessionSecret,
+    corsOrigins,
+  };
+  return privyAppId ? { ...config, privyAppId } : config;
+}

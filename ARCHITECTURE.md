@@ -34,13 +34,14 @@ The employer and agents never touch bank rails directly. USDC settles on-chain f
 |---|---|---|
 | Contract | `contracts/payline_registry` | Payees, owner-only destinations, the payroll run, append-only receipts |
 | Web app | `apps/web` | Employer dashboard, payee app, public receipt pages |
-| Payout API | `services/api` | REST API, API keys, idempotency, payout state machine, webhooks, x402 endpoint, MCP server |
+| Payout API | `services/api` | Sign-in (Privy email/Google or Stellar SEP-10, one account), organizations, API keys; next: payouts, idempotency, webhooks, x402 endpoint, MCP server |
 | Payroll engine | `services/engine` | Split, quote, reference rate, preview, build the `run_payroll` call |
 | SDK | `packages/sdk` | Typed client from `openapi.yaml`, `verifyWebhook()` |
 | Sandbox anchor | `services/anchor` | SEP-10 auth, SEP-38 quotes, payouts with muxed deposit addresses, Horizon deposit watcher, settler (receipt, bank payout, refunds) |
-| Stellar helpers | `packages/stellar` | Testnet network, Soroban invoke/read, contract ScVal encoders, `deploy/testnet.json` |
+| Stellar helpers | `packages/stellar` | Testnet network, Soroban invoke/read, contract ScVal encoders, SEP-10, `deploy/testnet.json` |
 | Bank rail | `packages/bank-rail` | `BankRail` interface and the Nomba sandbox adapter; final transfer status only from the provider |
-| Shared | `packages/shared` | Types, 7-decimal money helpers, rate and gap math |
+| Shared | `packages/shared` | Types, 7-decimal money helpers, rate and gap math, sortable ids |
+| Database | `packages/db` | Postgres pool per schema (anchor `public`, API `api`), migrations, bigint columns |
 | Scripts | `scripts` | Deploy contract, seed demo accounts, agent demo script |
 
 ## Contract: `payline_registry`

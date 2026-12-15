@@ -1,0 +1,23 @@
+{
+  "name": "@payline/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "start": "tsx src/main.ts",
+    "smoke": "tsx smoke/accounts.ts"
+  },
+  "dependencies": {
+    "@payline/db": "workspace:*",
+    "@payline/shared": "workspace:*",
+    "@payline/stellar": "workspace:*",
+    "@stellar/stellar-sdk": "^17.5.0",
+    "fastify": "5.12.9",
+    "jose": "6.3.1"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.16"
+  }
+}

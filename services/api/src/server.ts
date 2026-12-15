@@ -1,0 +1,155 @@
+import Fastify, { type FastifyInstance } from "fastify";
+import { Sep10Error, type Sep10 } from "@payline/stellar";
+import { getMe, linkIdentity, renameOrganization, type Me } from "./accounts.js";
+import type { Authenticator } from "./auth.js";
+import type { Db } from "./db.js";
+import { ApiError } from "./errors.js";
+import { createKey, listKeys, revokeKey, type ApiKey } from "./keys.js";
+
+export interface ServerOptions {
+  readonly db: Db;
+  readonly auth: Authenticator;
+  readonly sep10: Sep10;
+  /** Public key that signs SEP-10 challenges (published in stellar.toml). */
+  readonly signingKey: string;
+  readonly networkPassphrase: string;
+  /** Public base URL, e.g. https://api.payline.dev. */
+  readonly baseUrl: string;
+  /** Browser origins allowed to call the API (the dashboard). */
+  readonly corsOrigins: readonly string[];
+  readonly logger?: boolean;
+}
+
+export const NETWORK = "stellar:testnet";
+
+const keyBody = (k: ApiKey) => ({
+  id: k.id,
+  name: k.name,
+  hint: k.hint,
+  created_at: k.createdAt.toISOString(),
+  last_used_at: k.lastUsedAt?.toISOString() ?? null,
+  revoked_at: k.revokedAt?.toISOString() ?? null,
+});
+
+const meBody = (me: Me) => ({
+  id: me.userId,
+  created_at: me.createdAt.toISOString(),
+  sign_in_methods: me.identities.map((i) => ({ provider: i.provider, subject: i.subject, linked_at: i.createdAt.toISOString() })),
+  organization: me.organization,
+});
+
+const name = (max: number) => ({ type: "string", minLength: 1, maxLength: max, pattern: "\\S" }) as const;
+
+export function buildServer(o: ServerOptions): FastifyInstance {
+  const app = Fastify({
+    logger: o.logger ?? false,
+    bodyLimit: 64 * 1024,
+    // Unknown fields are refused, not silently dropped: a typo in a payout request must fail loudly.
+    ajv: { customOptions: { removeAdditional: false } },
+  });
+  const origins = new Set(o.corsOrigins);
+
+  // CORS for the dashboard only: listed origins, bearer tokens (no cookies), so no CSRF surface.
+  app.addHook("onRequest", async (request, reply) => {
+    const origin = request.headers.origin;
+    if (origin && origins.has(origin)) {
+      reply.header("access-control-allow-origin", origin).header("vary", "Origin");
+      if (request.method === "OPTIONS") {
+        return reply
+          .header("access-control-allow-methods", "GET, POST, PATCH, DELETE")
+          .header("access-control-allow-headers", "authorization, content-type, idempotency-key")
+          .header("access-control-max-age", "600")
+          .status(204)
+          .send();
+      }
+    }
+  });
+
+  // Every JSON object says which network it is about (API.md).
+  app.addHook("preSerialization", async (_request, _reply, payload) =>
+    payload && typeof payload === "object" && !Array.isArray(payload) ? { ...payload, network: NETWORK } : payload,
+  );
+
+  app.setErrorHandler((error, _request, reply) => {
+    if (error instanceof ApiError) return reply.status(error.status).send({ code: error.code, message: error.message });
+    if (error instanceof Sep10Error) return reply.status(401).send({ code: "unauthorized", message: error.message });
+    const fastifyError = error as { validation?: unknown; statusCode?: number; message?: string };
+    if (fastifyError.validation || fastifyError.statusCode === 400 || fastifyError.statusCode === 415) {
+      return reply.status(400).send({ code: "invalid_request", message: fastifyError.message ?? "invalid request" });
+    }
+    if (fastifyError.statusCode === 413) return reply.status(413).send({ code: "invalid_request", message: "request body too large" });
+    app.log.error(error);
+    return reply.status(500).send({ code: "internal", message: "internal error" });
+  });
+  app.setNotFoundHandler((_request, reply) => reply.status(404).send({ code: "not_found", message: "no such endpoint" }));
+
+  app.get("/health", () => ({ ok: true }));
+
+  app.get("/.well-known/stellar.toml", (_request, reply) =>
+    reply
+      .type("text/plain")
+      .send([`NETWORK_PASSPHRASE="${o.networkPassphrase}"`, `SIGNING_KEY="${o.signingKey}"`, `WEB_AUTH_ENDPOINT="${o.baseUrl}/v1/auth/stellar"`, ""].join("\n")),
+  );
+
+  // Stellar sign-in (SEP-10): GET a challenge for an account, sign it, POST it back for a token.
+  app.get<{ Querystring: { account: string } }>(
+    "/v1/auth/stellar",
+    { schema: { querystring: { type: "object", required: ["account"], properties: { account: { type: "string", maxLength: 56 } } } } },
+    (request) => {
+      try {
+        return { transaction: o.sep10.challenge(request.query.account), network_passphrase: o.networkPassphrase };
+      } catch (error) {
+        if (error instanceof Sep10Error) throw new ApiError("invalid_request", error.message);
+        throw error;
+      }
+    },
+  );
+  app.post<{ Body: { transaction: string } }>(
+    "/v1/auth/stellar",
+    { schema: { body: { type: "object", required: ["transaction"], properties: { transaction: { type: "string", maxLength: 8192 } } } } },
+    async (request) => ({ token: await o.sep10.token(request.body.transaction) }),
+  );
+
+  app.get("/v1/auth/methods", () => ({ privy: o.auth.privyEnabled, stellar: true }));
+
+  app.get("/v1/me", async (request) => meBody(await getMe(o.db, await o.auth.session(request.headers.authorization))));
+
+  // Add the other sign-in method: send its token while signed in with the first.
+  app.post<{ Body: { token: string } }>(
+    "/v1/me/sign-in-methods",
+    { schema: { body: { type: "object", required: ["token"], properties: { token: { type: "string", maxLength: 8192 } } } } },
+    async (request) => {
+      const session = await o.auth.session(request.headers.authorization);
+      await linkIdentity(o.db, session.userId, await o.auth.identity(request.body.token));
+      return meBody(await getMe(o.db, session));
+    },
+  );
+
+  app.patch<{ Body: { name: string } }>(
+    "/v1/organization",
+    { schema: { body: { type: "object", required: ["name"], additionalProperties: false, properties: { name: name(100) } } } },
+    async (request) => {
+      const session = await o.auth.session(request.headers.authorization);
+      await renameOrganization(o.db, session, request.body.name.trim());
+      return meBody(await getMe(o.db, session));
+    },
+  );
+
+  app.get("/v1/api-keys", async (request) => ({ data: (await listKeys(o.db, await o.auth.session(request.headers.authorization))).map(keyBody) }));
+
+  app.post<{ Body: { name: string } }>(
+    "/v1/api-keys",
+    { schema: { body: { type: "object", required: ["name"], additionalProperties: false, properties: { name: name(60) } } } },
+    async (request, reply) => {
+      const session = await o.auth.session(request.headers.authorization);
+      const { key, secret } = await createKey(o.db, session, request.body.name.trim());
+      return reply.status(201).send({ ...keyBody(key), secret });
+    },
+  );
+
+  app.delete<{ Params: { id: string } }>("/v1/api-keys/:id", async (request) =>
+    keyBody(await revokeKey(o.db, await o.auth.session(request.headers.authorization), request.params.id)),
+  );
+
+  return app;
+}

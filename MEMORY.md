@@ -114,6 +114,15 @@ Payline lets businesses, individuals, developers and AI agents pay any Nigerian 
 - Payee wallets are contract addresses (C...), so they hold USDC without trustlines.
 - **Payline has its own keys, accounts and contracts.** Nothing is shared with CarePurse.
 
+### Sign-in (decided 15 Dec)
+- **Two ways in, one account.** People new to crypto sign in with **Privy** (email or Google, no seed phrase), the same pattern as CarePurse. People with a Stellar wallet sign in with **SEP-10** (sign a challenge). The passkey smart-wallet plan (`smart-account-kit`) stays: it is how a signed-in employer approves money, not how they log in.
+- Each sign-in method is an **identity** (`privy` + `did:privy:...`, or `stellar` + `G...`). A user can link one of each: send the other method's token while signed in (`POST /v1/me/sign-in-methods`). An identity that already belongs to another account is refused (409), never moved or merged.
+- The first sign-in creates the user and an organization they own. Money, API keys and payouts belong to the organization.
+- Privy tokens are ES256 JWTs (issuer `privy.io`, audience = our app id), checked with Privy's published keys; no Privy secret is needed to sign in. **Payline uses its own Privy app** (`PRIVY_APP_ID`); without it, email sign-in answers 503 and Stellar sign-in still works.
+- The API runs its own SEP-10 (`API_SEP10_SIGNING_SECRET`, `API_SESSION_SECRET`), separate from the anchor's, so the anchor stays replaceable by a licensed one.
+- **API keys:** `pl_test_` + 192 random bits, shown once, stored as SHA-256. Created and revoked only by a signed-in person (a key cannot manage keys). At most 20 active keys per organization. Revocation takes effect on the next request.
+- The dashboard sends bearer tokens, never cookies, and CORS allows only the origins in `API_CORS_ORIGINS`. Request bodies with unknown fields are refused, not silently trimmed.
+
 ### Wording
 - Every naira screen says: **"Live Stellar Testnet settlement · sandbox bank payout"**.
 - A payslip status reads "Settled on Stellar", then "Paid to bank".

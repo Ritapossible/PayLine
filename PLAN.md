@@ -60,7 +60,9 @@ Consequences for the contract:
 
 ### Step 3: Payout API (20-21 Dec), Must
 - [ ] `services/api` (Fastify + Postgres): banks, resolve, quotes, payouts, list, CSV, receipts
-- [ ] Self-serve API keys (hashed at rest, `pl_test_` prefix), idempotent `reference`
+- [x] Sign-in: Privy (email or Google) for people new to crypto and Stellar SEP-10, linked to one account; organizations (done 15 Dec, `pnpm smoke:api` passes live)
+- [x] Self-serve API keys (hashed at rest, `pl_test_` prefix, shown once, revocable) (done 15 Dec)
+- [ ] Idempotent `reference`
 - [ ] Payout state machine with the statuses in `API.md`
 - [ ] Signed webhooks with retries
 - [ ] `openapi.yaml` kept in sync and checked in CI
@@ -69,7 +71,7 @@ Consequences for the contract:
 No new features after this point. Only the items in this plan and fixes.
 
 ### Step 4: Dashboard and payroll (22-24 Dec), Must
-- [ ] Passkey sign-in (smart-account-kit); treasury balance
+- [ ] Privy sign-in page (email or Google, Payline's own Privy app) and "Sign in with a Stellar wallet"; passkey smart wallet (smart-account-kit) to approve money; treasury balance
 - [ ] Single payout: bank, amount, name check, quote, sign, receipt
 - [ ] Payroll: payees, amounts, preview with quote timers, one signature per 50 payees, payslips
 - [ ] Payee app: split, bank account, payslips; agent payees under their owner

@@ -102,6 +102,31 @@ importers:
         specifier: ^4.23.16
         version: 4.23.16
 
+  services/api:
+    dependencies:
+      '@payline/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      '@payline/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
+      '@payline/stellar':
+        specifier: workspace:*
+        version: link:../../packages/stellar
+      '@stellar/stellar-sdk':
+        specifier: ^17.5.0
+        version: 17.5.0
+      fastify:
+        specifier: 5.12.9
+        version: 5.12.9
+      jose:
+        specifier: 6.3.1
+        version: 6.3.1
+    devDependencies:
+      tsx:
+        specifier: ^4.23.16
+        version: 4.23.16
+
 packages:
 
   '@esbuild/aix-ppc64@0.28.2':

@@ -4,7 +4,7 @@ One payout engine, four ways in. Each surface calls the same quote, settle, bank
 
 | Surface | For | Auth | Funding |
 |---|---|---|---|
-| Dashboard | Businesses and individuals | Passkey smart wallet | Their own treasury smart account |
+| Dashboard | Businesses and individuals | Sign in with Privy (email or Google) or a Stellar wallet (SEP-10); approve money with a passkey smart wallet | Their own treasury smart account |
 | REST API + webhooks + TypeScript SDK | Developers | API key (`Authorization: Bearer pl_test_...`) | Their treasury (balance mode) or a per-payout deposit (deposit mode) |
 | x402 endpoint | AI agents with no account | None; the payment is the auth | The agent's own USDC, paid inside the request |
 | MCP server | AI assistants (Claude, ChatGPT and others) | None for quotes; payment over x402 | Same as x402 |
@@ -101,10 +101,24 @@ A person or agent registered to an employer. The payee's owner sets the split an
 
 Keys are self-serve in the dashboard (Settings, Developers). `pl_test_` keys only exist on testnet.
 
+## Accounts and sign-in
+
+| Method and path | What it does |
+|---|---|
+| `GET /v1/auth/methods` | Which sign-in methods this server has on (`privy`, `stellar`) |
+| `GET /v1/auth/stellar?account=G...` | SEP-10 challenge to sign |
+| `POST /v1/auth/stellar` | `{ transaction }` (signed challenge) to `{ token }`, valid 1 hour, single use per challenge |
+| `GET /v1/me` | The signed-in user, their sign-in methods and organization |
+| `POST /v1/me/sign-in-methods` | `{ token }` of the other method (Privy or Stellar) to link it |
+| `PATCH /v1/organization` | `{ name }` |
+| `GET /v1/api-keys`, `POST /v1/api-keys`, `DELETE /v1/api-keys/{id}` | List, create (`{ name }`, secret returned once), revoke |
+
+Dashboard calls send `Authorization: Bearer <Privy access token or Stellar sign-in token>`. Account and key routes refuse API keys (`403 forbidden`).
+
 ## Idempotency, errors and limits
 
 - `POST /v1/payouts` requires `reference`; the same key and reference always returns the same payout. Other POSTs accept an `Idempotency-Key` header.
-- Errors are `{ "code": "...", "message": "..." }` with these codes: `invalid_request` (400), `invalid_key` (401), `account_not_found` (422), `below_minimum` (422), `over_payment_limit` (422), `over_daily_limit` (422), `quote_expired` (410), `reference_used` (409), `insufficient_allowance` (422, balance mode), `bank_unavailable` (503), `rate_limited` (429).
+- Errors are `{ "code": "...", "message": "..." }` with these codes: `invalid_request` (400), `unauthorized` (401), `invalid_key` (401), `forbidden` (403), `not_found` (404), `identity_in_use` (409), `identity_conflict` (409), `too_many_keys` (422), `sign_in_unavailable` (503), `account_not_found` (422), `below_minimum` (422), `over_payment_limit` (422), `over_daily_limit` (422), `quote_expired` (410), `reference_used` (409), `insufficient_allowance` (422, balance mode), `bank_unavailable` (503), `rate_limited` (429).
 - Testnet limits: ₦50,000 a payout and ₦100,000 a day for x402 (per wallet and per bank account); per-key daily limits for API keys, set by the owner.
 
 ## Webhooks
