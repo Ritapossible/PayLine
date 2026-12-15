@@ -111,6 +111,11 @@ Bulk payouts and crypto payroll already exist (Stellar Disbursement Platform, To
 
 This is a testnet prototype. Nomba's sandbox stands in for the bank leg (Paystack and Flutterwave only allow test transfers for registered businesses). A mainnet version replaces it with a licensed off-ramp partner that takes USDC and pays the bank itself (a SEP-38 anchor, a naira stablecoin on Stellar, or a partner such as Switch reached through CCTP), so Payline never holds naira. It also needs KYC/AML for every user. It must also follow the SEC Nigeria and CBN rules on digital assets and stablecoins. Nigeria's Labour Act expects wages in legal tender, so the default split for Nigerian employees is naira-first.
 
+## Future work
+
+- **Cross-chain funding:** Circle CCTP on Stellar can bring an employer's USDC from Ethereum, Base or Solana into the Stellar treasury, with no wrapped assets. That is the mainnet funding path; this testnet build funds the treasury directly.
+- **Private receipts with ZK:** Stellar's BN254 and Poseidon host functions could let a payee prove a payout's rate and date without revealing who was paid. Payroll needs auditability first, so this is a later option.
+
 ## License
 
 MIT

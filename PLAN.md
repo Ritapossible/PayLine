@@ -78,7 +78,7 @@ No new features after this point. Only the items in this plan and fixes.
 - [ ] Payee app: split, bank account, payslips; agent payees under their owner
 - [ ] Developers page: create and revoke API keys, webhook endpoints
 
-### Step 5: Agents (25-26 Dec), Must (x402) · Should (MCP)
+### Step 5: Agents, Must (x402) · Should (MCP). Moved up to 16-18 Dec: agent payments are the centre of the pitch (see MEMORY.md, Hackathon themes), and they reuse the payout API from Step 3. Webhooks follow straight after.
 - [ ] `POST /v1/x402/payouts` with `@x402/core` and `@x402/stellar`, limits in code
 - [ ] Agent demo script that pays a bank through 402
 - [ ] MCP server with the six tools in `API.md`

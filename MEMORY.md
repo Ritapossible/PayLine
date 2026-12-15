@@ -38,6 +38,14 @@ Payline lets businesses, individuals, developers and AI agents pay any Nigerian 
 - **Cut order:** post-quantum, naira in, docs page, SDK, MCP, balance mode, agent payees. The REST API, dashboard, payroll and x402 stay.
 - **Scope freeze:** 22 December. Full table in `PLAN.md`.
 
+### Hackathon themes (decided 15 Dec)
+Full Orbit asks for something built with what Stellar shipped in 2026: post-quantum signatures, ZK, agent payments, new stablecoins, cross-chain rails. Rita's call, after Grok's review: **agent payments are the centre of the pitch.**
+- **Agent payments (x402):** Must, and the main concentration. An agent pays a Nigerian bank account over HTTP with no account: 402 with a firm quote and the bank's account name, sign, retry, settle, naira out. Limits in code. MCP server on top.
+- **Owner control and rate receipts:** the trust story around the agent. Only an owner changes destinations; every payout has an on-chain receipt with the CBN rate and the fee as its own line.
+- **Post-quantum (ML-DSA treasury signer):** stretch, only if it works on testnet.
+- **ZK:** mention only. Auditability is what Nigerian payroll needs; a future idea is proving a receipt's rate without revealing the payee.
+- **Cross-chain (Circle CCTP on Stellar):** mention only, as the mainnet funding path (an employer moves USDC from Ethereum or Base into the Stellar treasury). We do not build a bridge.
+
 ### Platform API (decided 14 Dec)
 - **One engine.** Dashboard, REST API, x402 and MCP all call the same quote, settle, bank-payout and receipt code.
 - **Flow:** quote (moves nothing, returns `account_name`), then payout with a `reference` (idempotent), then statuses `awaiting_funds`, `settled`, `paying_bank`, `paid`, or `expired`, `refunded`, `needs_support`.
