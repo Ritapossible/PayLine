@@ -7,19 +7,28 @@
 //! - Receipts are append-only: amounts and rates are never changed; the
 //!   settler can only add the bank outcome once.
 //! - There is no upgrade function and no function that changes the config.
+//! - Private receipts (`commit_receipt`, `verify_receipt_proof`) only read
+//!   receipts: they add a Poseidon Merkle tree of paid receipts beside them
+//!   and a Groth16 verifier. See `zk.rs` and `docs/private-receipts.md`.
 #![no_std]
 
 mod math;
+mod poseidon;
+mod poseidon_params;
 mod types;
+mod zk;
+mod zk_vk;
 
 use soroban_sdk::{
     contract, contractevent, contractimpl, contracttype, token, Address, BytesN, Env, String, Vec,
+    U256,
 };
 
 pub use types::{
-    Config, Destination, Error, Payee, PayeeKind, PayoutRecord, PayrollLeg, Receipt, ReceiptSource,
-    ReceiptStatus,
+    Config, Destination, Error, Payee, PayeeKind, PayoutRecord, PayrollLeg, Receipt, ReceiptClaim,
+    ReceiptProof, ReceiptSource, ReceiptStatus,
 };
+pub use zk::TREE_DEPTH;
 
 /// Measured on testnet: 66 legs fit in one call (event budget). 50 leaves headroom.
 pub const MAX_LEGS: u32 = 50;
@@ -34,6 +43,17 @@ enum DataKey {
     Run(u64, u32),
     PayrollReceipt(u64, u32),
     PayoutReceipt(u64),
+    // Private-receipt tree. Append-only, like the receipts it hashes.
+    /// Number of leaves in the tree.
+    TreeSize,
+    /// Node at (level, index); level 0 holds the leaves, level TREE_DEPTH the root.
+    TreeNode(u32, u32),
+    /// Every root the tree has had, so a proof made against an older root still checks.
+    KnownRoot(U256),
+    /// Leaf index of a committed payroll receipt.
+    CommittedPayroll(u64, u32),
+    /// Leaf index of a committed single-payout receipt.
+    CommittedPayout(u64),
 }
 
 #[contractevent]
@@ -63,6 +83,16 @@ pub struct PayoutRecorded {
     pub payout_id: u64,
     pub ngn_out: i128,
     pub gap_bps: i32,
+}
+
+/// A paid receipt entered the private-receipt tree. The event does not name the receipt.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReceiptCommitted {
+    #[topic]
+    pub index: u32,
+    pub leaf: U256,
+    pub root: U256,
 }
 
 #[contract]
@@ -121,6 +151,67 @@ fn receipt_key(source: &ReceiptSource) -> DataKey {
         ReceiptSource::Payroll(run_id, payee_id) => DataKey::PayrollReceipt(*run_id, *payee_id),
         ReceiptSource::Payout(payout_id) => DataKey::PayoutReceipt(*payout_id),
     }
+}
+
+fn committed_key(source: &ReceiptSource) -> DataKey {
+    match source {
+        ReceiptSource::Payroll(run_id, payee_id) => DataKey::CommittedPayroll(*run_id, *payee_id),
+        ReceiptSource::Payout(payout_id) => DataKey::CommittedPayout(*payout_id),
+    }
+}
+
+fn tree_size(env: &Env) -> u32 {
+    env.storage()
+        .persistent()
+        .get(&DataKey::TreeSize)
+        .unwrap_or(0)
+}
+
+/// The node at (level, index), or the empty subtree's hash where nothing was written.
+fn tree_node(env: &Env, level: u32, index: u32) -> U256 {
+    env.storage()
+        .persistent()
+        .get(&DataKey::TreeNode(level, index))
+        .unwrap_or_else(|| poseidon::u256(env, &zk::ZEROS[level as usize]))
+}
+
+fn set_node(env: &Env, level: u32, index: u32, value: &U256) {
+    let key = DataKey::TreeNode(level, index);
+    env.storage().persistent().set(&key, value);
+    bump(env, &key);
+}
+
+fn tree_root(env: &Env) -> U256 {
+    tree_node(env, zk::TREE_DEPTH, 0)
+}
+
+/// Appends a leaf and returns (index, new root).
+fn tree_insert(env: &Env, p: &poseidon::Poseidon, leaf: &U256) -> Result<(u32, U256), Error> {
+    let index = tree_size(env);
+    if index >= 1u32 << zk::TREE_DEPTH {
+        return Err(Error::TreeFull);
+    }
+    set_node(env, 0, index, leaf);
+    let mut current = leaf.clone();
+    let mut i = index;
+    for level in 0..zk::TREE_DEPTH {
+        let sibling = tree_node(env, level, i ^ 1);
+        current = if i & 1 == 0 {
+            p.hash2(&current, &sibling)
+        } else {
+            p.hash2(&sibling, &current)
+        };
+        i >>= 1;
+        set_node(env, level + 1, i, &current);
+    }
+    env.storage()
+        .persistent()
+        .set(&DataKey::TreeSize, &(index + 1));
+    bump(env, &DataKey::TreeSize);
+    let root_key = DataKey::KnownRoot(current.clone());
+    env.storage().persistent().set(&root_key, &(index + 1));
+    bump(env, &root_key);
+    Ok((index, current))
 }
 
 fn check_destination(destination: &Destination) -> Result<(), Error> {
@@ -492,6 +583,92 @@ impl PaylineRegistry {
         Ok(())
     }
 
+    // ------------------------------------------------------- private receipts
+
+    /// Adds a paid receipt to the private-receipt tree, so its payee can later
+    /// prove facts about it without naming it. `holder` is Poseidon(secret,
+    /// HOLDER_DOMAIN) for a secret only the payee keeps.
+    ///
+    /// The leaf is computed here from the stored receipt, never from the
+    /// caller's values. Payroll receipts are committed by the payee's owner,
+    /// single payouts by the settler. Once per receipt, only when `Paid`
+    /// (a paid receipt never changes again). Returns the leaf index.
+    pub fn commit_receipt(env: Env, source: ReceiptSource, holder: U256) -> Result<u32, Error> {
+        let receipt: Receipt = env
+            .storage()
+            .persistent()
+            .get(&receipt_key(&source))
+            .ok_or(Error::ReceiptNotFound)?;
+        match &source {
+            ReceiptSource::Payroll(_, payee_id) => {
+                load_payee(&env, *payee_id)?.owner.require_auth()
+            }
+            ReceiptSource::Payout(_) => config(&env).settler.require_auth(),
+        }
+        if receipt.status != ReceiptStatus::Paid {
+            return Err(Error::ReceiptNotPaid);
+        }
+        let committed = committed_key(&source);
+        if env.storage().persistent().has(&committed) {
+            return Err(Error::AlreadyCommitted);
+        }
+        zk::check_field(&env, &holder, true)?;
+
+        let p = poseidon::Poseidon::new(&env);
+        let leaf = zk::receipt_leaf(&env, &p, &receipt, &holder)?;
+        let (index, root) = tree_insert(&env, &p, &leaf)?;
+        env.storage().persistent().set(&committed, &index);
+        bump(&env, &committed);
+        ReceiptCommitted { index, leaf, root }.publish(&env);
+        Ok(index)
+    }
+
+    /// True when `proof` shows that a paid receipt in this contract's tree
+    /// (under `claim.root`) matches every bound in `claim` and that the prover
+    /// holds its secret. False for a wrong proof, a root this contract never
+    /// had, or a bound outside the circuit's range. Malformed curve points
+    /// abort the call. Reads only; any account can call it.
+    pub fn verify_receipt_proof(env: Env, proof: ReceiptProof, claim: ReceiptClaim) -> bool {
+        if !env
+            .storage()
+            .persistent()
+            .has(&DataKey::KnownRoot(claim.root.clone()))
+        {
+            return false;
+        }
+        zk::verify(&env, &proof, &claim).unwrap_or(false)
+    }
+
+    /// The tree's current root and number of leaves.
+    pub fn receipt_tree(env: Env) -> (U256, u32) {
+        (tree_root(&env), tree_size(&env))
+    }
+
+    /// Leaf index of a committed receipt, or none.
+    pub fn receipt_commitment(env: Env, source: ReceiptSource) -> Option<u32> {
+        env.storage().persistent().get(&committed_key(&source))
+    }
+
+    /// Whether this contract's tree ever had `root`.
+    pub fn is_known_root(env: Env, root: U256) -> bool {
+        env.storage().persistent().has(&DataKey::KnownRoot(root))
+    }
+
+    /// The leaf at `index`, its sibling at every level (bottom first) and the
+    /// current root: what a prover needs, read in one call.
+    pub fn receipt_path(env: Env, index: u32) -> Result<(U256, Vec<U256>, U256), Error> {
+        if index >= tree_size(&env) {
+            return Err(Error::ReceiptNotFound);
+        }
+        let mut siblings = Vec::new(&env);
+        let mut i = index;
+        for level in 0..zk::TREE_DEPTH {
+            siblings.push_back(tree_node(&env, level, i ^ 1));
+            i >>= 1;
+        }
+        Ok((tree_node(&env, 0, index), siblings, tree_root(&env)))
+    }
+
     // ----------------------------------------------------------------- reads
 
     pub fn config(env: Env) -> Config {
@@ -521,3 +698,5 @@ impl PaylineRegistry {
 
 #[cfg(test)]
 mod test;
+#[cfg(test)]
+mod test_zk;

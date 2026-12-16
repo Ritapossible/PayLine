@@ -1,8 +1,10 @@
 // Reads a payout's receipt straight from the payline_registry contract, so a
 // receipt can show its on-chain proof next to our own record. A read is a
 // simulation: nothing is signed or submitted, and no account is needed.
-import { Account, BASE_FEE, Contract, MuxedAccount, Networks, TransactionBuilder, rpc, scValToNative, type xdr } from "@stellar/stellar-sdk";
+import { Account, BASE_FEE, Contract, MuxedAccount, Networks, TransactionBuilder, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { payoutSource, payrollSource, RegistryError, registryErrorCode } from "@payline/stellar";
+import { TREE_DEPTH, type MerklePath } from "@payline/zk";
+import type { ReceiptTreeReader } from "./private-receipts.js";
 
 /** The all-zero account the Stellar SDK uses for read-only simulations. It never signs. */
 const NULL_ACCOUNT = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
@@ -22,6 +24,8 @@ export interface ChainReceipt {
   readonly gapBps: number;
   readonly feeUsdc: bigint;
   readonly quoteId: string;
+  /** HMAC of the bank account (64 hex characters), or null for a receipt with no bank leg. */
+  readonly bankRef: string | null;
   readonly status: ChainReceiptStatus;
   readonly bankReference: string | null;
   readonly refundTx: string | null;
@@ -77,11 +81,20 @@ export function decodeReceipt(native: unknown): ChainReceipt {
     gapBps: int(r["gap_bps"], "gap_bps"),
     feeUsdc: big(r["fee_usdc"], "fee_usdc"),
     quoteId: text(r["quote_id"]) ?? "",
+    bankRef: hex(r["bank_ref"]),
     status,
     bankReference: text(r["bank_reference"]),
     refundTx: hex(r["refund_tx"]),
     ledger: int(r["ledger"], "ledger"),
   };
+}
+
+/** Turns `receipt_path`'s (leaf, siblings, root) into a MerklePath. */
+export function decodePath(index: number, native: unknown): MerklePath {
+  if (!Array.isArray(native) || native.length !== 3) throw new Error("receipt path is not a (leaf, siblings, root) tuple");
+  const [leaf, siblings, root] = native as unknown[];
+  if (!Array.isArray(siblings) || siblings.length !== TREE_DEPTH) throw new Error(`receipt path must have ${TREE_DEPTH} siblings`);
+  return { index, leaf: big(leaf, "leaf"), siblings: siblings.map((s) => big(s, "sibling")), root: big(root, "root") };
 }
 
 /** The on-chain payout id: the muxed id of the payout's deposit address (M...). */
@@ -98,7 +111,7 @@ export class ChainUnavailable extends Error {
 }
 
 /** Reads receipts over Soroban RPC by simulating `receipt(Payout(id))` or `receipt(Payroll(run, payee))`. */
-export class RpcReceiptReader implements ReceiptReader {
+export class RpcReceiptReader implements ReceiptReader, ReceiptTreeReader {
   readonly #server: rpc.Server;
   readonly #contractId: string;
   readonly #timeoutMs: number;
@@ -117,6 +130,19 @@ export class RpcReceiptReader implements ReceiptReader {
   async payrollReceipt(runId: bigint, payeeId: number): Promise<ChainReceipt | null> {
     const value = await this.#simulate("receipt", payrollSource(runId, payeeId));
     return value === "not_found" ? null : decodeReceipt(scValToNative(value));
+  }
+
+  async payoutCommitment(payoutId: bigint): Promise<number | null> {
+    const value = await this.#simulate("receipt_commitment", payoutSource(payoutId));
+    if (value === "not_found") return null;
+    const native: unknown = scValToNative(value);
+    return native === null || native === undefined ? null : int(native, "commitment");
+  }
+
+  async path(index: number): Promise<MerklePath> {
+    const value = await this.#simulate("receipt_path", xdr.ScVal.scvU32(index));
+    if (value === "not_found") throw new ChainUnavailable(`no leaf at index ${index}`);
+    return decodePath(index, scValToNative(value));
   }
 
   async #simulate(method: string, ...args: xdr.ScVal[]): Promise<xdr.ScVal | "not_found"> {

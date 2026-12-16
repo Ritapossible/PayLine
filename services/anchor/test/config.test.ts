@@ -28,6 +28,13 @@ describe("anchor config for a deployment", () => {
     expect(config.homeDomain).toBe("anchor.example.com");
   });
 
+  it("commits private receipts only when PROOF_SECRET is set, long and its own", () => {
+    expect(readConfig(base()).proofSecret).toBeUndefined();
+    expect(readConfig({ ...base(), PROOF_SECRET: "ef".repeat(32) }).proofSecret).toBe("ef".repeat(32));
+    expect(() => readConfig({ ...base(), PROOF_SECRET: "short" })).toThrow(/at least 32 bytes/);
+    expect(() => readConfig({ ...base(), PROOF_SECRET: hex })).toThrow(/differ from BANK_REF_SECRET/);
+  });
+
   it("refuses anything but testnet", () => {
     expect(() => readConfig({ ...base(), STELLAR_NETWORK: "public" })).toThrow(/testnet only/);
   });

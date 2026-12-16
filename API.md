@@ -127,6 +127,7 @@ The API never signs. Each change comes back as a **prepared transaction**: `sour
 | `POST /v1/funding/cctp/{id}/burn` | `{ tx_hash }` links the source-chain burn; one burn per intent, one intent per burn (`burn_already_linked`) |
 | `GET /v1/transactions/{id}`, `POST /v1/transactions/{id}/submit` | A prepared transaction; send it signed (`{ envelope }`) |
 | `GET /v1/receipts/{id}` | A payout's rate receipt with its on-chain proof (`id` is the payout id; see Receipts below) |
+| `GET /v1/receipts/{id}/private-proof` | A zero-knowledge proof of the paid receipt's rate band, CBN date, gap bound, fee bound and naira band that names no payee, payout or bank (see Private receipts below) |
 | `POST /v1/webhook-endpoints` | `{ url, events? }` to an endpoint and its signing secret, shown once (dashboard sign-in only) |
 | `GET /v1/webhook-endpoints`, `DELETE /v1/webhook-endpoints/{id}` | List endpoints; disable one (its pending deliveries are cancelled) |
 | `GET /v1/webhook-endpoints/{id}/deliveries` | Recent deliveries: status, attempts, last HTTP status or error, next attempt |
@@ -182,6 +183,10 @@ Dashboard calls send `Authorization: Bearer <Privy access token or Stellar sign-
 - `state` is `verified` when the naira amount, USDC paid, fee, both rates, the reference date, the gap and the anchor's quote id all equal the contract's; `mismatch` lists the fields that differ; `not_written` before the settler writes the receipt; `unavailable` when Stellar RPC cannot be read (the receipt itself is still returned).
 - `payout_id` is the on-chain id: the muxed id of the payout's deposit address. Anyone can repeat the read by simulating `receipt(Payout(id))` on the contract, with no account and no key.
 - The bank account is an HMAC on-chain, so it is not compared.
+
+### Private receipts
+
+`GET /v1/receipts/{id}/private-proof?rate_min=1300&rate_max=1400&max_gap_bps=150&max_fee_usdc=0.5&amount_ngn_min=40000&amount_ngn_max=60000&context=0x2a` returns a Groth16 `proof` and the `claim` it proves, in the contract's units, for the organization to hand to the payee. Anyone checks it with the contract's `verify_receipt_proof(proof, claim)`. `reference_date` defaults to the receipt's own; `context` (default 0) is chosen by whoever will check the proof. Errors: `invalid_claim`, `receipt_not_paid`, `receipt_not_committed` (the anchor commits paid payouts when `PROOF_SECRET` is set), `claim_not_provable` (the receipt is outside the bounds), `private_proofs_unavailable` (not set up on this server). Ten proofs a minute per organization. What stays private and how it works: `PRIVATE_RECEIPTS.md`.
 
 ## Idempotency, errors and limits
 

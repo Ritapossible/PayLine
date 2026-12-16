@@ -486,6 +486,46 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
 
+  /v1/receipts/{id}/private-proof:
+    get:
+      tags: [Payouts]
+      operationId: getPrivateReceiptProof
+      summary: A zero-knowledge proof of a paid receipt's rate, date, gap, fee and amount band
+      description: |
+        `id` is the payout id. Proves, without naming the payout, the payee or the bank
+        account, that a paid receipt in the contract's private-receipt tree has an
+        executed rate in `rate_min..rate_max`, the CBN reference date `reference_date`,
+        a gap of at most `max_gap_bps`, a fee of at most `max_fee_usdc` and a naira amount
+        in `amount_ngn_min..amount_ngn_max`. Hand the answer to whoever needs the claim;
+        they check it with the contract's `verify_receipt_proof(proof, claim)`. `context`
+        is any number below the BN254 field modulus that the checker chooses, so a proof
+        made for one checker is not reused with another. The receipt must be paid and
+        committed to the tree (the anchor does this when PROOF_SECRET is set). See
+        PRIVATE_RECEIPTS.md for what stays private and how to check a proof.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - { name: rate_min, in: query, required: true, schema: { $ref: "#/components/schemas/Rate" } }
+        - { name: rate_max, in: query, required: true, schema: { $ref: "#/components/schemas/Rate" } }
+        - { name: reference_date, in: query, required: false, description: Defaults to the receipt's own date., schema: { type: string, format: date } }
+        - { name: max_gap_bps, in: query, required: true, schema: { type: string, pattern: "^-?[0-9]{1,9}$" } }
+        - { name: max_fee_usdc, in: query, required: true, schema: { $ref: "#/components/schemas/Usdc" } }
+        - { name: amount_ngn_min, in: query, required: true, schema: { $ref: "#/components/schemas/Ngn" } }
+        - { name: amount_ngn_max, in: query, required: true, schema: { $ref: "#/components/schemas/Ngn" } }
+        - { name: context, in: query, required: false, description: Decimal or 0x hex; defaults to 0., schema: { type: string } }
+      responses:
+        "200":
+          description: The proof and the claim, in the contract's units.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PrivateReceiptProof" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
   /v1/payees:
     get:
       tags: [Payroll]
@@ -1268,6 +1308,11 @@ components:
             - too_many_keys
             - too_many_endpoints
             - burn_already_linked
+            - invalid_claim
+            - receipt_not_paid
+            - receipt_not_committed
+            - claim_not_provable
+            - private_proofs_unavailable
             - rate_limited
             - upstream_error
             - bank_unavailable
@@ -1416,6 +1461,37 @@ components:
         updated_at: { type: string, format: date-time }
         network: { $ref: "#/components/schemas/Network" }
 
+    PrivateReceiptProof:
+      type: object
+      required: [contract_id, call, proof, claim, units]
+      properties:
+        contract_id: { type: string }
+        call: { type: string, const: verify_receipt_proof }
+        proof:
+          type: object
+          description: Groth16 proof over BN254 in the contract's ReceiptProof layout, as hex.
+          required: [a, b, c]
+          properties:
+            a: { type: string, description: G1, 64 bytes }
+            b: { type: string, description: G2, 128 bytes }
+            c: { type: string, description: G1, 64 bytes }
+        claim:
+          type: object
+          description: The contract's ReceiptClaim. Rates and USDC in 7-decimal units, naira in kobo.
+          required: [root, rate_min, rate_max, reference_date, max_gap_bps, max_fee_usdc, ngn_min, ngn_max, context, receipt_tag]
+          properties:
+            root: { type: string, description: 0x hex U256 }
+            rate_min: { type: string }
+            rate_max: { type: string }
+            reference_date: { type: integer, description: YYYYMMDD }
+            max_gap_bps: { type: integer }
+            max_fee_usdc: { type: string }
+            ngn_min: { type: string }
+            ngn_max: { type: string }
+            context: { type: string, description: 0x hex U256 }
+            receipt_tag: { type: string, description: 0x hex U256; the same for every proof about one receipt }
+        units: { type: string }
+        network: { $ref: "#/components/schemas/Network" }
     Receipt:
       type: object
       required: [payout_id, status, reference, amount_ngn, pay_usdc, fee_usdc, total_usdc, executed_rate, reference_rate, reference_date, reference_source, gap_bps, gap, bank, bank_reference, stellar_tx, receipt, refund_tx, settlement, on_chain]

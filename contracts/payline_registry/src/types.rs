@@ -1,4 +1,4 @@
-use soroban_sdk::{contracterror, contracttype, Address, BytesN, String};
+use soroban_sdk::{contracterror, contracttype, Address, BytesN, String, U256};
 
 /// Fixed settings, set once in the constructor. There is no function that changes them.
 #[contracttype]
@@ -155,4 +155,46 @@ pub enum Error {
     InvalidPayee = 18,
     /// The treasury holds less USDC than the run pays out, fee included.
     InsufficientBalance = 19,
+    /// Only a paid receipt can be committed for private proofs: its amounts and outcome are final.
+    ReceiptNotPaid = 20,
+    /// The receipt is already in the private-receipt tree.
+    AlreadyCommitted = 21,
+    /// The private-receipt tree is full.
+    TreeFull = 22,
+    /// A value is not a valid field element or is outside the circuit's bounds.
+    InvalidField = 23,
+}
+
+/// A Groth16 proof over BN254, in the host's encoding: G1 is be(x) || be(y);
+/// G2 is be(x.c1) || be(x.c0) || be(y.c1) || be(y.c0).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReceiptProof {
+    pub a: BytesN<64>,
+    pub b: BytesN<128>,
+    pub c: BytesN<64>,
+}
+
+/// What a private-receipt proof claims about one paid receipt it does not name.
+/// Rates are naira per USD with 7 decimals, `ngn_*` is kobo, fees are USDC units.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReceiptClaim {
+    /// A root of the private-receipt tree that this contract produced.
+    pub root: U256,
+    pub rate_min: i128,
+    pub rate_max: i128,
+    /// CBN publication date as YYYYMMDD, exactly.
+    pub reference_date: u32,
+    /// The receipt's gap to the CBN rate is at most this (positive = fewer naira).
+    pub max_gap_bps: i32,
+    pub max_fee_usdc: i128,
+    pub ngn_min: i128,
+    pub ngn_max: i128,
+    /// Chosen by whoever checks the proof (for example a hash of their request),
+    /// so a proof made for one checker cannot be replayed to another.
+    pub context: U256,
+    /// Poseidon(leaf, secret): the same for every proof about one receipt, and
+    /// unlinkable to the receipt without the secret.
+    pub receipt_tag: U256,
 }

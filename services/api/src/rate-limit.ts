@@ -19,6 +19,8 @@ export const PUBLIC_LIMITS = {
   lookup: 30,
   /** POST /v1/payroll-runs, per organization: each preview asks for a firm quote per naira leg. */
   payroll_preview: 10,
+  /** GET /v1/receipts/{id}/private-proof, per organization: each makes a zero-knowledge proof, which takes a few seconds of CPU. */
+  private_proof: 10,
 } as const;
 
 export type LimitGroup = keyof typeof PUBLIC_LIMITS;

@@ -324,6 +324,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/receipts/{id}/private-proof": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A zero-knowledge proof of a paid receipt's rate, date, gap, fee and amount band
+         * @description `id` is the payout id. Proves, without naming the payout, the payee or the bank
+         *     account, that a paid receipt in the contract's private-receipt tree has an
+         *     executed rate in `rate_min..rate_max`, the CBN reference date `reference_date`,
+         *     a gap of at most `max_gap_bps`, a fee of at most `max_fee_usdc` and a naira amount
+         *     in `amount_ngn_min..amount_ngn_max`. Hand the answer to whoever needs the claim;
+         *     they check it with the contract's `verify_receipt_proof(proof, claim)`. `context`
+         *     is any number below the BN254 field modulus that the checker chooses, so a proof
+         *     made for one checker is not reused with another. The receipt must be paid and
+         *     committed to the tree (the anchor does this when PROOF_SECRET is set). See
+         *     PRIVATE_RECEIPTS.md for what stays private and how to check a proof.
+         */
+        get: operations["getPrivateReceiptProof"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/payees": {
         parameters: {
             query?: never;
@@ -858,7 +887,7 @@ export interface components {
         Settlement: "Live Stellar Testnet settlement · sandbox bank payout";
         Error: {
             /** @enum {string} */
-            code: "invalid_request" | "unauthorized" | "invalid_key" | "forbidden" | "not_found" | "quote_expired" | "identity_in_use" | "identity_conflict" | "quote_used" | "reference_used" | "account_not_found" | "invalid_amount" | "over_payment_limit" | "over_daily_limit" | "payer_busy" | "too_many_keys" | "too_many_endpoints" | "burn_already_linked" | "rate_limited" | "upstream_error" | "bank_unavailable" | "anchor_unavailable" | "sign_in_unavailable" | "chain_unavailable" | "destination_changed" | "transaction_expired" | "transaction_mismatch" | "payee_not_ready" | "treasury_short" | "bank_account_unknown" | "internal";
+            code: "invalid_request" | "unauthorized" | "invalid_key" | "forbidden" | "not_found" | "quote_expired" | "identity_in_use" | "identity_conflict" | "quote_used" | "reference_used" | "account_not_found" | "invalid_amount" | "over_payment_limit" | "over_daily_limit" | "payer_busy" | "too_many_keys" | "too_many_endpoints" | "burn_already_linked" | "invalid_claim" | "receipt_not_paid" | "receipt_not_committed" | "claim_not_provable" | "private_proofs_unavailable" | "rate_limited" | "upstream_error" | "bank_unavailable" | "anchor_unavailable" | "sign_in_unavailable" | "chain_unavailable" | "destination_changed" | "transaction_expired" | "transaction_mismatch" | "payee_not_ready" | "treasury_short" | "bank_account_unknown" | "internal";
             message: string;
             network?: components["schemas"]["Network"];
         };
@@ -974,6 +1003,39 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+            network?: components["schemas"]["Network"];
+        };
+        PrivateReceiptProof: {
+            contract_id: string;
+            /** @constant */
+            call: "verify_receipt_proof";
+            /** @description Groth16 proof over BN254 in the contract's ReceiptProof layout, as hex. */
+            proof: {
+                /** @description G1 */
+                a: string;
+                /** @description G2 */
+                b: string;
+                /** @description G1 */
+                c: string;
+            };
+            /** @description The contract's ReceiptClaim. Rates and USDC in 7-decimal units, naira in kobo. */
+            claim: {
+                /** @description 0x hex U256 */
+                root: string;
+                rate_min: string;
+                rate_max: string;
+                /** @description YYYYMMDD */
+                reference_date: number;
+                max_gap_bps: number;
+                max_fee_usdc: string;
+                ngn_min: string;
+                ngn_max: string;
+                /** @description 0x hex U256 */
+                context: string;
+                /** @description 0x hex U256; the same for every proof about one receipt */
+                receipt_tag: string;
+            };
+            units: string;
             network?: components["schemas"]["Network"];
         };
         Receipt: {
@@ -1949,6 +2011,46 @@ export interface operations {
             };
             401: components["responses"]["Error"];
             404: components["responses"]["Error"];
+        };
+    };
+    getPrivateReceiptProof: {
+        parameters: {
+            query: {
+                rate_min: components["schemas"]["Rate"];
+                rate_max: components["schemas"]["Rate"];
+                /** @description Defaults to the receipt's own date. */
+                reference_date?: string;
+                max_gap_bps: string;
+                max_fee_usdc: components["schemas"]["Usdc"];
+                amount_ngn_min: components["schemas"]["Ngn"];
+                amount_ngn_max: components["schemas"]["Ngn"];
+                /** @description Decimal or 0x hex; defaults to 0. */
+                context?: string;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The proof and the claim, in the contract's units. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrivateReceiptProof"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+            429: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     listPayees: {

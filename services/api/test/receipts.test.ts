@@ -45,6 +45,7 @@ describe("reading receipts from the contract", () => {
       gapBps: 100,
       feeUsdc: 1_807_585n,
       quoteId: "aq_1",
+      bankRef: "07".repeat(32),
       status: "paid",
       bankReference: "API-TRANSFER-1",
       refundTx: null,
@@ -147,6 +148,7 @@ describe.skipIf(!url)("receipts with on-chain proof", () => {
       gapBps: quote.gapBps,
       feeUsdc: quote.feeUsdc,
       quoteId: quote.anchorQuoteId,
+      bankRef: null,
       status: "paid",
       bankReference: "API-TRANSFER-1",
       refundTx: null,
@@ -201,6 +203,13 @@ describe.skipIf(!url)("receipts with on-chain proof", () => {
     expect((await read(id)).json<ReceiptBody>().on_chain).toMatchObject({ state: "mismatch", mismatches: ["fee_usdc", "executed_rate", "quote_id"] });
   });
 
+  it("answers private_proofs_unavailable for a private proof until proofs are set up", async () => {
+    const { id } = await paidPayout();
+    const r = await h.app.inject({ method: "GET", url: `/v1/receipts/${id}/private-proof?rate_min=1&rate_max=2&max_gap_bps=1&max_fee_usdc=1&amount_ngn_min=1&amount_ngn_max=2`, headers: bearer(key) });
+    expect(r.statusCode).toBe(503);
+    expect(r.json<{ code: string }>().code).toBe("private_proofs_unavailable");
+  });
+
   it("still answers when the RPC is down", async () => {
     const { id } = await paidPayout();
     settle();
@@ -232,6 +241,7 @@ describe.skipIf(!url)("receipts with on-chain proof", () => {
       gapBps: quote.gapBps,
       feeUsdc: quote.feeUsdc,
       quoteId: quote.anchorQuoteId,
+      bankRef: null,
       status: "paid",
       bankReference: "API-TRANSFER-1",
       refundTx: null,

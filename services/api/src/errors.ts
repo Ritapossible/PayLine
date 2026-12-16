@@ -24,12 +24,17 @@ export const ERROR_STATUS = {
   too_many_keys: 422,
   too_many_endpoints: 422,
   burn_already_linked: 409,
+  invalid_claim: 400,
+  receipt_not_paid: 409,
+  receipt_not_committed: 409,
+  claim_not_provable: 422,
   rate_limited: 429,
   upstream_error: 502,
   bank_unavailable: 503,
   anchor_unavailable: 503,
   sign_in_unavailable: 503,
   chain_unavailable: 503,
+  private_proofs_unavailable: 503,
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_STATUS;

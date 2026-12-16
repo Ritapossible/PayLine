@@ -113,6 +113,7 @@ These stay on your machine and are never set on a server: `TREASURY_SECRET`
 | `NOMBA_CLIENT_SECRET` | no | yes | Nomba sandbox |
 | `NOMBA_ACCOUNT_ID` | no | no | Nomba sandbox |
 | `SANDBOX_ASSUME_PAID_AFTER_SECONDS` | no | no | Sandbox only. Leave `0` when the Nomba keys are set |
+| `PROOF_SECRET` | no | yes | Private receipts, off when empty: the anchor commits each paid payout to the contract's private-receipt tree under a holder derived from it (32+ bytes, not `BANK_REF_SECRET`). Set it only on a contract deployed with `commit_receipt`, and never change it once receipts are committed (`PRIVATE_RECEIPTS.md`) |
 
 ### api
 

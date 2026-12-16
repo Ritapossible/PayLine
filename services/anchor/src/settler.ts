@@ -1,4 +1,4 @@
-import { Asset, Keypair, xdr } from "@stellar/stellar-sdk";
+import { Asset, Keypair, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import { BankRailError, type BankRail, type TransferResult } from "@payline/bank-rail";
 import { RegistryError, payoutRecord, payoutSource, registryErrorCode } from "@payline/stellar";
 import { big, type Db } from "./db/index.js";
@@ -12,6 +12,7 @@ import {
   type QuoteRow,
 } from "./store.js";
 import { sandboxAssumedPaid } from "./sandbox.js";
+import { holderOf, payoutSecret } from "@payline/zk";
 
 export interface SettlerOptions {
   readonly db: Db;
@@ -29,7 +30,18 @@ export interface SettlerOptions {
   readonly expiryGraceMs?: number;
   /** Sandbox only, off by default: see sandbox.ts. */
   readonly sandboxAssumePaidAfterMs?: number;
+  /** PROOF_SECRET: when set, each paid receipt is committed to the private-receipt tree. */
+  readonly proofSecret?: string;
   readonly log?: (message: string) => void;
+}
+
+/**
+ * commit_receipt's arguments for a paid payout: its source and the holder,
+ * Poseidon(secret, "payline-holder"), where the secret is derived from
+ * PROOF_SECRET and never stored. The API derives the same secret to prove.
+ */
+export function commitReceiptArgs(proofSecret: string, payoutId: bigint): xdr.ScVal[] {
+  return [payoutSource(payoutId), nativeToScVal(holderOf(payoutSecret(proofSecret, payoutId)), { type: "u256" })];
 }
 
 /** Bank statuses we set ourselves while a transfer call is in flight. */
@@ -232,6 +244,7 @@ export class Settler {
         xdr.ScVal.scvString(bankReference),
       ]),
     );
+    if (this.#o.proofSecret) await this.#commitReceipt(payout, this.#o.proofSecret);
     const feeTx =
       quote.feeUsdc > 0n
         ? await this.#o.chain.once(payout.id, "fee", () =>
@@ -244,6 +257,23 @@ export class Settler {
       ...(feeTx === undefined ? {} : { feeTx }),
     });
     this.#o.log?.(`${payout.id}: paid, bank reference ${bankReference}`);
+  }
+
+  /**
+   * Adds the paid receipt to the private-receipt tree. Best effort: the payout
+   * is paid either way, so a refusal is logged and never stops it. A busy
+   * chain retries on the next tick like any other step.
+   */
+  async #commitReceipt(payout: PayoutRow, proofSecret: string): Promise<void> {
+    try {
+      await this.#o.chain.once(payout.id, "commit_receipt", () =>
+        this.#o.chain.prepareContractCall(this.#o.settler, this.#o.contractId, "commit_receipt", commitReceiptArgs(proofSecret, payout.muxId)),
+      );
+    } catch (error) {
+      if (error instanceof ChainBusy) throw error;
+      if (error instanceof SimulationRefused && registryErrorCode(error.message) === RegistryError.AlreadyCommitted) return;
+      this.#o.log?.(`${payout.id}: private-receipt commit skipped: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   /** refunding -> refunded: the full amount, fee included, goes back; the receipt says so. */

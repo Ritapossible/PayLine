@@ -1,4 +1,5 @@
 import { ChainUnavailable, type ChainReceipt, type ReceiptReader } from "../src/chain-receipts.js";
+import type { PrivateProofOptions } from "../src/private-receipts.js";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Horizon, Keypair, Networks, NotFoundError, TransactionBuilder } from "@stellar/stellar-sdk";
@@ -134,6 +135,7 @@ export class FakeReceipts implements ReceiptReader {
       gapBps: r.gapBps,
       feeUsdc: r.feeUsdc,
       quoteId: r.quoteId,
+      bankRef: null,
       status: r.status === "Paid" ? "paid" : "settled",
       bankReference: null,
       refundTx: null,
@@ -171,7 +173,9 @@ export interface Harness {
   close(): Promise<void>;
 }
 
-export async function harness(options: { privy?: boolean; limits?: Partial<Record<LimitGroup, number>>; trustProxy?: number | readonly string[] } = {}): Promise<Harness> {
+export async function harness(
+  options: { privy?: boolean; limits?: Partial<Record<LimitGroup, number>>; trustProxy?: number | readonly string[]; privateProofs?: Omit<PrivateProofOptions, "contractId"> } = {},
+): Promise<Harness> {
   const db = createDb(url ?? "");
   await db.query(`drop schema if exists ${SCHEMA} cascade`);
   await migrate(db);
@@ -250,14 +254,14 @@ export async function harness(options: { privy?: boolean; limits?: Partial<Recor
     networkPassphrase: Networks.TESTNET,
     baseUrl: BASE,
     corsOrigins: [DASHBOARD],
-    payouts: { banks: new Banks(rail), payouts, contractId: CONTRACT_ID, receipts },
+    payouts: { banks: new Banks(rail), payouts, contractId: CONTRACT_ID, receipts, ...(options.privateProofs ? { privateProofs: options.privateProofs } : {}) },
     x402,
     webhooks,
     payroll,
     funding,
     // Tests share one app and one caller IP, so keyless limits are generous unless a test sets its own.
     ...(options.trustProxy !== undefined ? { trustProxy: options.trustProxy } : {}),
-    limiter: new RateLimiter({ limits: options.limits ?? { resolve: 10_000, price: 10_000, x402: 10_000, read: 10_000, quote: 10_000, lookup: 10_000, payroll_preview: 10_000 } }),
+    limiter: new RateLimiter({ limits: options.limits ?? { resolve: 10_000, price: 10_000, x402: 10_000, read: 10_000, quote: 10_000, lookup: 10_000, payroll_preview: 10_000, private_proof: 10_000 } }),
   });
 
   return {

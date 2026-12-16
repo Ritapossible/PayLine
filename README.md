@@ -150,7 +150,7 @@ This is a testnet prototype. Nomba's sandbox stands in for the bank leg (Paystac
 ## Future work
 
 - **Cross-chain funding:** Circle CCTP on Stellar brings an employer's USDC from another chain into the Stellar treasury, with no wrapped assets. Built on testnet from Base Sepolia and Ethereum Sepolia (`POST /v1/funding/cctp`, see `ARCHITECTURE.md`), not yet run live; Solana and mainnet come later.
-- **Private receipts with ZK:** Stellar's BN254 and Poseidon host functions could let a payee prove a payout's rate and date without revealing who was paid. Payroll needs auditability first, so this is a later option.
+- **Private receipts with ZK:** built on a branch, not yet live on testnet: a payee proves a paid receipt's rate band, CBN date, gap bound and naira band without revealing who was paid or the bank account, verified on-chain with Stellar's BN254 and Poseidon host functions (`PRIVATE_RECEIPTS.md`). Public receipts stay as they are; payroll keeps its auditability.
 
 ## License
 

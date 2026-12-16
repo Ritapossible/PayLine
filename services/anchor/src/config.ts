@@ -22,6 +22,12 @@ export interface AnchorConfig {
   readonly nomba?: NombaCredentials;
   /** Sandbox only, off (0) by default: treat accepted transfers as paid after this many seconds (see sandbox.ts). */
   readonly sandboxAssumePaidAfterSeconds: number;
+  /**
+   * Off unless set: the key paid payouts' private-receipt secrets are derived
+   * from. The settler then commits each paid receipt to the contract's
+   * private-receipt tree, and the API (with the same key) can prove it.
+   */
+  readonly proofSecret?: string;
 }
 
 export class ConfigError extends Error {
@@ -97,7 +103,11 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AnchorConfig {
     homeDomain,
     sandboxAssumePaidAfterSeconds: integer(env, "SANDBOX_ASSUME_PAID_AFTER_SECONDS", 0, 0, 3600),
   };
+  const proofSecret = env["PROOF_SECRET"]?.trim();
+  if (proofSecret && Buffer.byteLength(proofSecret) < 32) throw new ConfigError("PROOF_SECRET must be at least 32 bytes");
+  if (proofSecret && proofSecret === bankRefSecret) throw new ConfigError("PROOF_SECRET must differ from BANK_REF_SECRET");
+  const withProofs = proofSecret ? { ...config, proofSecret } : config;
   return nombaParts === 3
-    ? { ...config, nomba: { clientId: nombaId ?? "", clientSecret: nombaSecret ?? "", accountId: nombaAccount ?? "" } }
-    : config;
+    ? { ...withProofs, nomba: { clientId: nombaId ?? "", clientSecret: nombaSecret ?? "", accountId: nombaAccount ?? "" } }
+    : withProofs;
 }

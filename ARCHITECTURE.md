@@ -69,7 +69,9 @@ Deployed on testnet: [`CBNM2GO7XL2QZQUQRPIXTKCWBGCJO2O7G45O4EGGU76Q2TFDXFN5HUDP`
 | `record_payout(record)` | Settler | Receipt for a single payout after its USDC settled |
 | `mark_bank_paid(source, bank_reference)` | Settler | `Settled` to `Paid`, once |
 | `mark_refunded(source, refund_tx)` | Settler | `Settled` to `Refunded`, once |
-| `config`, `payee`, `destination`, `receipt`, `run` | Anyone | Reads |
+| `commit_receipt(source, holder)` | Settler for a payout, payee owner for a payroll leg | Adds a **paid** receipt to the private-receipt tree, once; the receipt itself is unchanged (see `PRIVATE_RECEIPTS.md`) |
+| `verify_receipt_proof(proof, claim)` | Anyone | Checks a Groth16 private-receipt proof against a root the contract produced; `true` or `false` |
+| `config`, `payee`, `destination`, `receipt`, `run`, `receipt_tree`, `receipt_commitment`, `receipt_path`, `is_known_root` | Anyone | Reads |
 
 ### Rules enforced in code
 - Destinations change only with the owner's signature (`require_auth`).
@@ -174,6 +176,10 @@ The treasury can be funded with USDC from Base Sepolia or Ethereum Sepolia throu
 ## Receipt proof
 
 `GET /v1/receipts/{id}` puts our record next to the contract's. The API simulates the contract's public `receipt(Payout(id))` call over Soroban RPC (`STELLAR_RPC_URL`), with the SDK's all-zero account as the source, so nothing is signed and no account or key is involved. The on-chain id is the muxed id of the payout's deposit address. It compares the naira amount, USDC paid, fee, both rates, the reference date, the gap and the anchor's quote id, and answers `verified`, `mismatch` (with the fields), `not_written` or `unavailable`. Reads are cached: a paid or refunded receipt for 6 hours (the contract sets the outcome once), anything else for 15 seconds. An RPC outage never hides the receipt.
+
+## Private receipts
+
+Optional and additive: a paid receipt can be committed to an on-chain Poseidon Merkle tree (depth 16) whose leaf the contract computes from the stored receipt, and the holder of a secret can then prove with Groth16 that a receipt in the tree has a rate, fee and naira amount inside chosen bands, a given CBN date and a gap below a bound, without naming the payee, payout or bank account. The contract verifies with Stellar's BN254 host functions and hashes with its Poseidon permutation. The anchor commits paid payouts when `PROOF_SECRET` is set; `GET /v1/receipts/{id}/private-proof` proves. Design, what stays public, trusted setup and the testnet walkthrough: `PRIVATE_RECEIPTS.md`.
 
 ## Rate receipt
 

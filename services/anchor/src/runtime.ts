@@ -91,6 +91,7 @@ export async function createRuntime(config: AnchorConfig, log: (message: string)
     senderName: "Payline",
     log,
     ...sandboxAssume,
+    ...(config.proofSecret ? { proofSecret: config.proofSecret } : {}),
   });
   const payroll = new PayrollSettler({
     db,

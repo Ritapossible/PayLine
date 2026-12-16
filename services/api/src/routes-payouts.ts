@@ -4,9 +4,10 @@ import { NGN_DECIMALS, USDC_DECIMALS, formatUnits, parseNgn } from "@payline/sha
 import { payoutBody, quoteBody } from "./bodies.js";
 import type { Authenticator, Principal } from "./auth.js";
 import type { Banks } from "./banks.js";
-import type { ReceiptReader } from "./chain-receipts.js";
+import { ChainUnavailable, payoutIdOf, type ReceiptReader } from "./chain-receipts.js";
 import { ApiError } from "./errors.js";
 import { PAYOUT_STATUSES, type Actor, type PayoutService, type PayoutStatus } from "./payouts.js";
+import { claimQuery, privateReceiptProof, type PrivateProofOptions } from "./private-receipts.js";
 import { receiptWithProof } from "./receipts.js";
 import type { RateLimiter } from "./rate-limit.js";
 
@@ -19,6 +20,8 @@ export interface PayoutRoutesOptions {
   /** Reads receipts from the contract for the on-chain proof. */
   readonly receipts: ReceiptReader;
   readonly limiter: RateLimiter;
+  /** Private-receipt proofs; the route answers private_proofs_unavailable until PROOF_SECRET and the circuit files are set. */
+  readonly privateProofs?: Omit<PrivateProofOptions, "contractId">;
 }
 
 const usdc = (units: bigint) => formatUnits(units, USDC_DECIMALS, USDC_DECIMALS);
@@ -133,6 +136,31 @@ export function registerPayoutRoutes(app: FastifyInstance, o: PayoutRoutesOption
     const payout = await o.payouts.getPayout(who.organizationId, request.params.id);
     return receiptWithProof(payout, await o.payouts.getQuote(who.organizationId, payout.quoteId), { reader: o.receipts, contractId: o.contractId });
   });
+
+  // A zero-knowledge proof that this payout's paid receipt is in the contract's
+  // private-receipt tree with values inside the bounds asked for. It names no
+  // payout, payee or bank account, so the organization can hand it to the payee
+  // to share; anyone checks it with the contract's verify_receipt_proof.
+  app.get<{ Params: { id: string }; Querystring: unknown }>(
+    "/v1/receipts/:id/private-proof",
+    async (request) => {
+      const who = await principal(request.headers.authorization);
+      const query = claimQuery(request.query);
+      const payout = await o.payouts.getPayout(who.organizationId, request.params.id);
+      if (!o.privateProofs) throw new ApiError("private_proofs_unavailable", "private-receipt proofs are not set up on this server");
+      o.limiter.hit("private_proof", who.organizationId);
+      const payoutId = payoutIdOf(payout.depositAddress);
+      if (payoutId === null) throw new ApiError("receipt_not_committed", "this payout has no on-chain id");
+      try {
+        const receipt = await o.receipts.payoutReceipt(payoutId);
+        if (receipt === null) throw new ApiError("receipt_not_paid", "no receipt has been written for this payout yet");
+        return await privateReceiptProof(payoutId, receipt, query, { ...o.privateProofs, contractId: o.contractId });
+      } catch (error) {
+        if (error instanceof ChainUnavailable) throw new ApiError("chain_unavailable", "Stellar RPC could not be read just now; try again shortly");
+        throw error;
+      }
+    },
+  );
 
   app.get<{ Querystring: { status?: PayoutStatus; cursor?: string; limit?: number } }>(
     "/v1/payouts",

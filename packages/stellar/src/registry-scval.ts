@@ -114,6 +114,10 @@ export const RegistryError = {
   Overflow: 17,
   InvalidPayee: 18,
   InsufficientBalance: 19,
+  ReceiptNotPaid: 20,
+  AlreadyCommitted: 21,
+  TreeFull: 22,
+  InvalidField: 23,
 } as const;
 
 /** Reads the contract error code out of a failed simulation message ("Error(Contract, #12)"). */
