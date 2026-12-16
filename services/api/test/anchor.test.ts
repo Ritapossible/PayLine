@@ -81,6 +81,8 @@ describe("anchor response checks", () => {
       transfer_id: null,
       bank_reference: null,
       failure: null,
+      expected_payer: null,
+      expected_tx: null,
     });
     expect(() => parsePayout({ ...body, funding: { ...body.funding, funds_deadline: "2026-12-15T10:05:00Z" } })).not.toThrow();
     expect(() => parsePayout({ ...body, status: "lost", funding: { ...body.funding, funds_deadline: "2026-12-15T10:05:00Z" } })).toThrow(/unknown status/);

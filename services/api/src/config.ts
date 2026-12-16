@@ -21,6 +21,13 @@ export interface ApiConfig {
   readonly contractId: string;
   readonly usdcIssuer: string;
   readonly syncIntervalMs: number;
+  /** x402: the facilitator that verifies and settles agents' payments. */
+  readonly facilitatorUrl: string;
+  /** Agent limits, in kobo, enforced in code. */
+  readonly agentCapPerPaymentKobo: bigint;
+  readonly agentCapPerDayKobo: bigint;
+  /** Key for the bank-account hash behind the per-account agent limit. */
+  readonly accountRefSecret: string;
 }
 
 export class ConfigError extends Error {
@@ -84,6 +91,19 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
   const syncIntervalMs = Number(syncRaw);
   if (!Number.isInteger(syncIntervalMs) || syncIntervalMs < 500 || syncIntervalMs > 60_000) throw new ConfigError("API_SYNC_MS must be 500 to 60000");
 
+  const facilitatorUrl = (env["FACILITATOR_URL"]?.trim() || "https://x402.org/facilitator").replace(/\/+$/, "");
+  url("FACILITATOR_URL", facilitatorUrl);
+  const naira = (name: string, fallback: number): bigint => {
+    const raw = env[name]?.trim() || String(fallback);
+    if (!/^[0-9]{1,9}$/.test(raw) || Number(raw) < 100) throw new ConfigError(`${name} must be a whole naira amount of at least 100`);
+    return BigInt(raw) * 100n;
+  };
+  const agentCapPerPaymentKobo = naira("AGENT_CAP_PER_PAYMENT_NGN", 50_000);
+  const agentCapPerDayKobo = naira("AGENT_CAP_PER_DAY_NGN", 100_000);
+  if (agentCapPerDayKobo < agentCapPerPaymentKobo) throw new ConfigError("AGENT_CAP_PER_DAY_NGN must be at least AGENT_CAP_PER_PAYMENT_NGN");
+  const accountRefSecret = required(env, "API_ACCOUNT_REF_SECRET");
+  if (Buffer.byteLength(accountRefSecret) < 32) throw new ConfigError("API_ACCOUNT_REF_SECRET must be at least 32 bytes");
+
   const privyAppId = env["PRIVY_APP_ID"]?.trim();
   const config: ApiConfig = {
     databaseUrl: required(env, "DATABASE_URL"),
@@ -98,6 +118,10 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     contractId,
     usdcIssuer,
     syncIntervalMs,
+    facilitatorUrl,
+    agentCapPerPaymentKobo,
+    agentCapPerDayKobo,
+    accountRefSecret,
   };
   return privyAppId ? { ...config, privyAppId } : config;
 }

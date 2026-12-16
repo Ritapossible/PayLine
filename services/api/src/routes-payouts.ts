@@ -58,6 +58,7 @@ export function payoutBody(p: Payout, contractId: string) {
     bank_reference: p.bankReference,
     bank_transfer_id: p.bankTransferId,
     failure: p.failure,
+    x402: p.x402 ? { state: p.x402.state, payer: p.x402.payer, transaction: p.x402.tx } : null,
     settlement: "Live Stellar Testnet settlement · sandbox bank payout",
     created_at: p.createdAt.toISOString(),
     updated_at: p.updatedAt.toISOString(),

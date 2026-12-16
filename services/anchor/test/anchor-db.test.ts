@@ -8,7 +8,7 @@ import { loadEnvFile } from "../src/config.js";
 import { createDb, migrate, type Db } from "../src/db/index.js";
 import { applyPayment, decide, type IncomingPayment } from "../src/deposits.js";
 import { QuoteError, QuoteService } from "../src/quotes.js";
-import { TransitionError, getPayout, transition, type PayoutRow } from "../src/store.js";
+import { TransitionError, armPayout, disarmPayout, getPayout, nameTransaction, transition, type PayoutRow } from "../src/store.js";
 
 loadEnvFile(resolve(dirname(fileURLToPath(import.meta.url)), "../../.."));
 const url = process.env["TEST_DATABASE_URL"];
@@ -176,6 +176,77 @@ describe.skipIf(!url)("anchor with Postgres", () => {
     expect(await applyPayment(db, "c", payment(payout, 5n, { muxId: null }))).toBeNull();
     const { rows } = await db.query("select count(*)::int as n from deposits");
     expect(rows[0]).toEqual({ n: 1 });
+  });
+
+  it("arms a payout for one wallet, one waiting payout per wallet", async () => {
+    const a = await newPayout("x-a");
+    const b = await newPayout("x-b");
+    const other = Keypair.random().publicKey();
+    expect(await armPayout(db, a.payout.id, payer, now)).toMatchObject({ kind: "armed", payout: { expectedPayer: payer } });
+    expect(await armPayout(db, a.payout.id, payer, now)).toMatchObject({ kind: "armed" }); // idempotent
+    expect(await armPayout(db, a.payout.id, other, now)).toEqual({ kind: "other_payer" });
+    expect(await armPayout(db, b.payout.id, payer, now)).toEqual({ kind: "payer_busy" });
+    expect(await armPayout(db, b.payout.id, payer, new Date(b.payout.fundsDeadline.getTime() + 1))).toEqual({ kind: "closed" });
+
+    expect(await disarmPayout(db, a.payout.id)).toBe(true);
+    expect(await armPayout(db, b.payout.id, payer, now)).toMatchObject({ kind: "armed" });
+    await transition(db, b.payout.id, "awaiting_funds", "funded", { depositTx: "bb".repeat(32) });
+    expect(await disarmPayout(db, b.payout.id)).toBe(false); // funded payouts keep their payer
+    expect(await armPayout(db, a.payout.id, payer, now)).toMatchObject({ kind: "armed" }); // b no longer waits
+  });
+
+  it("matches a plain transfer only through an armed payer, and refunds it when it cannot fund", async () => {
+    const { payout, total } = await newPayout("x-plain");
+    const plain = (overrides: Partial<IncomingPayment> = {}) => payment(payout, total, { muxId: null, ...overrides });
+    expect(await applyPayment(db, "c", plain())).toBeNull(); // not armed: an ordinary payment to the anchor
+
+    await armPayout(db, payout.id, payer, now);
+    expect(await applyPayment(db, "c", plain({ from: Keypair.random().publicKey() }))).toBeNull(); // someone else
+    expect(await applyPayment(db, "c", plain({ amountUsdc: total - 1n }))).toMatchObject({ kind: "refund", payoutId: payout.id });
+    expect(await applyPayment(db, "c", plain())).toEqual({ kind: "match", payoutId: payout.id });
+    expect(await applyPayment(db, "c", plain())).toMatchObject({ kind: "refund", reason: "payout is funded" });
+    expect((await getPayout(db, payout.id))?.status).toBe("funded");
+
+    // Armed, never funded, then the transfer lands late: refunded, not kept.
+    const late = await newPayout("x-late");
+    await armPayout(db, late.payout.id, payer, now);
+    const after = new Date(late.payout.fundsDeadline.getTime() + 1);
+    expect(await applyPayment(db, "c", payment(late.payout, late.total, { muxId: null, receivedAt: after }))).toMatchObject({
+      kind: "refund",
+      payoutId: late.payout.id,
+      reason: "arrived after the funds deadline",
+    });
+    const { rows } = await db.query("select count(*)::int as n from deposits where mux_id is null and disposition = 'refund_due'");
+    expect(rows[0]).toEqual({ n: 3 });
+  });
+
+  it("matches a named transaction exactly, and frees the wallet to arm its next payout", async () => {
+    const a = await newPayout("x-a");
+    const b = await newPayout("x-b");
+    const txA = "1a".repeat(32);
+    const txB = "1b".repeat(32);
+    await armPayout(db, a.payout.id, payer, now);
+    expect(await nameTransaction(db, a.payout.id, Keypair.random().publicKey(), txA)).toBeNull(); // not armed for that wallet
+    expect((await nameTransaction(db, a.payout.id, payer, txA))?.expectedTx).toBe(txA);
+    expect(await nameTransaction(db, a.payout.id, payer, txB)).toBeNull(); // already names another
+    // a's transfer is named, so the wallet may arm b before the watcher has seen a's.
+    expect(await armPayout(db, b.payout.id, payer, now)).toMatchObject({ kind: "armed" });
+    expect(await nameTransaction(db, b.payout.id, payer, txA)).toBeNull(); // a transaction funds one payout
+
+    const plain = (p: PayoutRow, total: bigint, txHash: string) => payment(p, total, { muxId: null, txHash });
+    // b's transfer lands first: the payer fallback finds b (waiting, unnamed), not a.
+    expect(await applyPayment(db, "c", plain(b.payout, b.total, txB))).toEqual({ kind: "match", payoutId: b.payout.id });
+    expect(await applyPayment(db, "c", plain(a.payout, a.total, txA))).toEqual({ kind: "match", payoutId: a.payout.id });
+
+    // A payout that names its transaction refunds a different transfer from the same wallet.
+    const c = await newPayout("x-c");
+    await armPayout(db, c.payout.id, payer, now);
+    await nameTransaction(db, c.payout.id, payer, "1c".repeat(32));
+    expect(await applyPayment(db, "c", plain(c.payout, c.total, "2c".repeat(32)))).toMatchObject({
+      kind: "refund",
+      payoutId: c.payout.id,
+      reason: "not the transaction this payout expects",
+    });
   });
 
   it("only allows listed transitions, and only from the current status", async () => {

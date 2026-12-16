@@ -16,6 +16,8 @@
     "@payline/shared": "workspace:*",
     "@payline/stellar": "workspace:*",
     "@stellar/stellar-sdk": "^17.5.0",
+    "@x402/core": "2.34.0",
+    "@x402/stellar": "2.34.0",
     "fastify": "5.12.9",
     "jose": "6.3.1"
   },

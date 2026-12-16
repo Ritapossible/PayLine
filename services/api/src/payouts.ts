@@ -50,6 +50,8 @@ export interface Quote {
   readonly referenceDate: string;
   readonly gapBps: number;
   readonly bank: { readonly code: string; readonly name: string; readonly accountMasked: string; readonly accountName: string };
+  /** Keyed hash of the bank account, kept for agent limits per account. */
+  readonly accountRef: Buffer | null;
   readonly expiresAt: Date;
   readonly createdAt: Date;
 }
@@ -73,6 +75,8 @@ export interface Payout {
   readonly bankTransferId: string | null;
   readonly bankReference: string | null;
   readonly failure: string | null;
+  readonly createdByAgent: string | null;
+  readonly x402: { readonly state: "settling" | "settled" | "unknown"; readonly payer: string | null; readonly tx: string | null } | null;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 }
@@ -82,6 +86,8 @@ export interface Actor {
   readonly organizationId: string;
   readonly keyId?: string;
   readonly userId?: string;
+  /** An x402 agent, by its wallet. */
+  readonly agent?: string;
 }
 
 type Row = Record<string, unknown>;
@@ -102,6 +108,7 @@ const toQuote = (r: Row): Quote => ({
   referenceDate: s(r, "reference_date"),
   gapBps: r["gap_bps"] as number,
   bank: { code: s(r, "bank_code"), name: s(r, "bank_name"), accountMasked: s(r, "account_masked"), accountName: s(r, "account_name") },
+  accountRef: (r["account_ref"] ?? null) as Buffer | null,
   expiresAt: d(r, "expires_at"),
   createdAt: d(r, "created_at"),
 });
@@ -125,6 +132,8 @@ const toPayout = (r: Row): Payout => ({
   bankTransferId: ns(r, "bank_transfer_id"),
   bankReference: ns(r, "bank_reference"),
   failure: ns(r, "failure"),
+  createdByAgent: ns(r, "created_by_agent"),
+  x402: r["x402_state"] ? { state: s(r, "x402_state") as "settling" | "settled" | "unknown", payer: ns(r, "x402_payer"), tx: ns(r, "x402_tx") } : null,
   createdAt: d(r, "created_at"),
   updatedAt: d(r, "updated_at"),
 });
@@ -151,6 +160,11 @@ export function fromAnchor(error: unknown): unknown {
       return new ApiError("reference_used", "this reference is already used for a different payout");
     case "invalid_refund_address":
       return new ApiError("invalid_request", "refund_to must be a G... Stellar address");
+    case "payer_busy":
+      return new ApiError("payer_busy", "this wallet already has a payment settling for another payout; retry when that one is funded or expires");
+    case "payer_conflict":
+    case "payout_closed":
+      return new ApiError("quote_expired", "this payout is no longer waiting for funds; use a new reference");
     default:
       return new ApiError("upstream_error", `the payout service refused the request (${error.code})`);
   }
@@ -190,13 +204,13 @@ export class PayoutService {
     this.#now = o.now ?? (() => new Date());
   }
 
-  async createQuote(organizationId: string, input: { amountKobo: bigint; bankCode: string; accountNumber: string }): Promise<Quote> {
-    const q = await call(() => this.#anchor.createQuote(input));
+  async createQuote(organizationId: string, input: { amountKobo: bigint; bankCode: string; accountNumber: string; accountRef?: Buffer }): Promise<Quote> {
+    const q = await call(() => this.#anchor.createQuote({ amountKobo: input.amountKobo, bankCode: input.bankCode, accountNumber: input.accountNumber }));
     if (q.amountKobo !== input.amountKobo) throw new ApiError("upstream_error", "the payout service quoted a different naira amount");
     const { rows } = await this.#db.query(
       `insert into quotes (id, organization_id, anchor_quote_id, amount_kobo, pay_usdc, fee_usdc, total_usdc, executed_rate,
-         reference_rate, reference_date, gap_bps, bank_code, bank_name, account_masked, account_name, expires_at)
-       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) returning *`,
+         reference_rate, reference_date, gap_bps, bank_code, bank_name, account_masked, account_name, expires_at, account_ref)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) returning *`,
       [
         newId("qt"),
         organizationId,
@@ -214,6 +228,7 @@ export class PayoutService {
         q.bank.accountMasked,
         q.bank.accountName,
         q.expiresAt,
+        input.accountRef ?? null,
       ],
     );
     return toQuote(rows[0] as Row);
@@ -257,8 +272,8 @@ export class PayoutService {
     const inserted = await this.#db.query(
       `insert into payouts (id, organization_id, quote_id, reference, anchor_payout_id, status, funding_mode, deposit_address,
          funds_deadline, total_usdc, amount_kobo, refund_to, deposit_tx, receipt_tx, refund_tx, bank_transfer_id, bank_reference,
-         failure, created_by_key, created_by_user, next_sync_at)
-       values ($1, $2, $3, $4, $5, $6, 'deposit', $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+         failure, created_by_key, created_by_user, created_by_agent, next_sync_at)
+       values ($1, $2, $3, $4, $5, $6, 'deposit', $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
        on conflict do nothing returning *`,
       [
         newId("po"),
@@ -280,6 +295,7 @@ export class PayoutService {
         a.failure,
         actor.keyId ?? null,
         actor.keyId ? null : (actor.userId ?? null),
+        actor.keyId || actor.userId ? null : (actor.agent ?? null),
         this.#nextSync(a.status),
       ],
     );
@@ -400,6 +416,31 @@ export class PayoutService {
   #nextSync(status: PayoutStatus): Date | null {
     const after = SYNC_AFTER_MS[status];
     return after === null ? null : new Date(this.#now().getTime() + after);
+  }
+
+  /**
+   * x402: tells the anchor which wallet's plain transfer funds this payout,
+   * before the transfer is settled, and then which transaction it was, so the
+   * anchor's watcher can match it.
+   */
+  async expectPayer(payout: Payout, payer: string, transaction?: string): Promise<void> {
+    await call(() => this.#anchor.expectPayer(payout.anchorPayoutId, payer, transaction));
+  }
+
+  /** Undoes expectPayer after a settlement that certainly did not happen. */
+  async clearPayer(payout: Payout): Promise<void> {
+    await call(() => this.#anchor.clearPayer(payout.anchorPayoutId));
+  }
+
+  /** A payout by its organization's reference, or null. */
+  findByReference(organizationId: string, reference: string): Promise<Payout | null> {
+    return this.#byReference(this.#db, organizationId, reference);
+  }
+
+  /** A payout by id, as stored (no anchor read). */
+  async stored(id: string): Promise<Payout | null> {
+    const { rows } = await this.#db.query("select * from payouts where id = $1", [id]);
+    return rows[0] ? toPayout(rows[0] as Row) : null;
   }
 
   async #byReference(q: Queryable, organizationId: string, reference: string): Promise<Payout | null> {

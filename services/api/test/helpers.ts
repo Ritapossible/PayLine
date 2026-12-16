@@ -16,7 +16,51 @@ import { BankRailError } from "@payline/bank-rail";
 import { AnchorClient } from "../src/anchor.js";
 import { Banks } from "../src/banks.js";
 import { PayoutService } from "../src/payouts.js";
-import { ANCHOR_HOME, ANCHOR_URL, FakeAnchor, USDC_ASSET } from "./fake-anchor.js";
+import { ANCHOR_HOME, ANCHOR_URL, FakeAnchor, USDC_ASSET, USDC_ISSUER } from "./fake-anchor.js";
+import { Asset } from "@stellar/stellar-sdk";
+import { x402ResourceServer } from "@x402/core/server";
+import type { FacilitatorClient } from "@x402/core/server";
+import type { PaymentPayload, PaymentRequirements, SettleResponse, SupportedResponse, VerifyResponse } from "@x402/core/types";
+import { ExactStellarScheme } from "@x402/stellar/exact/server";
+import { X402Service } from "../src/x402.js";
+
+export const USDC_SAC = new Asset("USDC", USDC_ISSUER).contractId(Networks.TESTNET);
+
+/**
+ * Stands in for the x402.org facilitator. The payer is whatever the test put
+ * in the payload; verify and settle outcomes are set per test.
+ */
+export class FakeFacilitator implements FacilitatorClient {
+  verifyResult: "valid" | "invalid" = "valid";
+  settleResult: "success" | "failure" | "throw" = "success";
+  readonly settled: string[] = [];
+  verifyCalls = 0;
+
+  getSupported(): Promise<SupportedResponse> {
+    return Promise.resolve({
+      kinds: [{ x402Version: 2, scheme: "exact", network: "stellar:testnet", extra: { areFeesSponsored: true } }],
+      extensions: [],
+      signers: { "stellar:*": [Keypair.random().publicKey()] },
+    });
+  }
+  verify(payload: PaymentPayload, requirements: PaymentRequirements): Promise<VerifyResponse> {
+    this.verifyCalls++;
+    const payer = String(payload.payload["payer"]);
+    if (this.verifyResult === "invalid") return Promise.resolve({ isValid: false, invalidReason: "invalid_exact_stellar_payload_wrong_amount", payer });
+    if (requirements.payTo !== payload.accepted.payTo) throw new Error("verify called with mismatched requirements");
+    return Promise.resolve({ isValid: true, payer });
+  }
+  async settle(payload: PaymentPayload): Promise<SettleResponse> {
+    // Settling takes a moment, as on Stellar; concurrent retries must not settle twice.
+    await new Promise((r) => setTimeout(r, 20));
+    if (this.settleResult === "throw") throw new Error("facilitator timed out");
+    const payer = String(payload.payload["payer"]);
+    if (this.settleResult === "failure") return { success: false, errorReason: "transaction_failed", payer, transaction: "", network: "stellar:testnet" };
+    const tx = `${String(this.settled.length + 1).padStart(2, "0")}${"ab".repeat(31)}`;
+    this.settled.push(tx);
+    return { success: true, payer, transaction: tx, network: "stellar:testnet" };
+  }
+}
 
 export const CONTRACT_ID = "CBNM2GO7XL2QZQUQRPIXTKCWBGCJO2O7G45O4EGGU76Q2TFDXFN5HUDP";
 
@@ -61,6 +105,7 @@ export interface Harness {
   readonly anchor: FakeAnchor;
   readonly rail: FixedRail;
   readonly payouts: PayoutService;
+  readonly facilitator: FakeFacilitator;
   /** Mints a Privy-style access token signed by the test key. */
   privyToken(user: string, overrides?: { audience?: string; issuer?: string; expiresIn?: string; key?: CryptoKey }): Promise<string>;
   stellarToken(who: Keypair): Promise<string>;
@@ -99,6 +144,18 @@ export async function harness(options: { privy?: boolean } = {}): Promise<Harnes
     fetch: anchor.fetch,
   });
   const payouts = new PayoutService({ db, anchor: client });
+  const facilitator = new FakeFacilitator();
+  const resourceServer = new x402ResourceServer(facilitator).register("stellar:testnet", new ExactStellarScheme());
+  await resourceServer.initialize();
+  const x402 = new X402Service({
+    db,
+    payouts,
+    server: resourceServer,
+    usdcContract: USDC_SAC,
+    limits: { perPaymentKobo: 5_000_000n, perDayKobo: 10_000_000n },
+    accountRefSecret: "r".repeat(32),
+    resourceUrl: `${BASE}/v1/x402/payouts`,
+  });
   const app = buildServer({
     db,
     auth,
@@ -108,6 +165,7 @@ export async function harness(options: { privy?: boolean } = {}): Promise<Harnes
     baseUrl: BASE,
     corsOrigins: [DASHBOARD],
     payouts: { banks: new Banks(rail), payouts, contractId: CONTRACT_ID },
+    x402,
   });
 
   return {
@@ -116,6 +174,7 @@ export async function harness(options: { privy?: boolean } = {}): Promise<Harnes
     anchor,
     rail,
     payouts,
+    facilitator,
     privyToken: (user, o = {}) =>
       new SignJWT({ sid: "session-1" })
         .setProtectedHeader({ alg: "ES256", kid: "test", typ: "JWT" })
@@ -145,5 +204,5 @@ export async function harness(options: { privy?: boolean } = {}): Promise<Harnes
 export const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 
 export async function truncate(db: Db): Promise<void> {
-  await db.query("truncate events, payouts, quotes, api_keys, identities, memberships, organizations, users, sep10_challenges cascade");
+  await db.query("truncate events, payouts, quotes, agents, api_keys, identities, memberships, organizations, users, sep10_challenges cascade");
 }

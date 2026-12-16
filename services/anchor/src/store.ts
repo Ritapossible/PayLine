@@ -68,6 +68,10 @@ export interface PayoutRow {
   readonly feeTx: string | null;
   readonly failure: string | null;
   readonly account: string | null;
+  /** The wallet whose plain (unmuxed) transfer funds this payout (x402), or null. */
+  readonly expectedPayer: string | null;
+  /** The settled x402 transaction that funds this payout, once the owner has named it. */
+  readonly expectedTx: string | null;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 }
@@ -126,6 +130,8 @@ export function toPayout(r: Row): PayoutRow {
     feeTx: optStr(r["fee_tx"]),
     failure: optStr(r["failure"]),
     account: optStr(r["account"]),
+    expectedPayer: optStr(r["expected_payer"]),
+    expectedTx: optStr(r["expected_tx"]),
     createdAt: date(r["created_at"]),
     updatedAt: date(r["updated_at"]),
   };
@@ -144,6 +150,69 @@ export async function getPayout(db: Queryable, id: string): Promise<PayoutRow | 
 export async function getPayoutByReference(db: Queryable, account: string | null, reference: string): Promise<PayoutRow | null> {
   const { rows } = await db.query("select * from payouts where coalesce(account, '') = coalesce($1, '') and reference = $2", [account, reference]);
   return rows[0] ? toPayout(rows[0] as Row) : null;
+}
+
+export type ArmResult =
+  | { readonly kind: "armed"; readonly payout: PayoutRow }
+  /** The payout is armed for another wallet. */
+  | { readonly kind: "other_payer" }
+  /** This wallet already has another armed payout waiting for funds. */
+  | { readonly kind: "payer_busy" }
+  /** The payout no longer waits for funds, or its deadline has passed. */
+  | { readonly kind: "closed" };
+
+/**
+ * Names the wallet whose plain transfer funds a payout (x402). Idempotent for
+ * the same wallet. Only a payout still waiting for funds, before its deadline,
+ * can be armed, and a wallet can have one armed payout waiting at a time.
+ */
+export async function armPayout(db: Queryable, id: string, payer: string, now: Date = new Date()): Promise<ArmResult> {
+  try {
+    const { rows } = await db.query(
+      `update payouts set expected_payer = $2, payer_set_at = coalesce(payer_set_at, $3), updated_at = now()
+       where id = $1 and status = 'awaiting_funds' and funds_deadline > $3 and coalesce(expected_payer, $2) = $2
+       returning *`,
+      [id, payer, now],
+    );
+    if (rows[0]) return { kind: "armed", payout: toPayout(rows[0] as Row) };
+  } catch (error) {
+    if ((error as { code?: string }).code === "23505") return { kind: "payer_busy" };
+    throw error;
+  }
+  const current = await getPayout(db, id);
+  if (current && current.status === "awaiting_funds" && current.expectedPayer !== null && current.expectedPayer !== payer) return { kind: "other_payer" };
+  return { kind: "closed" };
+}
+
+/**
+ * Names the settled transaction that funds an armed payout, so the watcher
+ * matches it exactly and the wallet may arm its next payout at once. Allowed
+ * while the payout waits for funds (a late transfer is still refunded by the
+ * watcher); idempotent for the same transaction.
+ */
+export async function nameTransaction(db: Queryable, id: string, payer: string, txHash: string): Promise<PayoutRow | null> {
+  try {
+    const { rows } = await db.query(
+      `update payouts set expected_tx = $3, updated_at = now()
+       where id = $1 and expected_payer = $2 and status = 'awaiting_funds' and coalesce(expected_tx, $3) = $3
+       returning *`,
+      [id, payer, txHash],
+    );
+    return rows[0] ? toPayout(rows[0] as Row) : null;
+  } catch (error) {
+    if ((error as { code?: string }).code === "23505") return null; // named for another payout
+    throw error;
+  }
+}
+
+/** Disarms a payout that is still waiting for funds (the x402 settlement failed). Returns whether it was armed. */
+export async function disarmPayout(db: Queryable, id: string): Promise<boolean> {
+  const { rowCount } = await db.query(
+    `update payouts set expected_payer = null, payer_set_at = null, expected_tx = null, updated_at = now()
+     where id = $1 and status = 'awaiting_funds' and expected_payer is not null`,
+    [id],
+  );
+  return rowCount === 1;
 }
 
 export class TransitionError extends Error {

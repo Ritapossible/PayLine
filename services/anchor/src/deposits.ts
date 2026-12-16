@@ -36,6 +36,33 @@ export function decide(payment: IncomingPayment, payout: PayoutRow | null, total
   return { kind: "match", payoutId: payout.id };
 }
 
+/** How long after a payout is armed a plain transfer from its payer is still taken as meant for it (and refunded if late). */
+const ARMED_LOOKBACK = "1 day";
+
+/**
+ * Finds the payout a payment is for, locked. A muxed payment names its payout.
+ * A plain one to the anchor's G address belongs to a payout only through x402:
+ * the payout whose owner named this transaction, else one armed for this
+ * sender (the one waiting for an unnamed transfer first, then the most recent,
+ * so a late transfer is refunded instead of kept). Any other plain payment (a
+ * top-up of the anchor) is not a deposit and returns undefined.
+ */
+async function payoutFor(tx: Pick<Db, "query">, payment: IncomingPayment): Promise<Record<string, unknown> | null | undefined> {
+  const sql = `select p.*, q.total_usdc from payouts p join quotes q on q.id = p.quote_id`;
+  if (payment.muxId !== null) {
+    const { rows } = await tx.query(`${sql} where p.mux_id = $1 for update of p`, [payment.muxId.toString()]);
+    return (rows[0] as Record<string, unknown> | undefined) ?? null;
+  }
+  const named = await tx.query(`${sql} where p.expected_tx = $1 for update of p`, [payment.txHash]);
+  if (named.rows[0]) return named.rows[0] as Record<string, unknown>;
+  const { rows } = await tx.query(
+    `${sql} where p.expected_payer = $1 and p.payer_set_at > $2::timestamptz - interval '${ARMED_LOOKBACK}'
+     order by (p.status = 'awaiting_funds' and p.expected_tx is null) desc, (p.status = 'awaiting_funds') desc, p.payer_set_at desc limit 1 for update of p`,
+    [payment.from, payment.receivedAt],
+  );
+  return rows[0] as Record<string, unknown> | undefined;
+}
+
 /**
  * Records one payment and its decision atomically, with the cursor. Replaying
  * the same operation is a no-op (the operation id is the primary key).
@@ -43,14 +70,13 @@ export function decide(payment: IncomingPayment, payout: PayoutRow | null, total
 export async function applyPayment(db: Db, cursorName: string, payment: IncomingPayment): Promise<Decision | null> {
   return withTransaction(db, async (tx) => {
     let decision: Decision | null = null;
-    if (payment.muxId !== null) {
-      const { rows } = await tx.query(
-        `select p.*, q.total_usdc from payouts p join quotes q on q.id = p.quote_id where p.mux_id = $1 for update of p`,
-        [payment.muxId.toString()],
-      );
-      const row = rows[0] as Record<string, unknown> | undefined;
+    const row = await payoutFor(tx, payment);
+    if (row !== undefined) {
       const payout = row ? toPayout(row) : null;
-      decision = decide(payment, payout, row ? BigInt(String(row["total_usdc"])) : null);
+      decision =
+        payout && payout.status === "awaiting_funds" && payout.expectedTx !== null && payout.expectedTx !== payment.txHash
+          ? { kind: "refund", payoutId: payout.id, reason: "not the transaction this payout expects" }
+          : decide(payment, payout, row ? BigInt(String(row["total_usdc"])) : null);
 
       const inserted = await tx.query(
         `insert into deposits (operation_id, tx_hash, paging_token, from_account, mux_id, amount_usdc,
@@ -62,7 +88,7 @@ export async function applyPayment(db: Db, cursorName: string, payment: Incoming
           payment.txHash,
           payment.pagingToken,
           payment.from,
-          payment.muxId.toString(),
+          payment.muxId?.toString() ?? null,
           payment.amountUsdc.toString(),
           decision.payoutId,
           decision.kind === "match" ? "matched" : "refund_due",
@@ -87,22 +113,58 @@ export async function applyPayment(db: Db, cursorName: string, payment: Incoming
 
 type PaymentRecord = Horizon.ServerApi.PaymentOperationRecord | Horizon.ServerApi.PathPaymentOperationRecord | Horizon.ServerApi.PathPaymentStrictSendOperationRecord;
 
-/** Turns a Horizon record into an IncomingPayment, or null if it is not USDC sent to the anchor. */
-export function toIncoming(record: Horizon.ServerApi.OperationRecord, anchor: string, usdcIssuer: string): IncomingPayment | null {
-  if (record.type !== "payment" && record.type !== "path_payment_strict_receive" && record.type !== "path_payment_strict_send") return null;
+/** A token movement inside a Soroban call, as Horizon reports it (`asset_balance_changes`). */
+interface BalanceChange {
+  readonly asset_type?: string;
+  readonly asset_code?: string;
+  readonly asset_issuer?: string;
+  readonly type?: string;
+  readonly from?: string;
+  readonly to?: string;
+  readonly amount?: string;
+  readonly destination_muxed_id?: string;
+}
+
+/**
+ * Turns a Horizon record into the USDC payments it made to the anchor. A
+ * classic payment gives at most one. A Soroban call (how x402 pays: a SEP-41
+ * `transfer` on the USDC contract) can move tokens several times; each
+ * transfer to the anchor counts, with its own id `<operation>-<n>`.
+ * `pagingToken` is the cursor to save once that payment is applied: only the
+ * last payment of a record moves the cursor past the record.
+ */
+export function toIncoming(record: Horizon.ServerApi.OperationRecord, anchor: string, usdcIssuer: string, cursorBefore = "0"): IncomingPayment[] {
+  if (!record.transaction_successful) return [];
+  if (record.type === "invoke_host_function") {
+    const changes = ((record as { asset_balance_changes?: BalanceChange[] }).asset_balance_changes ?? []).filter(
+      (c) => c.type === "transfer" && c.to === anchor && c.asset_code === "USDC" && c.asset_issuer === usdcIssuer && c.from && c.amount,
+    );
+    return changes.map((c, i) => ({
+      operationId: changes.length === 1 ? record.id : `${record.id}-${i}`,
+      pagingToken: i === changes.length - 1 ? record.paging_token : cursorBefore,
+      txHash: record.transaction_hash,
+      from: c.from ?? "",
+      muxId: c.destination_muxed_id === undefined ? null : BigInt(c.destination_muxed_id),
+      amountUsdc: parseUsdc(c.amount ?? "0"),
+      receivedAt: new Date(record.created_at),
+    }));
+  }
+  if (record.type !== "payment" && record.type !== "path_payment_strict_receive" && record.type !== "path_payment_strict_send") return [];
   const p = record as PaymentRecord;
-  if (!p.transaction_successful || p.to !== anchor) return null;
-  if (p.asset_type === "native" || p.asset_code !== "USDC" || p.asset_issuer !== usdcIssuer) return null;
+  if (p.to !== anchor) return [];
+  if (p.asset_type === "native" || p.asset_code !== "USDC" || p.asset_issuer !== usdcIssuer) return [];
   const muxed = (p as { to_muxed_id?: string }).to_muxed_id;
-  return {
-    operationId: p.id,
-    pagingToken: p.paging_token,
-    txHash: p.transaction_hash,
-    from: p.from,
-    muxId: muxed === undefined ? null : BigInt(muxed),
-    amountUsdc: parseUsdc(p.amount),
-    receivedAt: new Date(p.created_at),
-  };
+  return [
+    {
+      operationId: p.id,
+      pagingToken: p.paging_token,
+      txHash: p.transaction_hash,
+      from: p.from,
+      muxId: muxed === undefined ? null : BigInt(muxed),
+      amountUsdc: parseUsdc(p.amount),
+      receivedAt: new Date(p.created_at),
+    },
+  ];
 }
 
 export interface WatcherOptions {
@@ -131,13 +193,13 @@ export async function pollDeposits(options: WatcherOptions): Promise<number> {
   }
   const page = await options.horizon.payments().forAccount(options.anchorAccount).cursor(cursor).order("asc").limit(200).call();
   for (const record of page.records) {
-    const incoming = toIncoming(record, options.anchorAccount, options.usdcIssuer);
-    if (incoming === null) {
-      await setCursor(options.db, cursorName, record.paging_token);
-      continue;
+    const payments = toIncoming(record, options.anchorAccount, options.usdcIssuer, cursor);
+    if (payments.length === 0) await setCursor(options.db, cursorName, record.paging_token);
+    for (const incoming of payments) {
+      const decision = await applyPayment(options.db, cursorName, incoming);
+      if (decision) options.log?.(`deposit ${incoming.txHash.slice(0, 12)} to mux ${incoming.muxId ?? "none"}: ${decision.kind}${decision.kind === "refund" ? ` (${decision.reason})` : ""}`);
     }
-    const decision = await applyPayment(options.db, cursorName, incoming);
-    if (decision) options.log?.(`deposit ${incoming.txHash.slice(0, 12)} to mux ${incoming.muxId ?? "none"}: ${decision.kind}${decision.kind === "refund" ? ` (${decision.reason})` : ""}`);
+    cursor = record.paging_token;
   }
   return page.records.length;
 }

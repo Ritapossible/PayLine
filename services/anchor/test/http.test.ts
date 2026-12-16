@@ -255,5 +255,29 @@ describe.skipIf(!url)("anchor HTTP", () => {
       const own = await app.inject({ method: "GET", url: `/payouts/${payout.id}`, headers: auth });
       expect(own.statusCode).toBe(200);
     });
+
+    it("lets only the owner name the paying wallet for an x402 transfer, and clear it", async () => {
+      const auth = { authorization: `Bearer ${await login(alice)}` };
+      const quote = (await app.inject({ method: "POST", url: "/sep38/quote", payload: quoteRequest, headers: auth })).json<{ id: string }>();
+      const payout = (
+        await app.inject({ method: "POST", url: "/payouts", payload: { quote_id: quote.id, reference: "x402-1" }, headers: auth })
+      ).json<{ id: string }>();
+      const payer = Keypair.random().publicKey();
+      const url = `/payouts/${payout.id}/payer`;
+
+      const bobAuth = { authorization: `Bearer ${await login(bob)}` };
+      expect((await app.inject({ method: "PUT", url, payload: { payer }, headers: bobAuth })).statusCode).toBe(404);
+      expect((await app.inject({ method: "PUT", url, payload: { payer: "not-a-wallet" }, headers: auth })).statusCode).toBe(400);
+
+      const armed = await app.inject({ method: "PUT", url, payload: { payer }, headers: auth });
+      expect(armed.statusCode).toBe(200);
+      expect(armed.json<{ funding: { expected_payer: string } }>().funding.expected_payer).toBe(payer);
+      const other = await app.inject({ method: "PUT", url, payload: { payer: Keypair.random().publicKey() }, headers: auth });
+      expect(other.json()).toMatchObject({ code: "payer_conflict" });
+      expect(other.statusCode).toBe(409);
+
+      const cleared = await app.inject({ method: "DELETE", url, headers: auth });
+      expect(cleared.json<{ funding: { expected_payer: string | null } }>().funding.expected_payer).toBeNull();
+    });
   });
 });

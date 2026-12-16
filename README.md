@@ -44,7 +44,7 @@ Requirements: Node 22+, pnpm 10, Rust with the `wasm32v1-none` target, Stellar C
 ```bash
 pnpm install
 cp .env.example .env
-pnpm setup:testnet     # creates and funds the treasury, anchor and settler accounts, buys testnet USDC
+pnpm setup:testnet     # creates and funds the treasury, anchor, settler and demo agent accounts, buys testnet USDC
 pnpm test              # TypeScript unit tests
 pnpm smoke:bank        # live check against the Nomba sandbox: banks, name lookup, a transfer, a refused transfer
 pnpm smoke:anchor      # live end to end on testnet: deposit, on-chain receipt, Nomba transfer, refunds (needs Postgres)
@@ -52,6 +52,7 @@ pnpm anchor            # run the sandbox anchor worker
 pnpm api               # run the Payline API (sign-in, API keys, banks, quotes, payouts)
 pnpm smoke:api         # live: Stellar sign-in with the treasury, create, use and revoke an API key (API running)
 pnpm smoke:payouts     # live through the API with a key: quote, payout, deposit, receipt, Nomba transfer, refund (anchor and API running)
+pnpm demo:agent        # live: an agent wallet pays a bank account through x402 (402, sign, retry, settle) (anchor and API running)
 cd contracts && cargo test
 ```
 
@@ -63,7 +64,7 @@ cd contracts && cargo test
 |---|---|
 | `payline_registry` contract ID (testnet) | [`CBNM2GO7XL2QZQUQRPIXTKCWBGCJO2O7G45O4EGGU76Q2TFDXFN5HUDP`](https://stellar.expert/explorer/testnet/contract/CBNM2GO7XL2QZQUQRPIXTKCWBGCJO2O7G45O4EGGU76Q2TFDXFN5HUDP) |
 | Example payroll run tx (live CBN rate on the receipt) | [`34bd8c3eafe7...`](https://stellar.expert/explorer/testnet/tx/34bd8c3eafe72752679d467a16e79cbfa32950d33fd54651096316a7e74a05f9) |
-| Example agent payout tx | to be added |
+| Agent payout over x402: the agent's USDC transfer, settled by the x402.org facilitator | [`52a459bd74a5...`](https://stellar.expert/explorer/testnet/tx/52a459bd74a56da43f6e1492f40f1e84c28862688fb9e02d294b4d6c9e5e998f), [receipt `f41b66ad4e17...`](https://stellar.expert/explorer/testnet/tx/f41b66ad4e17f01a364d3049a3a20d53162e596428b0592a2a8207e70701b2a0), `API-TRANSFER-613BB-f41758c3-e9eb-48a6-91fb-c7f988d1abae` (saved under `agent` in [`deploy/testnet.json`](deploy/testnet.json)) |
 | Example payout deposit to a muxed address | [`789809bc5885...`](https://stellar.expert/explorer/testnet/tx/789809bc588546903c43a85b52f8473fe0def664f23b9ef08d78ff21d106890a) |
 | Its on-chain receipt (`record_payout`) | [`042a5e6b5f42...`](https://stellar.expert/explorer/testnet/tx/042a5e6b5f423e426797683e57f9f6878cd6b4651f70d868cc0cfb0280788b38) |
 | Refund after the bank refused (receipt marked refunded) | [`e8821d1b22ca...`](https://stellar.expert/explorer/testnet/tx/e8821d1b22ca389f4297b6567f777b78cd5f5798299bfc167fa86d6cb8197b42) |

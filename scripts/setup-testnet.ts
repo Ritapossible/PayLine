@@ -1,7 +1,8 @@
 /**
  * Day-1 testnet setup. Safe to run any number of times.
  *
- * For each Payline system account (treasury, anchor, settler) it:
+ * For each Payline system account (treasury, anchor, settler, fees) and the demo
+ * agent's wallet it:
  *   1. creates a keypair if `.env` has none (the secret goes to `.env` only, never stdout),
  *   2. funds the account with friendbot if it does not exist yet,
  *   3. adds a USDC trustline where the role holds USDC,
@@ -34,7 +35,7 @@ import {
 const RPC_URL = "https://soroban-testnet.stellar.org";
 
 interface Role {
-  readonly name: "treasury" | "anchor" | "settler" | "fees";
+  readonly name: "treasury" | "anchor" | "settler" | "fees" | "agent";
   readonly envKey: string;
   /** USDC this account should hold; null means it needs no USDC trustline. */
   readonly usdcTarget: string | null;
@@ -45,6 +46,8 @@ const ROLES: readonly Role[] = [
   { name: "anchor", envKey: "ANCHOR_SECRET", usdcTarget: "1000" },
   { name: "settler", envKey: "SETTLER_SECRET", usdcTarget: null },
   { name: "fees", envKey: "FEES_SECRET", usdcTarget: "0" },
+  // The wallet of the demo agent (pnpm demo:agent). It is an outside client: Payline never holds it.
+  { name: "agent", envKey: "AGENT_DEMO_SECRET", usdcTarget: "20" },
 ];
 
 function keypairFor(env: EnvFile, role: Role): Keypair {
@@ -143,6 +146,10 @@ async function main(): Promise<void> {
   if (env.get("API_ANCHOR_CLIENT_SECRET") === undefined) {
     env.set("API_ANCHOR_CLIENT_SECRET", Keypair.random().secret());
     console.log("created API_ANCHOR_CLIENT_SECRET (saved to .env)");
+  }
+  if (env.get("API_ACCOUNT_REF_SECRET") === undefined) {
+    env.set("API_ACCOUNT_REF_SECRET", randomBytes(32).toString("hex"));
+    console.log("created API_ACCOUNT_REF_SECRET (saved to .env)");
   }
 
   const usdcContractId = USDC.contractId(NETWORK_PASSPHRASE);

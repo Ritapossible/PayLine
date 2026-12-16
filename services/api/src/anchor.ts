@@ -188,6 +188,19 @@ export class AnchorClient {
     }).then(parsePayout);
   }
 
+  /**
+   * x402: names the wallet whose plain transfer to the anchor's G address funds
+   * this payout, and once settled the transaction itself. Idempotent.
+   */
+  expectPayer(id: string, payer: string, transaction?: string): Promise<AnchorPayout> {
+    return this.#authed("PUT", `/payouts/${encodeURIComponent(id)}/payer`, { payer, ...(transaction === undefined ? {} : { transaction }) }).then(parsePayout);
+  }
+
+  /** Clears the expected wallet of a payout still waiting for funds (the x402 settlement failed). */
+  clearPayer(id: string): Promise<AnchorPayout> {
+    return this.#authed("DELETE", `/payouts/${encodeURIComponent(id)}/payer`).then(parsePayout);
+  }
+
   getPayout(id: string): Promise<AnchorPayout> {
     return this.#authed("GET", `/payouts/${encodeURIComponent(id)}`).then(parsePayout);
   }

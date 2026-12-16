@@ -126,8 +126,8 @@ Dashboard calls send `Authorization: Bearer <Privy access token or Stellar sign-
 ## Idempotency, errors and limits
 
 - `POST /v1/payouts` requires `reference`; the same key and reference always returns the same payout. Other POSTs accept an `Idempotency-Key` header.
-- Errors are `{ "code": "...", "message": "..." }` with these codes: `invalid_request` (400), `unauthorized` (401), `invalid_key` (401), `forbidden` (403), `not_found` (404), `quote_expired` (410), `reference_used` (409), `quote_used` (409), `identity_in_use` (409), `identity_conflict` (409), `account_not_found` (422), `invalid_amount` (422, below the minimum or above the maximum; the message says which), `too_many_keys` (422), `over_payment_limit` (422), `over_daily_limit` (422), `insufficient_allowance` (422, balance mode), `rate_limited` (429), `upstream_error` (502), `bank_unavailable` (503), `anchor_unavailable` (503), `sign_in_unavailable` (503).
-- Testnet limits: ₦50,000 a payout and ₦100,000 a day for x402 (per wallet and per bank account); per-key daily limits for API keys, set by the owner.
+- Errors are `{ "code": "...", "message": "..." }` with these codes: `invalid_request` (400), `unauthorized` (401), `invalid_key` (401), `forbidden` (403), `not_found` (404), `quote_expired` (410), `reference_used` (409), `quote_used` (409), `identity_in_use` (409), `identity_conflict` (409), `account_not_found` (422), `invalid_amount` (422, below the minimum or above the maximum; the message says which), `too_many_keys` (422), `over_payment_limit` (422), `over_daily_limit` (422), `payer_busy` (409, x402: this wallet has another payment settling), `insufficient_allowance` (422, balance mode), `rate_limited` (429), `upstream_error` (502), `bank_unavailable` (503), `anchor_unavailable` (503), `sign_in_unavailable` (503).
+- Testnet limits: ₦50,000 a payout and ₦100,000 per rolling 24 hours for x402 (each for the paying wallet, the refund wallet and the bank account); per-key daily limits for API keys, set by the owner.
 
 ## Webhooks
 
@@ -137,14 +137,16 @@ Each delivery is signed: `Payline-Signature: t=<unix>,v1=<hex HMAC-SHA256 of "<t
 
 ## x402 for agents
 
-`POST /v1/x402/payouts` with `{ amount_ngn, bank_code, account_number, reference, refund_to }`.
+`POST /v1/x402/payouts` with `{ amount_ngn, bank_code, account_number, reference, refund_to }`. No account and no key: the payment is the authorisation. `refund_to` is the agent's own G... wallet; refunds go there and it scopes `reference`.
 
-1. The first call returns `402 Payment Required` with x402 v2 requirements (`scheme: exact`, `network: stellar:testnet`, USDC, `payTo`, the amount) and the quote in the body, including `account_name`.
-2. The agent signs the USDC payment and retries with the payment header.
-3. The facilitator settles on Stellar; the response is `200` with the Payout (`status: settled`).
-4. The agent polls `GET /v1/payouts/{id}` until `paid`.
+1. The first call returns `402 Payment Required`. The `PAYMENT-REQUIRED` header (and the body) carry x402 v2 requirements: `scheme: exact`, `network: stellar:testnet`, `asset` the USDC contract, `amount` the quote's total in 7-decimal units, `payTo` the anchor account behind the payout's deposit address, `maxTimeoutSeconds: 120`, fees sponsored. The body adds the quote (with `account_name` and the fee as its own line) and the payout.
+2. The agent checks the name and the amount, signs the USDC transfer and repeats the same request with `PAYMENT-SIGNATURE` (`X-PAYMENT` is accepted for v1 clients).
+3. Payline verifies through the facilitator, checks the limits, settles once, and answers `200` with the Payout, `x402.transaction` and a `PAYMENT-RESPONSE` header. The payout's `status` then advances as the anchor sees the deposit: `funded`, `settled` (on-chain receipt), `paying_bank`, `paid`.
+4. The agent reads `GET /v1/x402/payouts/{id}` (public by id, x402 payouts only) until `paid`.
 
-Limits are checked in code before the 402 is issued.
+Repeating the request returns the same payout and never settles twice (`202` while a settlement is in flight). A facilitator that does not answer leaves `x402.state: unknown`; the payment still counts toward the limits and the anchor's watcher decides.
+
+Limits are plain code, never a prompt: the per-payout cap and the refund wallet's and bank account's 24-hour totals before any quote exists; the paying wallet's, refund wallet's and bank account's totals again, under locks, before settling. A wallet settles one payment at a time (`payer_busy` otherwise; retry when it settles).
 
 ## MCP server
 

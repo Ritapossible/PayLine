@@ -1,4 +1,7 @@
-import { Horizon, Networks, StrKey } from "@stellar/stellar-sdk";
+import { Asset, Horizon, Networks, StrKey } from "@stellar/stellar-sdk";
+import { HTTPFacilitatorClient } from "@x402/core/http";
+import { x402ResourceServer } from "@x402/core/server";
+import { ExactStellarScheme } from "@x402/stellar/exact/server";
 import { NombaRail } from "@payline/bank-rail";
 import { HORIZON_URL, Sep10, type ClaimChallenge } from "@payline/stellar";
 import type { FastifyInstance } from "fastify";
@@ -10,6 +13,7 @@ import { createDb, type Db } from "./db.js";
 import { PayoutService } from "./payouts.js";
 import { PrivyVerifier } from "./privy.js";
 import { buildServer } from "./server.js";
+import { X402_NETWORK, X402Service } from "./x402.js";
 
 /** Single-use SEP-10 challenges, kept in `sep10_challenges`. Old rows are pruned as new ones arrive. */
 export function claimChallenge(db: Db): ClaimChallenge {
@@ -72,6 +76,19 @@ export async function createRuntime(config: ApiConfig): Promise<Runtime> {
   const payouts = new PayoutService({ db, anchor });
   const banks = new Banks(new NombaRail());
 
+  const resourceServer = new x402ResourceServer(new HTTPFacilitatorClient({ url: config.facilitatorUrl })).register(X402_NETWORK, new ExactStellarScheme());
+  await resourceServer.initialize();
+  if (!resourceServer.getSupportedKind(2, X402_NETWORK, "exact")) throw new Error(`the facilitator at ${config.facilitatorUrl} does not support exact payments on ${X402_NETWORK}`);
+  const x402 = new X402Service({
+    db,
+    payouts,
+    server: resourceServer,
+    usdcContract: new Asset("USDC", config.usdcIssuer).contractId(Networks.TESTNET),
+    limits: { perPaymentKobo: config.agentCapPerPaymentKobo, perDayKobo: config.agentCapPerDayKobo },
+    accountRefSecret: config.accountRefSecret,
+    resourceUrl: `${config.baseUrl}/v1/x402/payouts`,
+  });
+
   return {
     db,
     payouts,
@@ -85,6 +102,7 @@ export async function createRuntime(config: ApiConfig): Promise<Runtime> {
         baseUrl: config.baseUrl,
         corsOrigins: config.corsOrigins,
         payouts: { banks, payouts, contractId: config.contractId },
+        x402,
         logger,
       }),
   };

@@ -3,7 +3,7 @@ import { BankRailError } from "@payline/bank-rail";
 import { MoneyError, NGN_DECIMALS, USDC_DECIMALS, formatUnits, parseNgn } from "@payline/shared";
 import { priceNairaPayout, PricingError } from "../pricing.js";
 import { QuoteError, type QuoteService } from "../quotes.js";
-import { getPayout, getQuote, type PayoutRow, type QuoteRow } from "../store.js";
+import { armPayout, disarmPayout, getPayout, nameTransaction, getQuote, type PayoutRow, type QuoteRow } from "../store.js";
 import type { Db } from "../db/index.js";
 import type { ReferenceRate } from "@payline/shared";
 import { Sep10Error, type Sep10 } from "@payline/stellar";
@@ -250,10 +250,60 @@ export function buildServer(o: ServerOptions): FastifyInstance {
 
   app.get<{ Params: { id: string } }>("/payouts/:id", async (request) => {
     const account = await authed(request);
-    const payout = await getPayout(o.db, request.params.id);
-    if (!payout || payout.account !== account) throw new HttpError(404, "payout_not_found", "payout not found");
+    const payout = await ownPayout(request.params.id, account);
     return payoutBody(payout, await ownQuote(payout.quoteId, account));
   });
+
+  // x402: the owner names the wallet whose plain transfer to the anchor's G address funds the payout.
+  // Once settled, the owner also names the transaction, so the watcher matches it exactly.
+  app.put<{ Params: { id: string }; Body: { payer: string; transaction?: string } }>(
+    "/payouts/:id/payer",
+    {
+      schema: {
+        body: {
+          type: "object",
+          required: ["payer"],
+          additionalProperties: false,
+          properties: { payer: { type: "string", pattern: "^G[A-Z2-7]{55}$" }, transaction: { type: "string", pattern: "^[0-9a-f]{64}$" } },
+        },
+      },
+    },
+    async (request) => {
+      const account = await authed(request);
+      const owned = await ownPayout(request.params.id, account);
+      const { payer, transaction } = request.body;
+      if (transaction !== undefined) {
+        const named = await nameTransaction(o.db, owned.id, payer, transaction);
+        if (!named) throw new HttpError(409, "payout_closed", "this payout is not waiting for a transfer from this wallet, or expects another transaction");
+        return payoutBody(named, await ownQuote(named.quoteId, account));
+      }
+      const result = await armPayout(o.db, owned.id, payer);
+      switch (result.kind) {
+        case "armed":
+          return payoutBody(result.payout, await ownQuote(result.payout.quoteId, account));
+        case "other_payer":
+          throw new HttpError(409, "payer_conflict", "this payout is already expecting another wallet");
+        case "payer_busy":
+          throw new HttpError(409, "payer_busy", "this wallet already has a payout waiting for its transfer; try again when that one is funded or expires");
+        case "closed":
+          throw new HttpError(409, "payout_closed", "this payout is no longer waiting for funds");
+      }
+    },
+  );
+
+  app.delete<{ Params: { id: string } }>("/payouts/:id/payer", async (request) => {
+    const account = await authed(request);
+    const owned = await ownPayout(request.params.id, account);
+    await disarmPayout(o.db, owned.id);
+    const now = await ownPayout(owned.id, account);
+    return payoutBody(now, await ownQuote(now.quoteId, account));
+  });
+
+  async function ownPayout(id: string, account: string): Promise<PayoutRow> {
+    const payout = await getPayout(o.db, id);
+    if (!payout || payout.account !== account) throw new HttpError(404, "payout_not_found", "payout not found");
+    return payout;
+  }
 
   async function ownQuote(id: string, account: string): Promise<QuoteRow> {
     const quote = await getQuote(o.db, id);
@@ -292,6 +342,9 @@ export function payoutBody(payout: PayoutRow, quote: QuoteRow) {
     funding: {
       mode: "deposit",
       deposit_address: payout.depositAddress,
+      // x402: also accepted as a plain transfer to the anchor's G address from this wallet.
+      expected_payer: payout.expectedPayer,
+      expected_tx: payout.expectedTx,
       asset: "USDC",
       amount: formatUnits(quote.totalUsdc, USDC_DECIMALS, USDC_DECIMALS),
       funds_deadline: payout.fundsDeadline.toISOString(),

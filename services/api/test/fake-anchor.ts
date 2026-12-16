@@ -1,7 +1,7 @@
 // An in-process stand-in for the anchor with the same HTTP contract: real
 // SEP-10 (so the client's sign-in is exercised), firm quotes, idempotent
 // payouts per (account, reference), and statuses the test can move.
-import { Horizon, Keypair, Networks, NotFoundError } from "@stellar/stellar-sdk";
+import { Account, Horizon, Keypair, MuxedAccount, Networks, NotFoundError } from "@stellar/stellar-sdk";
 import Fastify, { type FastifyInstance } from "fastify";
 import { Sep10, Sep10Error } from "@payline/stellar";
 
@@ -24,16 +24,20 @@ interface FakePayout {
   transfer_id: string | null;
   bank_reference: string | null;
   failure: string | null;
+  expected_payer: string | null;
+  expected_tx: string | null;
 }
 
 export class FakeAnchor {
   readonly signingKey = Keypair.random();
+  /** The anchor's own account: each payout gets a muxed deposit address on it, and x402 pays it plainly. */
+  readonly account = Keypair.random().publicKey();
   readonly app: FastifyInstance;
   readonly payouts = new Map<string, FakePayout>();
   readonly quotes = new Map<string, { account: string; amount: string; expires: Date }>();
   readonly calls: string[] = [];
   /** Account names by account number; anything else is "rejected" by the bank. */
-  accountNames = new Map<string, string>([["0123456789", "ADA OKAFOR"], ["0000000001", "=HYPERLINK(\"x\")"]]);
+  accountNames = new Map<string, string>([["0123456789", "ADA OKAFOR"], ["0123456780", "BAYO ADE"], ["0123456781", "CHIOMA EZE"], ["0000000001", "=HYPERLINK(\"x\")"]]);
   /** When set, every non-auth request fails this way. */
   failWith: { status: number; code: string } | null = null;
   quoteTtlMs = 300_000;
@@ -131,6 +135,8 @@ export class FakeAnchor {
         transfer_id: null,
         bank_reference: null,
         failure: null,
+        expected_payer: null,
+        expected_tx: null,
       };
       this.payouts.set(p.id, p);
       return reply.status(201).send(this.body(p));
@@ -142,6 +148,38 @@ export class FakeAnchor {
       if (!p || p.account !== account) return reply.status(404).send({ error: "payout not found", code: "payout_not_found" });
       return this.body(p);
     });
+
+    app.put<{ Params: { id: string }; Body: { payer: string; transaction?: string } }>("/payouts/:id/payer", async (req, reply) => {
+      const r = this.#arm(req.params.id, await authed(req.headers.authorization), req.body.payer, req.body.transaction);
+      return reply.status(r.status).send(r.body);
+    });
+    app.delete<{ Params: { id: string } }>("/payouts/:id/payer", async (req, reply) => {
+      const r = this.#arm(req.params.id, await authed(req.headers.authorization), null);
+      return reply.status(r.status).send(r.body);
+    });
+  }
+
+  /** Same rules as the anchor: owner only, still waiting, one waiting payout per wallet. */
+  #arm(id: string, account: string, payer: string | null, transaction?: string): { status: number; body: unknown } {
+    const p = this.payouts.get(id);
+    if (!p || p.account !== account) return { status: 404, body: { error: "payout not found", code: "payout_not_found" } };
+    if (payer === null) {
+      if (p.status === "awaiting_funds") Object.assign(p, { expected_payer: null, expected_tx: null });
+      return { status: 200, body: this.body(p) };
+    }
+    if (transaction !== undefined) {
+      if (p.status !== "awaiting_funds" || p.expected_payer !== payer || (p.expected_tx ?? transaction) !== transaction) {
+        return { status: 409, body: { error: "closed", code: "payout_closed" } };
+      }
+      p.expected_tx = transaction;
+      return { status: 200, body: this.body(p) };
+    }
+    if (p.status !== "awaiting_funds") return { status: 409, body: { error: "closed", code: "payout_closed" } };
+    if (p.expected_payer !== null && p.expected_payer !== payer) return { status: 409, body: { error: "other payer", code: "payer_conflict" } };
+    const busy = [...this.payouts.values()].some((o) => o.id !== id && o.status === "awaiting_funds" && o.expected_payer === payer && o.expected_tx === null);
+    if (busy) return { status: 409, body: { error: "payer busy", code: "payer_busy" } };
+    p.expected_payer = payer;
+    return { status: 200, body: this.body(p) };
   }
 
   /** Forgets payouts, quotes and recorded calls (signed-in tokens stay valid). */
@@ -187,7 +225,8 @@ export class FakeAnchor {
       total_usdc: "36.3324439",
       funding: {
         mode: "deposit",
-        deposit_address: "MBHT4FUDJDVIQQ4OAWZUWA5MLHAUKL7HOTQXCH7ANG4D5GJU5VFRMAAAAAAAAAAAAH5WWO",
+        deposit_address: new MuxedAccount(new Account(this.account, "0"), String(1000 + Number(p.id.replace(/\D/g, "")))).accountId(),
+        expected_payer: p.expected_payer,
         asset: "USDC",
         amount: "36.3324439",
         funds_deadline: quote?.expires.toISOString(),

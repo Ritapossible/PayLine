@@ -20,7 +20,8 @@
     "anchor": "pnpm -F @payline/anchor start",
     "api": "pnpm -F @payline/api start",
     "smoke:api": "pnpm -F @payline/api smoke",
-    "smoke:payouts": "pnpm -F @payline/api smoke:payouts"
+    "smoke:payouts": "pnpm -F @payline/api smoke:payouts",
+    "demo:agent": "tsx scripts/agent-pays-bank.ts"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

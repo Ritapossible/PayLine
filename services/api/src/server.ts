@@ -6,6 +6,8 @@ import type { Db } from "./db.js";
 import { ApiError } from "./errors.js";
 import { createKey, listKeys, revokeKey, type ApiKey } from "./keys.js";
 import { registerPayoutRoutes, type PayoutRoutesOptions } from "./routes-payouts.js";
+import { registerX402Routes } from "./routes-x402.js";
+import type { X402Service } from "./x402.js";
 
 export interface ServerOptions {
   readonly db: Db;
@@ -20,6 +22,8 @@ export interface ServerOptions {
   readonly corsOrigins: readonly string[];
   /** Banks, quotes and payouts; left out in tests that only cover accounts. */
   readonly payouts?: Omit<PayoutRoutesOptions, "auth">;
+  /** The x402 endpoint for agents; needs `payouts`. */
+  readonly x402?: X402Service;
   readonly logger?: boolean;
 }
 
@@ -56,11 +60,14 @@ export function buildServer(o: ServerOptions): FastifyInstance {
   app.addHook("onRequest", async (request, reply) => {
     const origin = request.headers.origin;
     if (origin && origins.has(origin)) {
-      reply.header("access-control-allow-origin", origin).header("vary", "Origin");
+      reply
+        .header("access-control-allow-origin", origin)
+        .header("vary", "Origin")
+        .header("access-control-expose-headers", "payment-required, payment-response");
       if (request.method === "OPTIONS") {
         return reply
           .header("access-control-allow-methods", "GET, POST, PATCH, DELETE")
-          .header("access-control-allow-headers", "authorization, content-type, idempotency-key")
+          .header("access-control-allow-headers", "authorization, content-type, idempotency-key, payment-signature, x-payment")
           .header("access-control-max-age", "600")
           .status(204)
           .send();
@@ -155,6 +162,7 @@ export function buildServer(o: ServerOptions): FastifyInstance {
   );
 
   if (o.payouts) registerPayoutRoutes(app, { ...o.payouts, auth: o.auth });
+  if (o.payouts && o.x402) registerX402Routes(app, { x402: o.x402, payouts: o.payouts.payouts, contractId: o.payouts.contractId });
 
   return app;
 }

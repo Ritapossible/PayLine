@@ -34,7 +34,7 @@ The employer and agents never touch bank rails directly. USDC settles on-chain f
 |---|---|---|
 | Contract | `contracts/payline_registry` | Payees, owner-only destinations, the payroll run, append-only receipts |
 | Web app | `apps/web` | Employer dashboard, payee app, public receipt pages |
-| Payout API | `services/api` | Sign-in (Privy email/Google or Stellar SEP-10, one account), organizations, API keys, banks and name checks, quotes and payouts through the anchor (SEP-10 + SEP-38 client), status sync, event outbox; next: webhooks, x402 endpoint, MCP server |
+| Payout API | `services/api` | Sign-in (Privy email/Google or Stellar SEP-10, one account), organizations, API keys, banks and name checks, quotes and payouts through the anchor (SEP-10 + SEP-38 client), status sync, event outbox, x402 for agents with limits in code; next: webhooks, MCP server |
 | Payroll engine | `services/engine` | Split, quote, reference rate, preview, build the `run_payroll` call |
 | SDK | `packages/sdk` | Typed client from `openapi.yaml`, `verifyWebhook()` |
 | Sandbox anchor | `services/anchor` | SEP-10 auth, SEP-38 quotes, payouts with muxed deposit addresses, Horizon deposit watcher, settler (receipt, bank payout, refunds) |
@@ -93,20 +93,22 @@ Deployed on testnet: [`CBNM2GO7XL2QZQUQRPIXTKCWBGCJO2O7G45O4EGGU76Q2TFDXFN5HUDP`
 ## Single payouts (API, dashboard, x402)
 
 1. **Quote:** resolve the account name, get a firm SEP-38 quote, compute the CBN gap and the fee.
-2. **Fund:** deposit mode gives the payout its own muxed address on the anchor account (`M...`, the anchor's key plus the payout's 64-bit id), so Stellar itself ties the deposit to the payout. Balance mode signs a transfer from the treasury with the API key's limited signer. x402 settles the agent's payment through the facilitator.
+2. **Fund:** deposit mode gives the payout its own muxed address on the anchor account (`M...`, the anchor's key plus the payout's 64-bit id), so Stellar itself ties the deposit to the payout. Balance mode signs a transfer from the treasury with the API key's limited signer. x402 settles the agent's payment through the facilitator as a plain transfer to the anchor account, matched by transaction or sender (see below).
 3. **Settle:** the anchor's Horizon stream sees the USDC, the settler writes the receipt with `record_payout`, and the payout moves to `settled`.
 4. **Pay the bank:** the bank rail transfers the naira, `mark_bank_paid` adds the reference, the payout moves to `paid` and the webhook fires.
 5. **Fail safe:** a deposit after the deadline or a failed bank transfer is refunded to `refund_to`.
 
 ## Agent payout over x402
 
-1. `POST /v1/payouts` with `{ bank_code, account_number, amount_ngn, reference }`, no payment.
-2. The gateway resolves the account name, gets a firm quote and answers `402 Payment Required` with the USDC amount, pay-to address, quote id, expiry and account name.
-3. The agent (or its owner's policy code) checks the name and amount, signs a USDC payment on Stellar and retries with `X-PAYMENT`.
-4. The facilitator verifies and settles on testnet. Only then does the anchor pay the bank.
-5. The gateway answers `200` with the transaction hash and a receipt link.
+1. `POST /v1/x402/payouts` with `{ amount_ngn, bank_code, account_number, reference, refund_to }`, no payment.
+2. The API resolves the account name, gets a firm quote, creates the payout at the anchor and answers `402 Payment Required` with x402 requirements for exactly the quote's total in USDC.
+3. The agent checks the name and amount, signs a SEP-41 USDC `transfer` and retries with `PAYMENT-SIGNATURE`.
+4. The API verifies through the x402.org facilitator, reserves against the limits (advisory locks on the paying wallet, refund wallet and bank account), tells the anchor which wallet will pay ("arms" the payout), and has the facilitator settle. After settlement it names the transaction to the anchor.
+5. The anchor's watcher sees the token transfer on Horizon, matches it to the payout and the usual path follows: receipt, bank transfer, or refund.
 
-Caps per agent wallet (₦50,000 a payment, ₦100,000 a day in sandbox) and the idempotency `reference` are checked in the gateway.
+**Why payTo is the anchor's plain G address.** The facilitator checks the transfer event's recipient against `payTo`, and the USDC contract reports the base account there (the muxed id goes in the event data), so a muxed deposit address never verifies (live run, 16 Dec: `invalid_exact_stellar_payload_event_wrong_to`). The anchor therefore matches an x402 transfer by its transaction once named, else by its sender: a wallet can have one armed payout waiting for an unnamed transfer, so the sender is never ambiguous. A plain payment from a wallet that armed nothing (a treasury top-up) is not a deposit. A late or wrong-amount x402 transfer is refunded, never kept.
+
+Caps (₦50,000 a payout, ₦100,000 per rolling 24 hours, in sandbox) and the idempotency `reference` are enforced in the API, in code.
 
 ## Rate receipt
 

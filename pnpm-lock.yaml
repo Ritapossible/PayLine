@@ -67,6 +67,12 @@ importers:
       '@stellar/stellar-sdk':
         specifier: ^17.5.0
         version: 17.5.0
+      '@x402/core':
+        specifier: 2.34.0
+        version: 2.34.0
+      '@x402/stellar':
+        specifier: 2.34.0
+        version: 2.34.0
 
   services/anchor:
     dependencies:
@@ -119,6 +125,12 @@ importers:
       '@stellar/stellar-sdk':
         specifier: ^17.5.0
         version: 17.5.0
+      '@x402/core':
+        specifier: 2.34.0
+        version: 2.34.0
+      '@x402/stellar':
+        specifier: 2.34.0
+        version: 2.34.0
       fastify:
         specifier: 5.12.9
         version: 5.12.9
@@ -606,6 +618,13 @@ packages:
 
   '@vitest/spy@5.1.2':
     resolution: {integrity: sha512-PQl0/3+p9GaY71+MHywN6oyHfLhVDD5kcbm7oNRldA2F0ExMU3S8RQdnpteJ9gFAdK5P6KCgE6LqCpUgy57KzA==}
+
+  '@x402/core@2.34.0':
+    resolution: {integrity: sha512-4cOv3NfmNOpiLVMY5H8EYPFOI6OXKds0DMZNlJX5jKkkO+352EoZjyUhsxMqTE0zXa5AQsFhby/a37o5gFJbtg==}
+
+  '@x402/stellar@2.34.0':
+    resolution: {integrity: sha512-fO69gJ9McljytC48sMoFQJU6MOVyE7UtCjc24ekW9d6DrBYRB3Cd/62Nr7J1XV5EfOGZEMJVxMJltbRtnXpnqA==}
+    engines: {node: '>=22.12.0'}
 
   abstract-logging@2.0.1:
     resolution: {integrity: sha512-2BjRTZxTPvheOvGbBslFSYOUkr+SjPtOnrLP33f+VIWLzezQpZcqVg7ja3L4dBXmzzgwT+a029jRx5PCi3JuiA==}
@@ -1508,6 +1527,9 @@ packages:
     resolution: {integrity: sha512-rVksvsnNCdJ/ohGc6xgPwyN8eheCxsiLM8mxuE/t/mOVqJewPuO1miLpTHQiRgTKCLexL4MeAFVagts7HmNZ2Q==}
     engines: {node: '>=10'}
 
+  zod@4.6.7:
+    resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
+
 snapshots:
 
   '@esbuild/aix-ppc64@0.28.2':
@@ -1900,6 +1922,18 @@ snapshots:
       vite: 8.4.3(@types/node@22.20.8)(esbuild@0.28.2)(tsx@4.23.16)
 
   '@vitest/spy@5.1.2': {}
+
+  '@x402/core@2.34.0':
+    dependencies:
+      zod: 4.6.7
+
+  '@x402/stellar@2.34.0':
+    dependencies:
+      '@stellar/stellar-sdk': 17.5.0
+      '@x402/core': 2.34.0
+    transitivePeerDependencies:
+      - debug
+      - supports-color
 
   abstract-logging@2.0.1: {}
 
@@ -2718,3 +2752,5 @@ snapshots:
   xtend@4.0.2: {}
 
   yocto-queue@0.1.0: {}
+
+  zod@4.6.7: {}
