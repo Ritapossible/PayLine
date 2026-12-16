@@ -67,11 +67,8 @@ export function PageHero({ eyebrow, title, body, actions, visual, note, photo }:
     <section className="px-5 pb-12 pt-14 sm:pt-20">
       <div className="mx-auto grid max-w-6xl items-center gap-14 lg:grid-cols-[1.05fr_1fr] [&>*]:min-w-0">
         <div>
-          <span className="inline-flex items-center gap-2 rounded-full border border-line-strong bg-card px-3 py-1 text-xs font-medium">
-            <span className="rounded-full bg-ink px-2 py-0.5 text-[0.65rem] font-semibold uppercase tracking-wider text-white">{eyebrow}</span>
-            Live on Stellar testnet
-          </span>
-          <h1 className="mt-6 text-[2.5rem] font-semibold leading-[1.04] tracking-[-0.035em] sm:text-[3.6rem]">{title}</h1>
+          <Eyebrow>{eyebrow} · Live on Stellar testnet</Eyebrow>
+          <h1 className="mt-5 text-[2.5rem] font-semibold leading-[1.04] tracking-[-0.035em] sm:text-[3.6rem]">{title}</h1>
           <p className="mt-6 max-w-xl text-lg leading-relaxed text-muted">{body}</p>
           <div className="mt-9 flex flex-wrap items-center gap-3">{actions}</div>
           {note && <p className="mt-5 text-sm text-muted">{note}</p>}

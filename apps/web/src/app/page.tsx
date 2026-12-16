@@ -41,11 +41,8 @@ export default function Home() {
         <section className="px-5 pb-16 pt-14 sm:pt-20">
           <div className="mx-auto grid max-w-6xl items-center gap-14 lg:grid-cols-[1.05fr_1fr]">
             <div>
-              <span className="inline-flex items-center gap-2 rounded-full border border-line-strong bg-card px-3 py-1 text-xs font-medium">
-                <span className="rounded-full bg-ink px-2 py-0.5 text-[0.65rem] font-semibold uppercase tracking-wider text-white">Built on Stellar</span>
-                Live on testnet
-              </span>
-              <h1 className="mt-6 text-[2.7rem] font-semibold leading-[1.02] tracking-[-0.035em] sm:text-6xl lg:text-[4.4rem]">
+              <Eyebrow>Built on Stellar · Live on testnet</Eyebrow>
+              <h1 className="mt-5 text-[2.7rem] font-semibold leading-[1.02] tracking-[-0.035em] sm:text-6xl lg:text-[4.4rem]">
                 USDC in. <span className="text-gradient">Naira out.</span> Every rate on the record.
               </h1>
               <p className="mt-6 max-w-xl text-lg leading-relaxed text-muted">

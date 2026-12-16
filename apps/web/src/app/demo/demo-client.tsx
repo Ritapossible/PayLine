@@ -330,11 +330,8 @@ export function DemoClient() {
       <main>
         <section className="px-5 pb-6 pt-14 text-center sm:pt-20">
           <div className="mx-auto max-w-3xl">
-            <span className="inline-flex items-center gap-2 rounded-full border border-line-strong bg-card px-3 py-1 text-xs font-medium">
-              <span className="rounded-full bg-ink px-2 py-0.5 text-[0.65rem] font-semibold uppercase tracking-wider text-white">Demo</span>
-              Sample data · no money moves
-            </span>
-            <h1 className="mt-6 text-[2.6rem] font-semibold leading-[1.04] tracking-[-0.035em] sm:text-6xl">
+            <Eyebrow>Demo · Sample data, no money moves</Eyebrow>
+            <h1 className="mt-5 text-[2.6rem] font-semibold leading-[1.04] tracking-[-0.035em] sm:text-6xl">
               Try PayLine. No sign-up.
             </h1>
             <p className="mx-auto mt-6 max-w-xl text-lg leading-relaxed text-muted">Walk through a payout as a person, call the endpoint as an agent, or open the whole dashboard with a sample company.</p>
