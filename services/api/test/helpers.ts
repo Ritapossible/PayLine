@@ -1,3 +1,4 @@
+import { ChainUnavailable, type ChainReceipt, type ReceiptReader } from "../src/chain-receipts.js";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Horizon, Keypair, Networks, NotFoundError, TransactionBuilder } from "@stellar/stellar-sdk";
@@ -94,6 +95,18 @@ export class FixedRail implements BankRail {
 loadEnvFile(resolve(dirname(fileURLToPath(import.meta.url)), "../../.."));
 export const url = process.env["TEST_DATABASE_URL"];
 
+/** Receipts "on-chain" for tests: set one per payout id, or make the RPC fail. */
+export class FakeReceipts implements ReceiptReader {
+  readonly receipts = new Map<bigint, ChainReceipt>();
+  reads = 0;
+  failing = false;
+  payoutReceipt(payoutId: bigint): Promise<ChainReceipt | null> {
+    this.reads += 1;
+    if (this.failing) return Promise.reject(new ChainUnavailable("rpc down"));
+    return Promise.resolve(this.receipts.get(payoutId) ?? null);
+  }
+}
+
 export const BASE = "http://api.test";
 export const PRIVY_APP = "clpaylinetestapp0001";
 export const DASHBOARD = "https://app.payline.test";
@@ -109,6 +122,7 @@ export interface Harness {
   readonly payouts: PayoutService;
   readonly facilitator: FakeFacilitator;
   readonly webhooks: WebhookService;
+  readonly receipts: FakeReceipts;
   /** Mints a Privy-style access token signed by the test key. */
   privyToken(user: string, overrides?: { audience?: string; issuer?: string; expiresIn?: string; key?: CryptoKey }): Promise<string>;
   stellarToken(who: Keypair): Promise<string>;
@@ -161,6 +175,7 @@ export async function harness(options: { privy?: boolean; limits?: Partial<Recor
   });
   // Test receivers listen on 127.0.0.1, so private addresses are allowed here (and refused in their own test).
   const webhooks = new WebhookService({ db, secretKey: "w".repeat(32), allowPrivate: true, timeoutMs: 2_000 });
+  const receipts = new FakeReceipts();
   const app = buildServer({
     db,
     auth,
@@ -169,7 +184,7 @@ export async function harness(options: { privy?: boolean; limits?: Partial<Recor
     networkPassphrase: Networks.TESTNET,
     baseUrl: BASE,
     corsOrigins: [DASHBOARD],
-    payouts: { banks: new Banks(rail), payouts, contractId: CONTRACT_ID },
+    payouts: { banks: new Banks(rail), payouts, contractId: CONTRACT_ID, receipts },
     x402,
     webhooks,
     // Tests share one app and one caller IP, so keyless limits are generous unless a test sets its own.
@@ -185,6 +200,7 @@ export async function harness(options: { privy?: boolean; limits?: Partial<Recor
     payouts,
     facilitator,
     webhooks,
+    receipts,
     privyToken: (user, o = {}) =>
       new SignJWT({ sid: "session-1" })
         .setProtectedHeader({ alg: "ES256", kid: "test", typ: "JWT" })

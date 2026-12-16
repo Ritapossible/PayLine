@@ -1,0 +1,173 @@
+// Reads a payout's receipt straight from the payline_registry contract, so a
+// receipt can show its on-chain proof next to our own record. A read is a
+// simulation: nothing is signed or submitted, and no account is needed.
+import { Account, BASE_FEE, Contract, MuxedAccount, Networks, TransactionBuilder, rpc, scValToNative, type xdr } from "@stellar/stellar-sdk";
+import { payoutSource, RegistryError, registryErrorCode } from "@payline/stellar";
+
+/** The all-zero account the Stellar SDK uses for read-only simulations. It never signs. */
+const NULL_ACCOUNT = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
+
+export type ChainReceiptStatus = "settled" | "paid" | "refunded";
+
+/** A receipt as the contract stores it. Amounts and rates are 7-decimal units, `ngnOut` is kobo. */
+export interface ChainReceipt {
+  readonly nairaLegUsdc: bigint;
+  readonly ngnOut: bigint;
+  readonly executedRate: bigint;
+  readonly referenceRate: bigint;
+  /** CBN publication date as YYYYMMDD. */
+  readonly referenceDate: number;
+  readonly gapBps: number;
+  readonly feeUsdc: bigint;
+  readonly quoteId: string;
+  readonly status: ChainReceiptStatus;
+  readonly bankReference: string | null;
+  readonly refundTx: string | null;
+  readonly ledger: number;
+}
+
+export interface ReceiptReader {
+  /** The receipt for a single payout by its on-chain id, or null if the settler has not written one. */
+  payoutReceipt(payoutId: bigint): Promise<ChainReceipt | null>;
+}
+
+const STATUSES: readonly ChainReceiptStatus[] = ["settled", "paid", "refunded"];
+
+const big = (v: unknown, field: string): bigint => {
+  if (typeof v === "bigint") return v;
+  if (typeof v === "number" && Number.isInteger(v)) return BigInt(v);
+  throw new Error(`receipt field ${field} is not an integer`);
+};
+const int = (v: unknown, field: string): number => {
+  if (typeof v === "number" && Number.isInteger(v)) return v;
+  if (typeof v === "bigint" && v >= BigInt(Number.MIN_SAFE_INTEGER) && v <= BigInt(Number.MAX_SAFE_INTEGER)) return Number(v);
+  throw new Error(`receipt field ${field} is not a small integer`);
+};
+const text = (v: unknown): string | null => {
+  if (v === undefined || v === null) return null;
+  if (typeof v === "string") return v;
+  if (v instanceof Uint8Array) return Buffer.from(v).toString("utf8");
+  throw new Error("receipt text field has an unexpected type");
+};
+const hex = (v: unknown): string | null => {
+  if (v === undefined || v === null) return null;
+  if (v instanceof Uint8Array) return Buffer.from(v).toString("hex");
+  throw new Error("receipt hash field has an unexpected type");
+};
+
+/** Turns the contract's `Receipt` (as scValToNative decodes it) into a typed record. */
+export function decodeReceipt(native: unknown): ChainReceipt {
+  if (typeof native !== "object" || native === null) throw new Error("receipt is not a struct");
+  const r = native as Record<string, unknown>;
+  const statusIndex = int(r["status"], "status");
+  const status = STATUSES[statusIndex];
+  if (!status) throw new Error(`unknown receipt status ${statusIndex}`);
+  return {
+    nairaLegUsdc: big(r["naira_leg_usdc"], "naira_leg_usdc"),
+    ngnOut: big(r["ngn_out"], "ngn_out"),
+    executedRate: big(r["executed_rate"], "executed_rate"),
+    referenceRate: big(r["reference_rate"], "reference_rate"),
+    referenceDate: int(r["reference_date"], "reference_date"),
+    gapBps: int(r["gap_bps"], "gap_bps"),
+    feeUsdc: big(r["fee_usdc"], "fee_usdc"),
+    quoteId: text(r["quote_id"]) ?? "",
+    status,
+    bankReference: text(r["bank_reference"]),
+    refundTx: hex(r["refund_tx"]),
+    ledger: int(r["ledger"], "ledger"),
+  };
+}
+
+/** The on-chain payout id: the muxed id of the payout's deposit address (M...). */
+export function payoutIdOf(depositAddress: string): bigint | null {
+  try {
+    return BigInt(MuxedAccount.fromAddress(depositAddress, "0").id());
+  } catch {
+    return null;
+  }
+}
+
+export class ChainUnavailable extends Error {
+  override readonly name = "ChainUnavailable";
+}
+
+/** Reads receipts over Soroban RPC by simulating `receipt(Payout(id))`. */
+export class RpcReceiptReader implements ReceiptReader {
+  readonly #server: rpc.Server;
+  readonly #contractId: string;
+  readonly #timeoutMs: number;
+
+  constructor(o: { rpcUrl: string; contractId: string; timeoutMs?: number }) {
+    this.#server = new rpc.Server(o.rpcUrl);
+    this.#contractId = o.contractId;
+    this.#timeoutMs = o.timeoutMs ?? 8_000;
+  }
+
+  async payoutReceipt(payoutId: bigint): Promise<ChainReceipt | null> {
+    const value = await this.#simulate("receipt", payoutSource(payoutId));
+    return value === "not_found" ? null : decodeReceipt(scValToNative(value));
+  }
+
+  async #simulate(method: string, ...args: xdr.ScVal[]): Promise<xdr.ScVal | "not_found"> {
+    const tx = new TransactionBuilder(new Account(NULL_ACCOUNT, "0"), { fee: BASE_FEE, networkPassphrase: Networks.TESTNET })
+      .addOperation(new Contract(this.#contractId).call(method, ...args))
+      .setTimeout(30)
+      .build();
+    let simulation: rpc.Api.SimulateTransactionResponse;
+    try {
+      simulation = await withTimeout(this.#server.simulateTransaction(tx), this.#timeoutMs);
+    } catch (error) {
+      throw new ChainUnavailable(`Stellar RPC did not answer: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    if (rpc.Api.isSimulationError(simulation)) {
+      if (registryErrorCode(simulation.error) === RegistryError.ReceiptNotFound) return "not_found";
+      throw new ChainUnavailable(`receipt read failed: ${simulation.error.slice(0, 200)}`);
+    }
+    const value = simulation.result?.retval;
+    if (!value) throw new ChainUnavailable("receipt read returned nothing");
+    return value;
+  }
+}
+
+function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`no answer within ${ms / 1000} seconds`)), ms);
+  });
+  return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * Caches reads. A paid or refunded receipt never changes (the contract sets
+ * the outcome once), so it is kept for a long time; anything else for a short
+ * while. A missing receipt is cached briefly too, so a burst of reads does not
+ * hammer the RPC while the settler is still writing it.
+ */
+export class CachedReceiptReader implements ReceiptReader {
+  readonly #inner: ReceiptReader;
+  readonly #now: () => number;
+  readonly #cache = new Map<bigint, { value: ChainReceipt | null; until: number }>();
+  static readonly MAX_ENTRIES = 5_000;
+  static readonly FINAL_MS = 6 * 60 * 60_000;
+  static readonly OPEN_MS = 15_000;
+
+  constructor(inner: ReceiptReader, now: () => number = Date.now) {
+    this.#inner = inner;
+    this.#now = now;
+  }
+
+  async payoutReceipt(payoutId: bigint): Promise<ChainReceipt | null> {
+    const now = this.#now();
+    const hit = this.#cache.get(payoutId);
+    if (hit && hit.until > now) return hit.value;
+    const value = await this.#inner.payoutReceipt(payoutId);
+    const final = value !== null && value.status !== "settled";
+    if (this.#cache.size >= CachedReceiptReader.MAX_ENTRIES) {
+      const oldest = this.#cache.keys().next();
+      if (!oldest.done) this.#cache.delete(oldest.value);
+    }
+    this.#cache.delete(payoutId);
+    this.#cache.set(payoutId, { value, until: now + (final ? CachedReceiptReader.FINAL_MS : CachedReceiptReader.OPEN_MS) });
+    return value;
+  }
+}

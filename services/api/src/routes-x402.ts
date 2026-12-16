@@ -4,7 +4,9 @@ import { parseNgn } from "@payline/shared";
 import { ApiError } from "./errors.js";
 import type { PayoutService } from "./payouts.js";
 import type { RateLimiter } from "./rate-limit.js";
-import { payoutBody, quoteBody, receiptBody } from "./bodies.js";
+import { payoutBody, quoteBody } from "./bodies.js";
+import type { ReceiptReader } from "./chain-receipts.js";
+import { receiptWithProof } from "./receipts.js";
 import type { X402Service } from "./x402.js";
 
 export interface X402RoutesOptions {
@@ -12,6 +14,7 @@ export interface X402RoutesOptions {
   readonly payouts: PayoutService;
   readonly contractId: string;
   readonly limiter: RateLimiter;
+  readonly receipts: ReceiptReader;
 }
 
 interface Body {
@@ -78,9 +81,9 @@ export function registerX402Routes(app: FastifyInstance, o: X402RoutesOptions): 
 
   app.get<{ Params: { id: string } }>("/v1/x402/payouts/:id", async (request) => payoutBody(await agentPayout(request.params.id, request.ip), o.contractId));
 
-  // The receipt of an x402 payout: rate against the CBN rate, the fee on its own line, and the on-chain record.
+  // The receipt of an x402 payout: rate against the CBN rate, the fee on its own line, and the on-chain proof.
   app.get<{ Params: { id: string } }>("/v1/x402/payouts/:id/receipt", async (request) => {
     const payout = await agentPayout(request.params.id, request.ip);
-    return receiptBody(payout, await o.payouts.getQuote(payout.organizationId, payout.quoteId), o.contractId);
+    return receiptWithProof(payout, await o.payouts.getQuote(payout.organizationId, payout.quoteId), { reader: o.receipts, contractId: o.contractId });
   });
 }

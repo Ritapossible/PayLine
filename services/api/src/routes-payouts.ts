@@ -4,8 +4,10 @@ import { NGN_DECIMALS, USDC_DECIMALS, formatUnits, parseNgn } from "@payline/sha
 import { payoutBody, quoteBody } from "./bodies.js";
 import type { Authenticator, Principal } from "./auth.js";
 import type { Banks } from "./banks.js";
+import type { ReceiptReader } from "./chain-receipts.js";
 import { ApiError } from "./errors.js";
 import { PAYOUT_STATUSES, type Actor, type PayoutService, type PayoutStatus } from "./payouts.js";
+import { receiptWithProof } from "./receipts.js";
 
 export interface PayoutRoutesOptions {
   readonly auth: Authenticator;
@@ -13,6 +15,8 @@ export interface PayoutRoutesOptions {
   readonly payouts: PayoutService;
   /** The receipts contract on testnet, linked from every payout. */
   readonly contractId: string;
+  /** Reads receipts from the contract for the on-chain proof. */
+  readonly receipts: ReceiptReader;
 }
 
 const usdc = (units: bigint) => formatUnits(units, USDC_DECIMALS, USDC_DECIMALS);
@@ -117,6 +121,13 @@ export function registerPayoutRoutes(app: FastifyInstance, o: PayoutRoutesOption
   app.get<{ Params: { id: string } }>("/v1/payouts/:id", async (request) => {
     const who = await principal(request.headers.authorization);
     return payoutBody(await o.payouts.getPayout(who.organizationId, request.params.id), o.contractId);
+  });
+
+  // The receipt of one of the organization's payouts, with the same receipt read live from the contract.
+  app.get<{ Params: { id: string } }>("/v1/receipts/:id", async (request) => {
+    const who = await principal(request.headers.authorization);
+    const payout = await o.payouts.getPayout(who.organizationId, request.params.id);
+    return receiptWithProof(payout, await o.payouts.getQuote(who.organizationId, payout.quoteId), { reader: o.receipts, contractId: o.contractId });
   });
 
   app.get<{ Querystring: { status?: PayoutStatus; cursor?: string; limit?: number } }>(

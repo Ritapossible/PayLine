@@ -29,6 +29,8 @@ export interface ApiConfig {
   readonly syncIntervalMs: number;
   /** x402: the facilitator that verifies and settles agents' payments. */
   readonly facilitatorUrl: string;
+  /** Soroban RPC, for reading receipts from the contract. */
+  readonly rpcUrl: string;
   /** Agent limits, in kobo, enforced in code. */
   readonly agentCapPerPaymentKobo: bigint;
   readonly agentCapPerDayKobo: bigint;
@@ -103,6 +105,8 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
 
   const facilitatorUrl = (env["FACILITATOR_URL"]?.trim() || "https://x402.org/facilitator").replace(/\/+$/, "");
   url("FACILITATOR_URL", facilitatorUrl);
+  const rpcUrl = (env["STELLAR_RPC_URL"]?.trim() || "https://soroban-testnet.stellar.org").replace(/\/+$/, "");
+  url("STELLAR_RPC_URL", rpcUrl);
   const naira = (name: string, fallback: number): bigint => {
     const raw = env[name]?.trim() || String(fallback);
     if (!/^[0-9]{1,9}$/.test(raw) || Number(raw) < 100) throw new ConfigError(`${name} must be a whole naira amount of at least 100`);
@@ -142,6 +146,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     usdcIssuer,
     syncIntervalMs,
     facilitatorUrl,
+    rpcUrl,
     agentCapPerPaymentKobo,
     agentCapPerDayKobo,
     accountRefSecret,

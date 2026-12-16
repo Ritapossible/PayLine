@@ -57,6 +57,13 @@ const meBody = (me: Me) => ({
 
 const name = (max: number) => ({ type: "string", minLength: 1, maxLength: max, pattern: "\\S" }) as const;
 
+const ROUTES = new WeakMap<FastifyInstance, { method: string; url: string }[]>();
+
+/** Every route the server registered (HEAD routes left out), so a test can hold them against openapi.yaml. */
+export function registeredRoutes(app: FastifyInstance): readonly { method: string; url: string }[] {
+  return ROUTES.get(app) ?? [];
+}
+
 export function buildServer(o: ServerOptions): FastifyInstance {
   const app = Fastify({
     logger: o.logger ?? false,
@@ -66,6 +73,11 @@ export function buildServer(o: ServerOptions): FastifyInstance {
     ajv: { customOptions: { removeAdditional: false } },
   });
   const origins = new Set(o.corsOrigins);
+  const routes: { method: string; url: string }[] = [];
+  ROUTES.set(app, routes);
+  app.addHook("onRoute", (route) => {
+    for (const method of [route.method].flat()) if (method !== "HEAD") routes.push({ method, url: route.url });
+  });
 
   // CORS for the dashboard only: listed origins, bearer tokens (no cookies), so no CSRF surface.
   app.addHook("onRequest", async (request, reply) => {
@@ -178,7 +190,7 @@ export function buildServer(o: ServerOptions): FastifyInstance {
     registerPublicRoutes(app, { banks: o.payouts.banks, payouts: o.payouts.payouts, limiter });
   }
   if (o.webhooks) registerWebhookRoutes(app, { auth: o.auth, webhooks: o.webhooks });
-  if (o.payouts && o.x402) registerX402Routes(app, { x402: o.x402, payouts: o.payouts.payouts, contractId: o.payouts.contractId, limiter });
+  if (o.payouts && o.x402) registerX402Routes(app, { x402: o.x402, payouts: o.payouts.payouts, contractId: o.payouts.contractId, receipts: o.payouts.receipts, limiter });
 
   return app;
 }
