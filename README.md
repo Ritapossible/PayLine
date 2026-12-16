@@ -52,6 +52,7 @@ pnpm anchor            # run the sandbox anchor worker
 pnpm api               # run the Payline API (sign-in, API keys, banks, quotes, payouts)
 pnpm smoke:api         # live: Stellar sign-in with the treasury, create, use and revoke an API key (API running)
 pnpm smoke:payouts     # live through the API with a key: quote, payout, deposit, receipt, Nomba transfer, refund (anchor and API running)
+pnpm seed:demo         # live: the demo team (Ada 70% naira, Tunde 100% naira, Ada's Support Agent) through the payroll API, safe to re-run (anchor and API running)
 pnpm demo:agent        # live: an agent wallet pays a bank account through x402 (402, sign, retry, settle) (anchor and API running)
 pnpm mcp               # MCP server over HTTP at http://localhost:8789/mcp (API running)
 cd contracts && cargo test

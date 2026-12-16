@@ -9,7 +9,8 @@
     "start": "tsx src/main.ts",
     "smoke": "tsx smoke/accounts.ts",
     "smoke:payouts": "tsx smoke/payouts.ts",
-    "smoke:payroll": "tsx smoke/payroll.ts"
+    "smoke:payroll": "tsx smoke/payroll.ts",
+    "seed:demo": "tsx smoke/seed-demo.ts"
   },
   "dependencies": {
     "@payline/bank-rail": "workspace:*",

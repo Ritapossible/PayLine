@@ -165,6 +165,10 @@ Full Orbit asks for something built with what Stellar shipped in 2026: post-quan
 - `GET /v1/payslips/{id}` reads `receipt(Payroll(run, payee))` from the contract and compares gross, both legs, naira, fee, rates, date and quote id (executed rate and gap only for naira legs; the contract stores 0 for USDC-only legs).
 - `GET /v1/treasury` is employer-only: treasury account, USDC balance, fee bps.
 
+### Demo team (decided 16 Dec)
+- `pnpm seed:demo` builds the demo script's team through the API, never straight on the contract: Ada (70% naira, 30% USDC), Tunde (100% naira), Support Agent (agent payee owned by Ada, following her split, paid to her wallet and bank).
+- Keys `DEMO_ADA_SECRET`, `DEMO_TUNDE_SECRET`, `DEMO_SUPPORT_AGENT_SECRET` are created once in `.env`; the team is saved under `demo` in `deploy/testnet.json`. Re-running reuses payees and only changes a split with its owner's signature.
+
 ### Review fixes (decided 16 Dec, from a code review Rita forwarded)
 - **Contract:** `run_payroll` checks the treasury balance before moving anything (`InsufficientBalance` = 19, API `treasury_short`); rates, USDC and kobo are bounded at 10^15 with checked math. Soroban is atomic, so there was never a partial run; this is for clear errors. Needs a redeploy (new contract id) to take effect on testnet.
 - **x402 hold:** a payment stuck in `settling` or `unknown` is released when its payout expires, so it stops counting against the caps and the reference can be reused. Settled payments keep counting.
