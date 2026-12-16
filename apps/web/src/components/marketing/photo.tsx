@@ -48,7 +48,10 @@ function url(src: string, width: number): string {
   return `https://images.unsplash.com/${src}?w=${width}&q=78&auto=format&fit=crop`;
 }
 
-/** A large rounded photo under a hero, with one product fact on top and the credit under it. */
+/**
+ * A large rounded photo under a hero, with one product fact under it so the
+ * card never covers the people in the photo. Credits live in PHOTOS.md.
+ */
 export function HeroPhoto({ photo, children, position = "center" }: { photo: PhotoKey; children?: ReactNode; position?: string }) {
   const p = PHOTOS[photo];
   const [local, setLocal] = useState(true);
@@ -83,26 +86,16 @@ export function HeroPhoto({ photo, children, position = "center" }: { photo: Pho
             style={{ objectPosition: position }}
           />
         )}
-        {children && <div className="absolute bottom-4 left-4 right-4 sm:bottom-6 sm:left-6 sm:right-auto">{children}</div>}
       </div>
-      <figcaption className="mt-3 text-right text-xs text-muted">
-        Photo by{" "}
-        <a href={`${p.profile}?utm_source=payline&utm_medium=referral`} className="underline-offset-2 hover:underline">
-          {p.by}
-        </a>{" "}
-        on{" "}
-        <a href="https://unsplash.com/?utm_source=payline&utm_medium=referral" className="underline-offset-2 hover:underline">
-          Unsplash
-        </a>
-      </figcaption>
+      {children && <div className="mt-4 sm:mt-5">{children}</div>}
     </figure>
   );
 }
 
-/** The white fact card that sits on a photo. */
+/** The white fact card that sits under a photo. */
 export function PhotoFact({ label, value, detail }: { label: string; value: string; detail: string }) {
   return (
-    <div className="w-full rounded-2xl bg-card/95 px-5 py-4 shadow-[var(--shadow-float)] backdrop-blur-sm sm:w-80">
+    <div className="w-full rounded-2xl border border-line bg-card px-5 py-4 sm:w-80">
       <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted">{label}</p>
       <p className="mt-1.5 text-2xl font-semibold tracking-tight">{value}</p>
       <p className="mt-1 text-sm text-muted">{detail}</p>

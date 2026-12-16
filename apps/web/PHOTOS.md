@@ -2,8 +2,8 @@
 
 The marketing pages use these photos from Unsplash, free to use under the
 [Unsplash License](https://unsplash.com/license). They load from Unsplash's
-image CDN (`images.unsplash.com`), as Unsplash asks, and each page credits the
-photographer under the photo.
+image CDN (`images.unsplash.com`), as Unsplash asks. The licence doesn't
+require a credit on the page, so the photographers are credited here.
 
 | Where | Photo | Photographer | Place |
 | --- | --- | --- | --- |

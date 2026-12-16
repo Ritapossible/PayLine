@@ -3,6 +3,7 @@ import type { ComponentType, ReactNode } from "react";
 import { Plus } from "lucide-react";
 import { Logo } from "@/components/logo";
 import { Card, Eyebrow } from "@/components/ui";
+import { cx } from "@/lib/cx";
 import { SETTLEMENT_LABEL } from "@/lib/types";
 
 export const AUDIENCE_LINKS = [
@@ -48,14 +49,14 @@ export function Points({ points }: { points: string[] }) {
 export function Split({ eyebrow, title, body, points, cta, visual, reverse }: { eyebrow: string; title: ReactNode; body: string; points: string[]; cta: ReactNode; visual: ReactNode; reverse?: boolean }) {
   return (
     <div className="grid items-center gap-12 lg:grid-cols-2 lg:gap-16">
-      <div className={reverse ? "lg:order-2" : ""}>
+      <div className={cx("min-w-0", reverse && "lg:order-2")}>
         <Eyebrow>{eyebrow}</Eyebrow>
         <h2 className="mt-3 text-3xl font-semibold leading-[1.1] tracking-tight sm:text-[2.6rem]">{title}</h2>
         <p className="mt-4 max-w-lg text-lg leading-relaxed text-muted">{body}</p>
         <Points points={points} />
         <div className="mt-8">{cta}</div>
       </div>
-      <div className={reverse ? "lg:order-1" : ""}>{visual}</div>
+      <div className={cx("min-w-0", reverse && "lg:order-1")}>{visual}</div>
     </div>
   );
 }
@@ -64,7 +65,7 @@ export function Split({ eyebrow, title, body, points, cta, visual, reverse }: { 
 export function PageHero({ eyebrow, title, body, actions, visual, note, photo }: { eyebrow: string; title: ReactNode; body: string; actions: ReactNode; visual: ReactNode; note?: string; photo?: ReactNode }) {
   return (
     <section className="px-5 pb-12 pt-14 sm:pt-20">
-      <div className="mx-auto grid max-w-6xl items-center gap-14 lg:grid-cols-[1.05fr_1fr]">
+      <div className="mx-auto grid max-w-6xl items-center gap-14 lg:grid-cols-[1.05fr_1fr] [&>*]:min-w-0">
         <div>
           <span className="inline-flex items-center gap-2 rounded-full border border-line-strong bg-card px-3 py-1 text-xs font-medium">
             <span className="rounded-full bg-ink px-2 py-0.5 text-[0.65rem] font-semibold uppercase tracking-wider text-white">{eyebrow}</span>

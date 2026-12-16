@@ -47,16 +47,16 @@ const LABELS: Record<Tab, string> = { curl: "cURL", sdk: "TypeScript SDK", webho
 export function CodeTabs() {
   const [tab, setTab] = useState<Tab>("curl");
   return (
-    <div className="overflow-hidden rounded-[var(--radius-card)] bg-ink text-white shadow-[var(--shadow-float)]">
+    <div className="w-full min-w-0 max-w-full overflow-hidden rounded-[var(--radius-card)] bg-ink text-white shadow-[var(--shadow-float)]">
       <div className="flex items-center justify-between border-b border-white/10 px-3 py-2.5">
-        <div className="flex gap-1" role="tablist">
+        <div className="flex min-w-0 gap-1 overflow-x-auto" role="tablist">
           {(Object.keys(SNIPPETS) as Tab[]).map((t) => (
             <button
               key={t}
               role="tab"
               aria-selected={tab === t}
               onClick={() => setTab(t)}
-              className={cx("rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors", tab === t ? "bg-white text-ink" : "text-white/60 hover:text-white")}
+              className={cx("shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors", tab === t ? "bg-white text-ink" : "text-white/60 hover:text-white")}
             >
               {LABELS[t]}
             </button>
@@ -66,7 +66,7 @@ export function CodeTabs() {
           <CopyButton value={SNIPPETS[tab]} label="Copy code" />
         </div>
       </div>
-      <pre className="overflow-x-auto p-5 font-mono text-[0.78rem] leading-relaxed text-white/85">
+      <pre className="max-w-full overflow-x-auto p-5 font-mono text-[0.78rem] leading-relaxed text-white/85">
         <code>{SNIPPETS[tab]}</code>
       </pre>
     </div>

@@ -45,6 +45,11 @@
   body {
     @apply bg-canvas text-ink font-sans;
   }
+  /* Grid items may shrink below their content, so a code block or table
+     scrolls inside its own box instead of widening the page on a phone. */
+  :where(.grid) > * {
+    min-width: 0;
+  }
   ::selection {
     background: color-mix(in oklab, var(--color-sky) 30%, transparent);
   }
