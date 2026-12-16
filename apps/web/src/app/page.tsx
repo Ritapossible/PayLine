@@ -4,6 +4,7 @@ import { MarketingNav } from "@/components/marketing/nav";
 import { CodeTabs } from "@/components/marketing/code-tabs";
 import { AgentVisual, HeroVisual, PayoutVisual, PayrollVisual } from "@/components/marketing/visuals";
 import { HeroPhoto, PhotoFact } from "@/components/marketing/photo";
+import { BuiltWith } from "@/components/marketing/stack";
 import { CtaBand, FaqList, Section, SiteFooter, Split } from "@/components/marketing/blocks";
 import { ButtonLink, Card, Eyebrow } from "@/components/ui";
 
@@ -13,8 +14,6 @@ const AUDIENCES = [
   { id: "agents", icon: Bot, title: "Agents", body: "Let an AI agent pay a supplier over x402 or MCP, inside spending limits written in code." },
   { id: "developers", icon: Code2, title: "Developers", body: "A REST API with idempotent payouts, signed webhooks and a typed TypeScript SDK." },
 ];
-
-const STACK = ["Soroban contract", "USDC", "SEP-10 sign-in", "SEP-38 quotes", "x402", "Model Context Protocol"];
 
 const RULES = [
   { icon: Lock, title: "Only the owner moves the money", body: "A payee's destination changes only with the owner's own signature. No admin or agent path can redirect pay, and the contract refuses it." },
@@ -70,16 +69,7 @@ export default function Home() {
 
         {/* Stack strip */}
         <div className="px-5">
-          <Card className="mx-auto flex max-w-6xl flex-col items-center gap-5 px-6 py-6 sm:flex-row sm:justify-between">
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted">Built with</p>
-            <ul className="flex flex-wrap justify-center gap-x-8 gap-y-3">
-              {STACK.map((s) => (
-                <li key={s} className="text-[0.95rem] font-medium text-ink/70">
-                  {s}
-                </li>
-              ))}
-            </ul>
-          </Card>
+          <BuiltWith />
         </div>
 
         {/* Four ways in */}
