@@ -114,7 +114,7 @@ This contract was deployed on 15 December. The review fixes since then (a treasu
 | Hosting | Web app deployed on Vercel. The API, anchor and MCP server are not hosted yet; the Docker image and steps are ready ([`DEPLOY.md`](DEPLOY.md)) |
 | Dashboard and payee app screens | Built: overview, single payout, payroll run, payees, payslips, the payee's own page, public receipts, and a developers page for API keys and webhooks |
 | Public pages | Built: home, Personal, Business, Agents and Developers pages, and `/demo`, where people and agents can try PayLine with no sign-up |
-| Data on the hosted site | Sample data only, until the API is hosted. Live data needs a wallet sign-in (Freighter for now; Privy and the passkey wallet are not built) |
+| Data on the hosted site | Sample data only, until the API is hosted. Live data needs a sign-in: a Stellar wallet (Freighter), or email or Google through PayLine's Privy app once its app id is set. Approving money needs a linked wallet; the passkey wallet is not built |
 
 **About the reference rate:** the contract records the CBN rate that Payline supplies and its date, and Payline keeps a SHA-256 of the exact CBN response it read. Anyone can query the CBN API for that date and compare.
 

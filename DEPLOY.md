@@ -38,7 +38,7 @@ migrations at start, one process at a time behind an advisory lock.
    `API_BASE_URL` to the API's own public https URL: its host is the sign-in
    home domain and the base of every link the API returns.
 4. **mcp.** Set `PAYLINE_API_URL` to the API's public URL.
-5. **web** (`apps/web`, a Next.js app, for example on Vercel with root directory `apps/web`). Set `NEXT_PUBLIC_PAYLINE_API_URL` to the API's public URL and add the site's origin to the API's `API_CORS_ORIGINS`. The app's `build` script compiles `packages/sdk` first, so Vercel's default settings work with no custom build command.
+5. **web** (`apps/web`, a Next.js app, for example on Vercel with root directory `apps/web`). Set `NEXT_PUBLIC_PAYLINE_API_URL` to the API's public URL and add the site's origin to the API's `API_CORS_ORIGINS`. The app's `build` script compiles `packages/sdk` first, so Vercel's default settings work with no custom build command. For email and Google sign-in, set `NEXT_PUBLIC_PRIVY_APP_ID` to the same Privy app id as the API's `PRIVY_APP_ID` and add the site's origin to the Privy app's allowed origins; leave it empty and the sign-in page offers the Stellar wallet only.
 
 When the contract is redeployed (the review fixes need a new contract ID), put
 the new ID in `PAYLINE_CONTRACT_ID` on both the anchor and the API.
@@ -152,6 +152,15 @@ These stay on your machine and are never set on a server: `TREASURY_SECRET`
 | `MCP_TRUST_PROXY` | yes on a host | no | `1` behind Railway's proxy. Also takes `false` or `true` |
 
 The MCP server holds no key and no database.
+
+### web
+
+| Variable | Required | Secret | Value |
+| --- | --- | --- | --- |
+| `NEXT_PUBLIC_PAYLINE_API_URL` | yes on a host | no | The API's public URL |
+| `NEXT_PUBLIC_PRIVY_APP_ID` | no | no | The same Privy app id as the API's `PRIVY_APP_ID`; empty means wallet-only sign-in |
+
+Both are read when the site is built, so redeploy after changing them.
 
 ## Rate limits through the hosted MCP server
 

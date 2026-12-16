@@ -7,10 +7,12 @@
     "dev": "next dev -p 3000",
     "build": "pnpm --filter @payline/sdk build && next build",
     "start": "next start -p 3000",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
   },
   "dependencies": {
     "@payline/sdk": "workspace:*",
+    "@privy-io/react-auth": "^3.53.1",
     "@stellar/freighter-api": "^6.0.1",
     "geist": "^1.10.0",
     "lucide-react": "^1.93.0",

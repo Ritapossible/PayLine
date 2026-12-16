@@ -72,7 +72,7 @@ Consequences for the contract:
 No new features after this point. Only the items in this plan and fixes.
 
 ### Step 4: Dashboard and payroll (22-24 Dec), Must
-- [ ] Privy sign-in page (email or Google, Payline's own Privy app) and "Sign in with a Stellar wallet"; passkey smart wallet (smart-account-kit) to approve money; treasury balance. 16 Dec: Stellar wallet sign-in (Freighter) and the treasury balance are built; Privy and the passkey wallet are not
+- [ ] Privy sign-in page (email or Google, Payline's own Privy app) and "Sign in with a Stellar wallet"; passkey smart wallet (smart-account-kit) to approve money; treasury balance. 16 Dec: Stellar wallet sign-in (Freighter) and the treasury balance are built. Privy email and Google sign-in is built on the web (button shows when `NEXT_PUBLIC_PRIVY_APP_ID` is set and the API's `PRIVY_APP_ID` is on; either sign-in links the other). Waiting on Payline's Privy app id. The passkey wallet is not built
 - [x] Single payout: bank, amount, name check, quote, sign, receipt (16 Dec, signed in Freighter)
 - [x] Payroll back end, no screens (16 Dec): payees from the contract, owner-only destinations, bank accounts with the anchor's name check, run preview with firm quotes, prepared `run_payroll` per 50 payees for the treasury to sign, the anchor paying banks only after reading each receipt, refunds to the payee's wallet (23 new tests)
 - [x] Review fixes (16 Dec): treasury check and bounds in the contract, x402 hold released on expiry, sandbox-only "assume paid" setting, deposit cursor set before serving, per-organization limits on quotes and name checks; archival and webhook key rotation planned in ARCHITECTURE.md

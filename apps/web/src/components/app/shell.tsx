@@ -3,10 +3,13 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
-import { Code2, FileText, LayoutGrid, LogOut, Menu, Send, Sparkles, Users, Wallet, WalletCards, X } from "lucide-react";
+import { Code2, FileText, LayoutGrid, Link2, LogOut, Menu, Send, Sparkles, Users, Wallet, WalletCards, X } from "lucide-react";
 import { Logo } from "../logo";
 import { cx, Mono } from "../ui";
 import { useData, useSession } from "@/lib/session";
+import { usePrivyAuth } from "@/lib/privy";
+import { errorMessage } from "@/lib/source";
+import type { Me } from "@/lib/types";
 import { shortAddress } from "@/lib/money";
 import { SETTLEMENT_LABEL } from "@/lib/types";
 
@@ -46,12 +49,53 @@ function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
   );
 }
 
+/** Offers the sign-in this account is missing: a wallet for email sessions, email or Google for wallet sessions. */
+function LinkSignIn({ me, onLinked }: { me: Me; onLinked: () => void }) {
+  const { session, linkStellarWallet, linkPrivy } = useSession();
+  const privy = usePrivyAuth();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (session?.mode !== "live") return null;
+  const has = (provider: "stellar" | "privy") => me.sign_in_methods.some((m) => m.provider === provider);
+  const kind = !has("stellar") ? "wallet" : privy.configured && !has("privy") ? "email" : null;
+  if (!kind) return null;
+
+  async function link() {
+    setBusy(true);
+    setError(null);
+    try {
+      await (kind === "wallet" ? linkStellarWallet() : linkPrivy());
+      onLinked();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="mt-3">
+      <button
+        type="button"
+        onClick={link}
+        disabled={busy}
+        className="flex w-full items-center justify-center gap-2 rounded-full bg-ink py-2 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-60"
+      >
+        <Link2 className="size-3.5" aria-hidden /> {busy ? "Linking…" : kind === "wallet" ? "Link a Stellar wallet" : "Add email or Google"}
+      </button>
+      {kind === "wallet" && !error && <p className="mt-2 text-[0.7rem] leading-snug text-muted">Needed to approve money.</p>}
+      {error && <p className="mt-2 text-[0.7rem] leading-snug text-bad">{error}</p>}
+    </div>
+  );
+}
+
 function AccountCard() {
   const { session, account, signOut } = useSession();
   const router = useRouter();
   const me = useData((s) => s.me());
   const sample = session?.mode === "sample";
   const subject = account ?? me.data?.sign_in_methods.find((m) => m.provider === "stellar")?.subject ?? null;
+  const viaEmail = session?.mode === "live" && session.via === "privy";
   return (
     <div className="rounded-3xl border border-line bg-card p-3.5">
       <div className="flex items-center gap-3">
@@ -60,9 +104,10 @@ function AccountCard() {
         </div>
         <div className="min-w-0">
           <p className="truncate text-sm font-medium">{me.data?.organization.name ?? "Your organization"}</p>
-          <p className="truncate text-xs text-muted">{subject ? <Mono>{shortAddress(subject, 5)}</Mono> : "Signed in"}</p>
+          <p className="truncate text-xs text-muted">{subject ? <Mono>{shortAddress(subject, 5)}</Mono> : viaEmail ? "Signed in with email or Google" : "Signed in"}</p>
         </div>
       </div>
+      {me.data && <LinkSignIn me={me.data} onLinked={me.reload} />}
       <button
         type="button"
         onClick={() => {

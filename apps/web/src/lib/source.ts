@@ -1,4 +1,5 @@
 import { Payline, PaylineError } from "@payline/sdk";
+import { bearerFetch } from "./auth-fetch";
 import type {
   ApiKey,
   Bank,
@@ -42,6 +43,8 @@ export interface PayrollLineInput {
 export interface DataSource {
   readonly mode: "live" | "sample";
   me(): Promise<Me>;
+  /** Links another sign-in (a Stellar session token or a Privy token) to this account. */
+  linkSignInMethod(token: string): Promise<Me>;
   treasury(): Promise<Treasury>;
   banks(): Promise<Bank[]>;
   resolveAccount(input: BankAccountInput): Promise<ResolvedAccount>;
@@ -92,13 +95,17 @@ async function unwrap<T>(pending: Promise<Answer<T>>): Promise<T> {
   throw new PaylineError(answer.response.status, code, message);
 }
 
-/** Calls the PayLine API with a dashboard session token (bearer, never a cookie). */
+/**
+ * Calls the PayLine API as the signed-in person (bearer, never a cookie):
+ * either a wallet session token, or a function that returns a fresh Privy
+ * access token for each call.
+ */
 export class LiveSource implements DataSource {
   readonly mode = "live" as const;
   private readonly client: Payline;
 
-  constructor(token: string, baseUrl: string = API_URL) {
-    this.client = new Payline({ apiKey: token, baseUrl });
+  constructor(auth: string | (() => Promise<string>), baseUrl: string = API_URL) {
+    this.client = typeof auth === "string" ? new Payline({ apiKey: auth, baseUrl }) : new Payline({ baseUrl, fetch: bearerFetch(auth) });
   }
 
   private get raw() {
@@ -106,6 +113,7 @@ export class LiveSource implements DataSource {
   }
 
   me = () => unwrap(this.raw.GET("/v1/me"));
+  linkSignInMethod = (token: string) => unwrap(this.raw.POST("/v1/me/sign-in-methods", { body: { token } }));
   treasury = () => unwrap(this.raw.GET("/v1/treasury"));
   banks = () => this.client.banks.list();
   resolveAccount = (input: BankAccountInput) => this.client.bankAccounts.resolve(input);

@@ -6,38 +6,42 @@ import { useEffect, useState } from "react";
 import { ArrowLeft, Mail, ShieldCheck, Sparkles, Wallet } from "lucide-react";
 import { LogoMark } from "@/components/logo";
 import { Button, Card, Eyebrow, Notice } from "@/components/ui";
+import { PRIVY_APP_ID, usePrivyAuth } from "@/lib/privy";
 import { useSession } from "@/lib/session";
 import { API_URL, errorMessage, publicApi } from "@/lib/source";
 import { SETTLEMENT_LABEL } from "@/lib/types";
 
 export default function SignInPage() {
   const router = useRouter();
-  const { ready, session, startSample, signInWithStellar } = useSession();
-  const [busy, setBusy] = useState(false);
+  const { ready, session, startSample, signInWithStellar, signInWithPrivy } = useSession();
+  const [busy, setBusy] = useState<"stellar" | "privy" | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [privy, setPrivy] = useState<boolean | null>(null);
+  const [apiPrivy, setApiPrivy] = useState<boolean | null>(null);
+  const privy = usePrivyAuth().configured && apiPrivy === true;
 
   useEffect(() => {
     if (ready && session) router.replace("/app");
   }, [ready, session, router]);
 
   useEffect(() => {
+    // Email and Google need both halves: this build's Privy app ID and the API's.
+    if (!PRIVY_APP_ID) return;
     publicApi.methods().then(
-      (m) => setPrivy(m.privy),
-      () => setPrivy(false),
+      (m) => setApiPrivy(m.privy),
+      () => setApiPrivy(false),
     );
   }, []);
 
-  async function stellar() {
-    setBusy(true);
+  async function run(kind: "stellar" | "privy") {
+    setBusy(kind);
     setError(null);
     try {
-      await signInWithStellar();
+      await (kind === "stellar" ? signInWithStellar() : signInWithPrivy());
       router.replace("/app");
     } catch (e) {
       setError(errorMessage(e));
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   }
 
@@ -50,17 +54,23 @@ export default function SignInPage() {
         <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center py-12">
           <LogoMark className="size-11" />
           <h1 className="mt-8 text-3xl font-semibold tracking-tight">Sign in to PayLine</h1>
-          <p className="mt-2 text-muted">Use a Stellar testnet wallet. Your wallet signs a one-time challenge; nothing is sent and no fee is charged.</p>
+          <p className="mt-2 text-muted">
+            {privy
+              ? "Use a Stellar testnet wallet, or your email or Google account. Either one opens the same account once you link them."
+              : "Use a Stellar testnet wallet. Your wallet signs a one-time challenge; nothing is sent and no fee is charged."}
+          </p>
 
           <div className="mt-8 space-y-3">
-            <Button className="w-full" size="lg" onClick={stellar} busy={busy}>
+            <Button className="w-full" size="lg" onClick={() => run("stellar")} busy={busy === "stellar"} disabled={busy === "privy"}>
               <Wallet className="size-4" aria-hidden /> Sign in with a Stellar wallet
             </Button>
-            <Button className="w-full" size="lg" variant="secondary" disabled title={privy ? undefined : "Coming soon"}>
-              <Mail className="size-4" aria-hidden /> Continue with email or Google
-              <span className="rounded-full bg-canvas px-2 py-0.5 text-[0.7rem] text-muted">Soon</span>
-            </Button>
+            {privy && (
+              <Button className="w-full" size="lg" variant="secondary" onClick={() => run("privy")} busy={busy === "privy"} disabled={busy === "stellar"}>
+                <Mail className="size-4" aria-hidden /> Continue with email or Google
+              </Button>
+            )}
           </div>
+          {privy && <p className="mt-3 text-xs text-muted">With email or Google you can look around and set things up. Approving money still needs a linked Stellar wallet.</p>}
 
           {error && (
             <div className="mt-4">

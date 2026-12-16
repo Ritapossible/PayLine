@@ -121,8 +121,55 @@ function DestinationEditor({ payee, viewer, onDone, onCancel }: { payee: Payee; 
   );
 }
 
+function NoWallet() {
+  const { linkStellarWallet } = useSession();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <div className="space-y-8">
+      <PageHeader eyebrow="Payee" title="My pay" description="Payees are owned by a Stellar account, so your pay shows here once a wallet is linked." />
+      <Card>
+        <EmptyState
+          icon={<Wallet className="size-5" />}
+          title="Link a Stellar wallet"
+          action={
+            <Button
+              busy={busy}
+              onClick={async () => {
+                setBusy(true);
+                setError(null);
+                try {
+                  await linkStellarWallet();
+                } catch (e) {
+                  setError(errorMessage(e));
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              <Wallet className="size-4" aria-hidden /> Link with Freighter
+            </Button>
+          }
+        >
+          You signed in with email or Google. Your wallet signs once to prove it is yours; nothing is sent and no fee is charged.
+        </EmptyState>
+        {error && (
+          <div className="px-6 pb-6">
+            <InlineError message={error} />
+          </div>
+        )}
+      </Card>
+    </div>
+  );
+}
+
 export default function MyPay() {
   const { viewer, session } = useSession();
+  if (session?.mode === "live" && session.via === "privy" && !session.account) return <NoWallet />;
+  return <MyPayFor viewer={viewer} session={session} />;
+}
+
+function MyPayFor({ viewer, session }: Pick<ReturnType<typeof useSession>, "viewer" | "session">) {
   const data = useData(async (s) => {
     const [payees, payslips] = await Promise.all([s.payees(), s.payslips()]);
     return { payees, payslips };

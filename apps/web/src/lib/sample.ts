@@ -458,6 +458,10 @@ export class SampleSource implements DataSource {
     } as Me;
   }
 
+  async linkSignInMethod(): Promise<Me> {
+    throw new Error("Sample mode has no account to link. Sign in to link email, Google or a wallet.");
+  }
+
   async treasury(): Promise<Treasury> {
     return { account: TREASURY, usdc_balance: usdcStr(db().balance), fee_bps: FEE_BPS, url: "#", network: NETWORK } as Treasury;
   }
