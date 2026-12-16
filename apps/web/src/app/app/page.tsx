@@ -42,7 +42,6 @@ export default function Overview() {
 
       <div className="grid gap-4 lg:grid-cols-[1.25fr_1fr]">
         <div className="dot-grid relative overflow-hidden rounded-[var(--radius-card)] bg-ink p-7 text-white">
-          <div className="bg-gradient-brand absolute -right-16 -top-24 size-72 rounded-full opacity-50 blur-3xl" />
           <div className="relative">
             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-white/60">Treasury balance</p>
             <p className="tabular mt-3 text-5xl font-semibold tracking-tight">

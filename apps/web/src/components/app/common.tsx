@@ -16,7 +16,7 @@ export function ErrorPanel({ error, retry }: { error: unknown; retry?: () => voi
       <div className="flex items-start gap-3">
         <AlertTriangle className="mt-0.5 size-5 shrink-0 text-warn" aria-hidden />
         <div className="flex-1">
-          <p className="font-medium">{unreachable ? "The Payline API isn't answering" : "That didn't load"}</p>
+          <p className="font-medium">{unreachable ? "The PayLine API isn't answering" : "That didn't load"}</p>
           <p className="mt-1 text-sm text-muted">{message}</p>
           {unreachable && (
             <p className="mt-2 text-sm text-muted">
@@ -97,7 +97,7 @@ export function SplitBar({ nairaBps }: { nairaBps: number }) {
   return (
     <div className="w-36">
       <div className="flex h-1.5 overflow-hidden rounded-full bg-canvas-deep">
-        <div className="bg-gradient-brand" style={{ width: `${naira}%` }} />
+        <div className="bg-teal" style={{ width: `${naira}%` }} />
       </div>
       <p className="mt-1 text-xs text-muted">
         {naira}% naira · {100 - naira}% USDC
@@ -160,7 +160,7 @@ export function RateLines({ amountNgn, executedRate, referenceRate, referenceDat
         </Row>
       )}
       {payUsdc && <Row label="USDC for the naira">{usdc(payUsdc, true)}</Row>}
-      <Row label="Payline fee, its own line">{usdc(feeUsdc, true)} USDC</Row>
+      <Row label="PayLine fee, its own line">{usdc(feeUsdc, true)} USDC</Row>
       {totalUsdc && (
         <Row label="Total USDC" strong>
           {usdc(totalUsdc, true)}

@@ -45,11 +45,11 @@ export default function SignInPage() {
     <div className="grid min-h-dvh lg:grid-cols-[1fr_1.05fr]">
       <div className="flex flex-col px-6 py-8 sm:px-12">
         <Link href="/" className="inline-flex items-center gap-2 text-sm text-muted hover:text-ink">
-          <ArrowLeft className="size-4" aria-hidden /> Back to Payline
+          <ArrowLeft className="size-4" aria-hidden /> Back to PayLine
         </Link>
         <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center py-12">
           <LogoMark className="size-11" />
-          <h1 className="mt-8 text-3xl font-semibold tracking-tight">Sign in to Payline</h1>
+          <h1 className="mt-8 text-3xl font-semibold tracking-tight">Sign in to PayLine</h1>
           <p className="mt-2 text-muted">Use a Stellar testnet wallet. Your wallet signs a one-time challenge; nothing is sent and no fee is charged.</p>
 
           <div className="mt-8 space-y-3">
@@ -97,11 +97,10 @@ export default function SignInPage() {
 
       <div className="relative hidden p-4 lg:block">
         <div className="dot-grid relative flex h-full flex-col justify-end overflow-hidden rounded-[2.25rem] bg-ink p-12 text-white">
-          <div className="bg-gradient-brand absolute -right-20 -top-20 size-96 rounded-full opacity-50 blur-3xl" />
           <div className="relative max-w-md">
             <Eyebrow className="text-sand">Why a wallet</Eyebrow>
             <p className="mt-4 text-3xl font-semibold leading-tight tracking-tight">
-              The key that signs you in is <span className="text-gradient">the key that approves money.</span>
+              The key that signs you in is the key that approves money.
             </p>
             <p className="mt-4 text-white/65">Payroll runs, invites and changes to where pay goes all need your signature, not just a session.</p>
             <Card className="mt-10 flex items-center gap-3 p-4 text-ink">

@@ -38,7 +38,7 @@ export function ReceiptView({ id }: { id: string }) {
         <div className="mb-8 flex items-center justify-between print:hidden">
           <Link href="/" className="inline-flex items-center gap-2.5">
             <LogoMark />
-            <span className="font-semibold tracking-tight">Payline</span>
+            <span className="font-semibold tracking-tight">PayLine</span>
           </Link>
           <Button variant="secondary" size="sm" onClick={() => window.print()}>
             <Printer className="size-4" aria-hidden /> Print
@@ -60,7 +60,6 @@ export function ReceiptView({ id }: { id: string }) {
         ) : (
           <Card className="overflow-hidden">
             <div className="dot-grid relative overflow-hidden bg-ink px-8 pb-8 pt-7 text-white">
-              <div className="bg-gradient-brand absolute -right-20 -top-24 size-64 rounded-full opacity-50 blur-3xl" />
               <div className="relative">
                 <div className="flex items-center justify-between">
                   <p className="text-xs font-semibold uppercase tracking-[0.16em] text-white/60">Rate receipt</p>

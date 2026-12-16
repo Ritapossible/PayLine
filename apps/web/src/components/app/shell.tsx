@@ -55,7 +55,7 @@ function AccountCard() {
   return (
     <div className="rounded-3xl border border-line bg-card p-3.5">
       <div className="flex items-center gap-3">
-        <div className="bg-gradient-brand grid size-9 shrink-0 place-items-center rounded-full text-xs font-semibold text-white">
+        <div className="bg-ink text-white grid size-9 shrink-0 place-items-center rounded-full text-xs font-semibold text-white">
           {(me.data?.organization.name ?? "P").slice(0, 1)}
         </div>
         <div className="min-w-0">

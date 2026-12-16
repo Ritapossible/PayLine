@@ -218,7 +218,7 @@ export default function Developers() {
           <Card className="p-6">
             <form onSubmit={createHook} className="space-y-4">
               <p className="font-semibold">Add an endpoint</p>
-              <Field label="URL" hint="https only, on a public host. Payline signs each delivery and retries for 24 hours.">
+              <Field label="URL" hint="https only, on a public host. PayLine signs each delivery and retries for 24 hours.">
                 <Input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://example.com/hooks/payline" />
               </Field>
               <fieldset>

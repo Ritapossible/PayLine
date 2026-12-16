@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-/** Payline's mark: a line that leaves one side and lands on the other. */
+/** PayLine's mark: a line that leaves one side and lands on the other. */
 export function LogoMark({ className = "size-8", inverted = false }: { className?: string; inverted?: boolean }) {
   return (
     <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
@@ -21,9 +21,9 @@ export function LogoMark({ className = "size-8", inverted = false }: { className
 
 export function Logo({ href = "/", inverted = false }: { href?: string; inverted?: boolean }) {
   return (
-    <Link href={href} className="inline-flex items-center gap-2.5" aria-label="Payline home">
+    <Link href={href} className="inline-flex items-center gap-2.5" aria-label="PayLine home">
       <LogoMark inverted={inverted} />
-      <span className={`text-[1.05rem] font-semibold tracking-tight ${inverted ? "text-white" : "text-ink"}`}>Payline</span>
+      <span className={`text-[1.05rem] font-semibold tracking-tight ${inverted ? "text-white" : "text-ink"}`}>PayLine</span>
     </Link>
   );
 }

@@ -17,8 +17,6 @@ export function HeroVisual() {
   return (
     <div className="relative">
       <div className="dot-grid relative h-[480px] overflow-hidden rounded-[2.25rem] bg-ink sm:h-[560px]">
-        <div className="bg-gradient-brand absolute -right-24 -top-24 size-80 rounded-full opacity-60 blur-3xl" />
-        <div className="absolute -bottom-28 -left-16 size-72 rounded-full bg-teal/40 blur-3xl" />
         <div className="absolute inset-x-6 top-6 flex items-center justify-between text-xs text-white/60 sm:inset-x-8 sm:top-8">
           <span className="inline-flex items-center gap-2">
             <span className="size-2 animate-pulse rounded-full bg-teal" /> Stellar testnet
@@ -133,7 +131,7 @@ export function PayrollVisual() {
               <p className="tabular text-sm font-semibold">{p.gross} USDC</p>
             </div>
             <div className="mt-3 flex h-1.5 overflow-hidden rounded-full bg-canvas">
-              <div className="bg-gradient-brand" style={{ width: `${p.split}%` }} />
+              <div className="bg-teal" style={{ width: `${p.split}%` }} />
             </div>
           </li>
         ))}

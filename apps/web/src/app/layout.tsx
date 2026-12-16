@@ -5,7 +5,7 @@ import { SessionProvider } from "@/lib/session";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: { default: "Payline · USDC in, naira out", template: "%s · Payline" },
+  title: { default: "PayLine · USDC in, naira out", template: "%s · PayLine" },
   description:
     "Pay any Nigerian bank account in naira from USDC on Stellar, from a dashboard, an API or an AI agent. Every payout prints its rate against the CBN official rate.",
 };

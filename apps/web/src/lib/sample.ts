@@ -82,6 +82,50 @@ function toUsdc(amountNgn: string, rate: string): bigint {
 }
 const feeOf = (gross: bigint) => (gross * BigInt(FEE_BPS) + 9_999n) / 10_000n;
 
+/** Demo limits for the public demo page and its JSON endpoint. Sample data only. */
+export const DEMO_LIMITS = { minNgn: "1000.00", maxNgn: "500000.00" } as const;
+
+/**
+ * A sample quote with no store, for the public demo and the agent JSON endpoint.
+ * Plain integer maths with the sample rates; nothing touches the network.
+ */
+export function demoQuote(input: { bank_code: string; account_number: string; amount_ngn: string }) {
+  const kobo = toUnits(input.amount_ngn, 2);
+  if (kobo < toUnits(DEMO_LIMITS.minNgn, 2) || kobo > toUnits(DEMO_LIMITS.maxNgn, 2)) {
+    throw new Error(`The demo takes ₦${Number(DEMO_LIMITS.minNgn).toLocaleString("en-NG")} to ₦${Number(DEMO_LIMITS.maxNgn).toLocaleString("en-NG")}.`);
+  }
+  if (!/^\d{10}$/.test(input.account_number)) throw new Error("Account numbers are 10 digits.");
+  if (!BANKS.some((b) => b.code === input.bank_code)) throw new Error("Unknown bank code. GET /api/demo lists the demo banks.");
+  const pay = toUsdc(input.amount_ngn, EXECUTED_RATE);
+  const fee = feeOf(pay);
+  return {
+    sample: true,
+    amount_ngn: input.amount_ngn,
+    pay_usdc: usdcStr(pay),
+    fee_usdc: usdcStr(fee),
+    fee_bps: FEE_BPS,
+    total_usdc: usdcStr(pay + fee),
+    executed_rate: EXECUTED_RATE,
+    reference_rate: REFERENCE_RATE,
+    reference_date: REFERENCE_DATE,
+    gap_bps: GAP_BPS,
+    bank: { code: input.bank_code, name: bankName(input.bank_code), account_number: mask(input.account_number), account_name: nameFor(input.account_number) },
+    network: NETWORK,
+    settlement: SETTLEMENT_LABEL,
+  };
+}
+
+/** The demo name check: sample names only, no bank is asked. */
+export function demoResolve(input: { bank_code: string; account_number: string }) {
+  if (!/^\d{10}$/.test(input.account_number)) throw new Error("Account numbers are 10 digits.");
+  if (!BANKS.some((b) => b.code === input.bank_code)) throw new Error("Unknown bank code. GET /api/demo lists the demo banks.");
+  return { sample: true, bank_code: input.bank_code, bank_name: bankName(input.bank_code), account_number: mask(input.account_number), account_name: nameFor(input.account_number), network: NETWORK };
+}
+
+export function demoBanks(): Bank[] {
+  return BANKS;
+}
+
 const BANKS: Bank[] = [
   { code: "044", name: "Access Bank" },
   { code: "058", name: "Guaranty Trust Bank" },

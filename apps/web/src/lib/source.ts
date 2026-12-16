@@ -34,7 +34,7 @@ export interface PayrollLineInput {
 
 /**
  * Everything the dashboard reads and writes. The live source calls the
- * Payline API with the signed-in session; the sample source answers from
+ * PayLine API with the signed-in session; the sample source answers from
  * clearly labelled demo data, so every screen can be explored without a
  * wallet or a running API. Neither source computes money for the live
  * path: amounts, splits and quotes come from the API.
@@ -92,7 +92,7 @@ async function unwrap<T>(pending: Promise<Answer<T>>): Promise<T> {
   throw new PaylineError(answer.response.status, code, message);
 }
 
-/** Calls the Payline API with a dashboard session token (bearer, never a cookie). */
+/** Calls the PayLine API with a dashboard session token (bearer, never a cookie). */
 export class LiveSource implements DataSource {
   readonly mode = "live" as const;
   private readonly client: Payline;
@@ -178,7 +178,7 @@ async function asError(res: Response): Promise<PaylineError> {
 
 export function errorMessage(error: unknown): string {
   if (error instanceof PaylineError) {
-    if (error.code === "network_error") return `Can't reach the Payline API at ${API_URL}.`;
+    if (error.code === "network_error") return `Can't reach the PayLine API at ${API_URL}.`;
     return error.message;
   }
   return error instanceof Error ? error.message : String(error);

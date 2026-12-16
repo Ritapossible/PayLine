@@ -94,7 +94,7 @@ export default function PayslipPage() {
                 <Mono>{p.on_chain.call}</Mono>
               </Row>
             </dl>
-            <p className="mt-3 text-xs text-muted">Payline read this receipt back from the contract and compared every field with its own record.</p>
+            <p className="mt-3 text-xs text-muted">PayLine read this receipt back from the contract and compared every field with its own record.</p>
           </Card>
           <p className="text-xs text-muted">{p.settlement}</p>
         </div>
