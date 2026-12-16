@@ -34,7 +34,7 @@ The employer and agents never touch bank rails directly. USDC settles on-chain f
 |---|---|---|
 | Contract | `contracts/payline_registry` | Payees, owner-only destinations, the payroll run, append-only receipts |
 | Web app | `apps/web` | Employer dashboard, payee app, public receipt pages |
-| Payout API | `services/api` | Sign-in (Privy email/Google or Stellar SEP-10, one account), organizations, API keys, banks and name checks, quotes and payouts through the anchor (SEP-10 + SEP-38 client), status sync, event outbox, x402 for agents with limits in code, keyless agent routes with per-caller rate limits, signed webhooks with retries |
+| Payout API | `services/api` | Sign-in (Privy email/Google or Stellar SEP-10, one account), organizations, API keys, banks and name checks, quotes and payouts through the anchor (SEP-10 + SEP-38 client), status sync, event outbox, x402 for agents with limits in code, keyless agent routes with per-caller rate limits, signed webhooks with retries, receipts checked against the contract, `openapi.yaml` held against the routes in CI |
 | MCP server | `services/mcp` | Six tools over the API's keyless routes, streamable HTTP or stdio; holds no wallet and signs nothing |
 | Payroll engine | `services/engine` | Split, quote, reference rate, preview, build the `run_payroll` call |
 | SDK | `packages/sdk` | Typed client from `openapi.yaml`, `verifyWebhook()` |
@@ -122,6 +122,10 @@ Caps (₦50,000 a payout, ₦100,000 per rolling 24 hours, in sandbox) and the i
 ## MCP server
 
 `services/mcp` turns the six tools in `API.md` into calls to the keyless routes (`/v1/banks`, `/v1/public/...`, `/v1/x402/...`). It has no database, no keys and no wallet. `create_payout` returns the x402 requirements from the API's 402; the agent's own wallet signs the USDC transfer and sends it back through the same tool, and the API settles it with the usual limits. The HTTP transport is stateless (a fresh server per request), so it scales like any web handler; stdio serves local clients. The API's per-caller limits see each agent's address because the MCP server forwards it, and the API trusts that header only from addresses in `API_TRUST_PROXY`.
+
+## Receipt proof
+
+`GET /v1/receipts/{id}` puts our record next to the contract's. The API simulates the contract's public `receipt(Payout(id))` call over Soroban RPC (`STELLAR_RPC_URL`), with the SDK's all-zero account as the source, so nothing is signed and no account or key is involved. The on-chain id is the muxed id of the payout's deposit address. It compares the naira amount, USDC paid, fee, both rates, the reference date, the gap and the anchor's quote id, and answers `verified`, `mismatch` (with the fields), `not_written` or `unavailable`. Reads are cached: a paid or refunded receipt for 6 hours (the contract sets the outcome once), anything else for 15 seconds. An RPC outage never hides the receipt.
 
 ## Rate receipt
 

@@ -1,0 +1,1099 @@
+openapi: 3.1.0
+info:
+  title: Payline API
+  version: 0.1.0
+  summary: Pay Nigerian bank accounts in naira from USDC on Stellar testnet.
+  description: |
+    Live Stellar Testnet settlement · sandbox bank payout.
+
+    This document is the source of truth for the REST API. A test in
+    `services/api/test/openapi.test.ts` checks in CI that every route the
+    server registers is documented here and that nothing here is missing from
+    the server. `API.md` explains the flows in prose.
+
+    Every JSON object in a response carries `"network": "stellar:testnet"`.
+    USDC amounts are strings with 7 decimals and naira amounts strings with 2.
+  license:
+    name: MIT
+servers:
+  - url: http://localhost:8788
+    description: Local API (`pnpm api`)
+  - url: https://api.payline.dev
+    description: Hosted testnet API (placeholder until deployed)
+tags:
+  - name: Accounts
+    description: Sign-in, the signed-in person and their organization. Dashboard sessions only.
+  - name: API keys
+    description: Self-serve keys, created and revoked by a signed-in person.
+  - name: Payouts
+    description: Banks, name checks, quotes, payouts and receipts, with an API key or a session.
+  - name: Webhooks
+    description: Signed event delivery. Endpoints are managed by a signed-in person.
+  - name: Agents
+    description: Keyless routes for AI agents and the MCP server, limited per caller IP.
+  - name: Service
+    description: Health and the server's stellar.toml.
+
+security:
+  - bearer: []
+
+paths:
+  /health:
+    get:
+      tags: [Service]
+      operationId: health
+      summary: Liveness check
+      security: []
+      responses:
+        "200":
+          description: The server is up.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok]
+                properties:
+                  ok: { type: boolean, const: true }
+                  network: { $ref: "#/components/schemas/Network" }
+
+  /.well-known/stellar.toml:
+    get:
+      tags: [Service]
+      operationId: stellarToml
+      summary: SEP-1 file with the key that signs Stellar sign-in challenges
+      security: []
+      responses:
+        "200":
+          description: TOML with NETWORK_PASSPHRASE, SIGNING_KEY and WEB_AUTH_ENDPOINT.
+          content:
+            text/plain:
+              schema: { type: string }
+
+  /v1/auth/methods:
+    get:
+      tags: [Accounts]
+      operationId: getAuthMethods
+      summary: Which sign-in methods this server has on
+      security: []
+      responses:
+        "200":
+          description: Privy is off until the server has a Privy app id; Stellar sign-in is always on.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [privy, stellar]
+                properties:
+                  privy: { type: boolean }
+                  stellar: { type: boolean }
+                  network: { $ref: "#/components/schemas/Network" }
+
+  /v1/auth/stellar:
+    get:
+      tags: [Accounts]
+      operationId: getStellarChallenge
+      summary: SEP-10 challenge for a Stellar account to sign
+      security: []
+      parameters:
+        - name: account
+          in: query
+          required: true
+          schema: { $ref: "#/components/schemas/StellarAccount" }
+      responses:
+        "200":
+          description: A challenge transaction, valid for a few minutes.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [transaction, network_passphrase]
+                properties:
+                  transaction: { type: string, description: Base64 transaction envelope to sign }
+                  network_passphrase: { type: string }
+                  network: { $ref: "#/components/schemas/Network" }
+        "400": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [Accounts]
+      operationId: postStellarChallenge
+      summary: Trade a signed challenge for a sign-in token
+      description: A token lasts 1 hour. Each signed challenge buys one token.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [transaction]
+              properties:
+                transaction: { type: string, maxLength: 8192 }
+      responses:
+        "200":
+          description: A sign-in token.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token]
+                properties:
+                  token: { type: string }
+                  network: { $ref: "#/components/schemas/Network" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/me:
+    get:
+      tags: [Accounts]
+      operationId: getMe
+      summary: The signed-in person, their sign-in methods and organization
+      responses:
+        "200": { $ref: "#/components/responses/Me" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /v1/me/sign-in-methods:
+    post:
+      tags: [Accounts]
+      operationId: linkSignInMethod
+      summary: Link the other sign-in method (Privy or Stellar) to this account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string, maxLength: 8192, description: A token from the other sign-in method }
+      responses:
+        "200": { $ref: "#/components/responses/Me" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /v1/organization:
+    patch:
+      tags: [Accounts]
+      operationId: renameOrganization
+      summary: Rename the organization
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              additionalProperties: false
+              properties:
+                name: { type: string, minLength: 1, maxLength: 100 }
+      responses:
+        "200": { $ref: "#/components/responses/Me" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /v1/api-keys:
+    get:
+      tags: [API keys]
+      operationId: listApiKeys
+      summary: The organization's API keys, revoked ones included
+      responses:
+        "200":
+          description: Keys, newest first. Secrets are never shown again.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/ApiKey" } }
+                  network: { $ref: "#/components/schemas/Network" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [API keys]
+      operationId: createApiKey
+      summary: Create an API key
+      description: The secret (`pl_test_...`) is in this response only. At most 20 active keys per organization.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              additionalProperties: false
+              properties:
+                name: { type: string, minLength: 1, maxLength: 60 }
+      responses:
+        "201":
+          description: The new key and its secret.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiKey"
+                  - type: object
+                    required: [secret]
+                    properties:
+                      secret: { type: string, pattern: "^pl_test_" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /v1/api-keys/{id}:
+    delete:
+      tags: [API keys]
+      operationId: revokeApiKey
+      summary: Revoke an API key
+      description: Takes effect on the next request made with it.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The revoked key.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiKey" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/banks:
+    get:
+      tags: [Payouts, Agents]
+      operationId: listBanks
+      summary: Nigerian banks and their codes
+      security: []
+      responses:
+        "200":
+          description: Every bank the sandbox bank rail knows.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Bank" } }
+                  network: { $ref: "#/components/schemas/Network" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /v1/bank-accounts/resolve:
+    post:
+      tags: [Payouts]
+      operationId: resolveBankAccount
+      summary: The account holder's name, from the bank
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BankAccountInput" }
+      responses:
+        "200": { $ref: "#/components/responses/ResolvedAccount" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /v1/quotes:
+    post:
+      tags: [Payouts]
+      operationId: createQuote
+      summary: A firm price for paying a naira amount to a bank account
+      description: Moves no money. Holds for 5 minutes. Compare `bank.account_name` with who you mean to pay.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/BankAccountInput"
+                - type: object
+                  required: [amount_ngn]
+                  properties:
+                    amount_ngn: { $ref: "#/components/schemas/AmountNgn" }
+      responses:
+        "201":
+          description: The quote.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Quote" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /v1/quotes/{id}:
+    get:
+      tags: [Payouts]
+      operationId: getQuote
+      summary: One quote
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The quote.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Quote" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/payouts:
+    post:
+      tags: [Payouts]
+      operationId: createPayout
+      summary: Create a payout from a quote
+      description: |
+        `reference` is the idempotency key: the same organization and reference
+        always return the same payout (200), and a different request with a
+        used reference is `reference_used`. Fund it by sending exactly
+        `funding.amount` USDC to `funding.deposit_address` before
+        `funding.funds_deadline`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [quote_id, reference]
+              additionalProperties: false
+              properties:
+                quote_id: { type: string }
+                reference: { $ref: "#/components/schemas/Reference" }
+                funding_mode: { type: string, enum: [deposit] }
+                refund_to: { $ref: "#/components/schemas/StellarAccount" }
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Payout" }
+        "200":
+          description: A repeat of the same request; the same payout.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Payout" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "410": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    get:
+      tags: [Payouts]
+      operationId: listPayouts
+      summary: The organization's payouts, newest first
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: "#/components/schemas/PayoutStatus" }
+        - name: cursor
+          in: query
+          description: The `next_cursor` of the previous page.
+          schema: { type: string, pattern: "^po_[0-9A-HJKMNP-TV-Z]{26}$" }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+      responses:
+        "200":
+          description: One page.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, next_cursor]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Payout" } }
+                  next_cursor: { type: [string, "null"] }
+                  network: { $ref: "#/components/schemas/Network" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/payouts/{id}:
+    get:
+      tags: [Payouts]
+      operationId: getPayout
+      summary: One payout, read fresh from the anchor until it is final
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The payout.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Payout" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/payouts.csv:
+    get:
+      tags: [Payouts]
+      operationId: exportPayouts
+      summary: CSV export for accountants
+      description: Whole UTC days, `to` inclusive, default the last 31 days, at most 366 days. Fields a spreadsheet would read as a formula are prefixed with `'`.
+      parameters:
+        - name: from
+          in: query
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          schema: { type: string, format: date }
+      responses:
+        "200":
+          description: One row per payout.
+          content:
+            text/csv:
+              schema: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/receipts/{id}:
+    get:
+      tags: [Payouts]
+      operationId: getReceipt
+      summary: A payout's rate receipt with its on-chain proof
+      description: |
+        `id` is the payout id. `on_chain` is the same receipt read live from the
+        `payline_registry` contract, with every field that disagrees with our
+        record listed in `mismatches`. Anyone can repeat the read: call the
+        contract's `receipt` function with `on_chain.call`.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The receipt.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Receipt" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/webhook-endpoints:
+    post:
+      tags: [Webhooks]
+      operationId: createWebhookEndpoint
+      summary: Register a webhook URL
+      description: Dashboard sessions only (API keys get 403). At most 10 active endpoints. The signing secret is in this response only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              additionalProperties: false
+              properties:
+                url: { type: string, format: uri, minLength: 8, maxLength: 2048, description: https, on a public host }
+                events:
+                  type: array
+                  minItems: 1
+                  items: { $ref: "#/components/schemas/WebhookEvent" }
+                  description: Default all events.
+      responses:
+        "201":
+          description: The endpoint and its secret.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/WebhookEndpoint"
+                  - type: object
+                    required: [secret]
+                    properties:
+                      secret: { type: string, pattern: "^whsec_" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    get:
+      tags: [Webhooks]
+      operationId: listWebhookEndpoints
+      summary: The organization's webhook endpoints
+      responses:
+        "200":
+          description: Active endpoints.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/WebhookEndpoint" } }
+                  network: { $ref: "#/components/schemas/Network" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /v1/webhook-endpoints/{id}:
+    delete:
+      tags: [Webhooks]
+      operationId: disableWebhookEndpoint
+      summary: Disable an endpoint and cancel its pending deliveries
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The disabled endpoint.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebhookEndpoint" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/webhook-endpoints/{id}/deliveries:
+    get:
+      tags: [Webhooks]
+      operationId: listWebhookDeliveries
+      summary: Recent deliveries to one endpoint
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Deliveries, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/WebhookDelivery" } }
+                  network: { $ref: "#/components/schemas/Network" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/public/bank-accounts/resolve:
+    post:
+      tags: [Agents]
+      operationId: resolveBankAccountPublic
+      summary: Keyless name check (10 a minute per caller)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BankAccountInput" }
+      responses:
+        "200": { $ref: "#/components/responses/ResolvedAccount" }
+        "400": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /v1/public/price:
+    get:
+      tags: [Agents]
+      operationId: getIndicativePrice
+      summary: Indicative price for a naira amount (30 a minute per caller)
+      description: From the anchor's SEP-38 `GET /price`. Creates no quote; the firm price comes in the 402 from `POST /v1/x402/payouts`.
+      security: []
+      parameters:
+        - name: amount_ngn
+          in: query
+          required: true
+          schema: { $ref: "#/components/schemas/AmountNgn" }
+      responses:
+        "200":
+          description: The price.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [amount_ngn, pay_usdc, fee_usdc, total_usdc, indicative, note]
+                properties:
+                  amount_ngn: { $ref: "#/components/schemas/Ngn" }
+                  pay_usdc: { $ref: "#/components/schemas/Usdc" }
+                  fee_usdc: { $ref: "#/components/schemas/Usdc" }
+                  total_usdc: { $ref: "#/components/schemas/Usdc" }
+                  indicative: { type: boolean, const: true }
+                  note: { type: string }
+                  network: { $ref: "#/components/schemas/Network" }
+        "400": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /v1/x402/payouts:
+    post:
+      tags: [Agents]
+      operationId: createX402Payout
+      summary: Pay a bank account in naira with the agent's own USDC over x402
+      description: |
+        Without a payment header: `402` with x402 v2 requirements (also in the
+        `PAYMENT-REQUIRED` header), the firm quote and the payout. Sign the USDC
+        transfer and repeat the same request with `PAYMENT-SIGNATURE`
+        (`X-PAYMENT` for v1 clients): `200` once settled, `202` while a
+        settlement is in flight. Limits (per payout and per 24 hours, for the
+        paying wallet, the refund wallet and the bank account) are enforced in
+        code. 30 creations a minute per caller.
+      security: []
+      parameters:
+        - name: PAYMENT-SIGNATURE
+          in: header
+          schema: { type: string }
+          description: The signed x402 v2 payment payload, base64.
+        - name: X-PAYMENT
+          in: header
+          schema: { type: string }
+          description: The same, for x402 v1 clients.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/BankAccountInput"
+                - type: object
+                  required: [amount_ngn, reference, refund_to]
+                  properties:
+                    amount_ngn: { $ref: "#/components/schemas/AmountNgn" }
+                    reference: { $ref: "#/components/schemas/Reference" }
+                    refund_to: { $ref: "#/components/schemas/StellarAccount" }
+      responses:
+        "200":
+          description: Settled. The `PAYMENT-RESPONSE` header carries the settlement.
+          headers:
+            PAYMENT-RESPONSE: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Payout" }
+        "202":
+          description: A settlement for this payout is in flight; read it again shortly.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Payout" }
+        "402":
+          description: Payment required.
+          headers:
+            PAYMENT-REQUIRED: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PaymentRequired" }
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /v1/x402/payouts/{id}:
+    get:
+      tags: [Agents]
+      operationId: getX402Payout
+      summary: An x402 payout, public by id (120 reads a minute per caller)
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The payout.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Payout" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
+  /v1/x402/payouts/{id}/receipt:
+    get:
+      tags: [Agents]
+      operationId: getX402Receipt
+      summary: An x402 payout's receipt with its on-chain proof
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The receipt.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Receipt" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      description: An API key (`pl_test_...`), a Privy access token, or a Stellar sign-in token. Account, key and webhook routes take only the last two.
+
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+
+  responses:
+    Error:
+      description: An error the caller can act on.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Me:
+      description: The signed-in person.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Me" }
+    ResolvedAccount:
+      description: The account holder's name. The number is masked.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [bank_code, bank_name, account_number, account_name]
+            properties:
+              bank_code: { type: string }
+              bank_name: { type: string }
+              account_number: { type: string, examples: ["******6789"] }
+              account_name: { type: string }
+              network: { $ref: "#/components/schemas/Network" }
+
+  schemas:
+    Network:
+      type: string
+      const: stellar:testnet
+    Usdc:
+      type: string
+      pattern: "^[0-9]+\\.[0-9]{7}$"
+      examples: ["31.7984111"]
+    Ngn:
+      type: string
+      pattern: "^[0-9]+\\.[0-9]{2}$"
+      examples: ["50000.00"]
+    Rate:
+      type: string
+      pattern: "^[0-9]+\\.[0-9]{7}$"
+      description: Naira per US dollar.
+    AmountNgn:
+      type: string
+      pattern: "^[0-9]{1,10}(\\.[0-9]{1,2})?$"
+      description: Naira, up to 2 decimals.
+      examples: ["50000"]
+    Reference:
+      type: string
+      pattern: "^[A-Za-z0-9_.:-]{1,64}$"
+    StellarAccount:
+      type: string
+      pattern: "^G[A-Z2-7]{55}$"
+    Settlement:
+      type: string
+      const: Live Stellar Testnet settlement · sandbox bank payout
+
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          enum:
+            - invalid_request
+            - unauthorized
+            - invalid_key
+            - forbidden
+            - not_found
+            - quote_expired
+            - identity_in_use
+            - identity_conflict
+            - quote_used
+            - reference_used
+            - account_not_found
+            - invalid_amount
+            - over_payment_limit
+            - over_daily_limit
+            - payer_busy
+            - too_many_keys
+            - too_many_endpoints
+            - rate_limited
+            - upstream_error
+            - bank_unavailable
+            - anchor_unavailable
+            - sign_in_unavailable
+            - internal
+        message: { type: string }
+        network: { $ref: "#/components/schemas/Network" }
+
+    Me:
+      type: object
+      required: [id, created_at, sign_in_methods, organization]
+      properties:
+        id: { type: string }
+        created_at: { type: string, format: date-time }
+        sign_in_methods:
+          type: array
+          items:
+            type: object
+            required: [provider, subject, linked_at]
+            properties:
+              provider: { type: string, enum: [privy, stellar] }
+              subject: { type: string }
+              linked_at: { type: string, format: date-time }
+        organization:
+          type: object
+          required: [id, name, role]
+          properties:
+            id: { type: string }
+            name: { type: string }
+            role: { type: string, enum: [owner] }
+        network: { $ref: "#/components/schemas/Network" }
+
+    ApiKey:
+      type: object
+      required: [id, name, hint, created_at, last_used_at, revoked_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        hint: { type: string, description: The last characters of the secret }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: [string, "null"], format: date-time }
+        revoked_at: { type: [string, "null"], format: date-time }
+        network: { $ref: "#/components/schemas/Network" }
+
+    Bank:
+      type: object
+      required: [code, name]
+      properties:
+        code: { type: string }
+        name: { type: string }
+
+    BankAccountInput:
+      type: object
+      required: [bank_code, account_number]
+      properties:
+        bank_code: { type: string, pattern: "^[0-9]{3,6}$" }
+        account_number: { type: string, pattern: "^[0-9]{10}$", description: 10-digit NUBAN }
+
+    MaskedBank:
+      type: object
+      required: [code, name, account_number, account_name]
+      properties:
+        code: { type: string }
+        name: { type: string }
+        account_number: { type: string, examples: ["******6789"] }
+        account_name: { type: string, description: From the bank, before any money moves }
+
+    Quote:
+      type: object
+      required: [id, amount_ngn, pay_usdc, fee_usdc, total_usdc, executed_rate, reference_rate, reference_date, gap_bps, bank, expires_at, created_at]
+      properties:
+        id: { type: string }
+        amount_ngn: { $ref: "#/components/schemas/Ngn" }
+        pay_usdc: { $ref: "#/components/schemas/Usdc" }
+        fee_usdc: { $ref: "#/components/schemas/Usdc" }
+        total_usdc: { $ref: "#/components/schemas/Usdc" }
+        executed_rate: { $ref: "#/components/schemas/Rate" }
+        reference_rate: { $ref: "#/components/schemas/Rate" }
+        reference_date: { type: string, format: date }
+        gap_bps: { type: integer, description: "(reference - executed) / reference * 10000; positive means fewer naira than the CBN rate" }
+        bank: { $ref: "#/components/schemas/MaskedBank" }
+        expires_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        network: { $ref: "#/components/schemas/Network" }
+
+    PayoutStatus:
+      type: string
+      enum: [awaiting_funds, funded, settled, paying_bank, paid, expired, refunding, refunded, needs_support]
+
+    OnChainLink:
+      type: object
+      required: [contract_id, tx, url]
+      properties:
+        contract_id: { type: string }
+        tx: { type: string }
+        url: { type: string, format: uri }
+
+    Payout:
+      type: object
+      required: [id, status, quote_id, reference, amount_ngn, total_usdc, funding, refund_to, stellar_tx, receipt, refund_tx, bank_reference, bank_transfer_id, failure, x402, settlement, created_at, updated_at]
+      properties:
+        id: { type: string }
+        status: { $ref: "#/components/schemas/PayoutStatus" }
+        quote_id: { type: string }
+        reference: { type: string }
+        amount_ngn: { $ref: "#/components/schemas/Ngn" }
+        total_usdc: { $ref: "#/components/schemas/Usdc" }
+        funding:
+          type: object
+          required: [mode, deposit_address, asset, amount, funds_deadline]
+          properties:
+            mode: { type: string, enum: [deposit] }
+            deposit_address: { type: string, description: The payout's own muxed address (M...) }
+            asset: { type: string, const: USDC }
+            amount: { $ref: "#/components/schemas/Usdc" }
+            funds_deadline: { type: string, format: date-time }
+        refund_to: { type: [string, "null"] }
+        stellar_tx: { type: [string, "null"] }
+        receipt:
+          oneOf:
+            - $ref: "#/components/schemas/OnChainLink"
+            - type: "null"
+        refund_tx: { type: [string, "null"] }
+        bank_reference: { type: [string, "null"] }
+        bank_transfer_id: { type: [string, "null"] }
+        failure: { type: [string, "null"] }
+        x402:
+          oneOf:
+            - type: object
+              required: [state, payer, transaction]
+              properties:
+                state: { type: string, enum: [settling, settled, unknown] }
+                payer: { type: [string, "null"] }
+                transaction: { type: [string, "null"] }
+            - type: "null"
+        settlement: { $ref: "#/components/schemas/Settlement" }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        network: { $ref: "#/components/schemas/Network" }
+
+    Receipt:
+      type: object
+      required: [payout_id, status, reference, amount_ngn, pay_usdc, fee_usdc, total_usdc, executed_rate, reference_rate, reference_date, reference_source, gap_bps, gap, bank, bank_reference, stellar_tx, receipt, refund_tx, settlement, on_chain]
+      properties:
+        payout_id: { type: string }
+        status: { $ref: "#/components/schemas/PayoutStatus" }
+        reference: { type: string }
+        amount_ngn: { $ref: "#/components/schemas/Ngn" }
+        pay_usdc: { $ref: "#/components/schemas/Usdc" }
+        fee_usdc: { $ref: "#/components/schemas/Usdc" }
+        total_usdc: { $ref: "#/components/schemas/Usdc" }
+        executed_rate: { $ref: "#/components/schemas/Rate" }
+        reference_rate: { $ref: "#/components/schemas/Rate" }
+        reference_date: { type: string, format: date }
+        reference_source: { type: string, format: uri }
+        gap_bps: { type: integer }
+        gap: { type: string, examples: ["You received 1% fewer naira than the CBN rate"] }
+        bank: { $ref: "#/components/schemas/MaskedBank" }
+        bank_reference: { type: [string, "null"] }
+        stellar_tx: { type: [string, "null"] }
+        receipt:
+          oneOf:
+            - $ref: "#/components/schemas/OnChainLink"
+            - type: "null"
+        refund_tx: { type: [string, "null"] }
+        settlement: { $ref: "#/components/schemas/Settlement" }
+        on_chain: { $ref: "#/components/schemas/OnChainProof" }
+        network: { $ref: "#/components/schemas/Network" }
+
+    OnChainProof:
+      type: object
+      required: [contract_id, payout_id, call, checked_at, state, receipt, mismatches]
+      properties:
+        contract_id: { type: string }
+        payout_id: { type: [string, "null"], description: The on-chain payout id (the muxed id of the deposit address) }
+        call: { type: [string, "null"], examples: ["receipt(Payout(1001))"] }
+        checked_at: { type: string, format: date-time }
+        state:
+          type: string
+          enum: [verified, mismatch, not_written, unavailable]
+          description: "verified: every compared field equals the contract's; mismatch: see `mismatches`; not_written: no receipt yet; unavailable: Stellar RPC could not be read"
+        receipt:
+          oneOf:
+            - type: object
+              required: [amount_ngn, pay_usdc, fee_usdc, executed_rate, reference_rate, reference_date, gap_bps, status, bank_reference, refund_tx, ledger]
+              properties:
+                amount_ngn: { $ref: "#/components/schemas/Ngn" }
+                pay_usdc: { $ref: "#/components/schemas/Usdc" }
+                fee_usdc: { $ref: "#/components/schemas/Usdc" }
+                executed_rate: { $ref: "#/components/schemas/Rate" }
+                reference_rate: { $ref: "#/components/schemas/Rate" }
+                reference_date: { type: string, format: date }
+                gap_bps: { type: integer }
+                status: { type: string, enum: [settled, paid, refunded] }
+                bank_reference: { type: [string, "null"] }
+                refund_tx: { type: [string, "null"] }
+                ledger: { type: integer }
+            - type: "null"
+        mismatches:
+          type: array
+          items: { type: string, enum: [amount_ngn, pay_usdc, fee_usdc, executed_rate, reference_rate, reference_date, gap_bps, quote_id] }
+        message: { type: string }
+
+    PaymentRequired:
+      type: object
+      description: x402 v2 payment requirements, plus the quote and the payout.
+      required: [x402Version, accepts, quote, payout]
+      properties:
+        x402Version: { type: integer, const: 2 }
+        error: { type: string }
+        resource: { type: object }
+        accepts:
+          type: array
+          items:
+            type: object
+            required: [scheme, network, asset, amount, payTo, maxTimeoutSeconds]
+            properties:
+              scheme: { type: string, const: exact }
+              network: { type: string, const: stellar:testnet }
+              asset: { type: string, description: The USDC contract }
+              amount: { type: string, description: The quote's total in 7-decimal units }
+              payTo: { type: string, description: The anchor account }
+              maxTimeoutSeconds: { type: integer }
+              extra: { type: object }
+        quote: { $ref: "#/components/schemas/Quote" }
+        payout: { $ref: "#/components/schemas/Payout" }
+        network: { $ref: "#/components/schemas/Network" }
+
+    WebhookEvent:
+      type: string
+      enum: [payout.settled, payout.paid, payout.refunded, payout.expired, payout.needs_support, payroll_run.settled]
+
+    WebhookEndpoint:
+      type: object
+      required: [id, url, events, created_at, disabled_at]
+      properties:
+        id: { type: string }
+        url: { type: string, format: uri }
+        events: { type: array, items: { $ref: "#/components/schemas/WebhookEvent" } }
+        created_at: { type: string, format: date-time }
+        disabled_at: { type: [string, "null"], format: date-time }
+        network: { $ref: "#/components/schemas/Network" }
+
+    WebhookDelivery:
+      type: object
+      required: [id, event_id, event_type, status, attempts, next_attempt_at, last_status, last_error, delivered_at, created_at]
+      properties:
+        id: { type: string }
+        event_id: { type: string }
+        event_type: { $ref: "#/components/schemas/WebhookEvent" }
+        status: { type: string, enum: [pending, delivered, failed, cancelled] }
+        attempts: { type: integer }
+        next_attempt_at: { type: [string, "null"], format: date-time }
+        last_status: { type: [integer, "null"] }
+        last_error: { type: [string, "null"] }
+        delivered_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+
+webhooks:
+  payoutEvent:
+    post:
+      summary: A payout event, signed with the endpoint secret
+      description: |
+        Headers: `Payline-Signature: t=<unix>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">`,
+        `Payline-Event-Id`, `Payline-Event-Type`. Reject signatures older than 5
+        minutes. Any 2xx within 10 seconds acknowledges; anything else is
+        retried with backoff for 24 hours. Events for one payout arrive in order.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, type, created_at, sequence, network, data]
+              properties:
+                id: { type: string }
+                type: { $ref: "#/components/schemas/WebhookEvent" }
+                created_at: { type: string, format: date-time }
+                sequence: { type: integer }
+                network: { $ref: "#/components/schemas/Network" }
+                data:
+                  type: object
+                  required: [payout]
+                  properties:
+                    payout: { $ref: "#/components/schemas/Payout" }
+      responses:
+        "200":
+          description: Any 2xx acknowledges.

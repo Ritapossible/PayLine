@@ -140,6 +140,8 @@ Full Orbit asks for something built with what Stellar shipped in 2026: post-quan
 - **Secrets are derived, not stored:** `whsec_` + HMAC(`API_WEBHOOK_SECRET`, endpoint id), shown once. Rotating `API_WEBHOOK_SECRET` rotates every endpoint's secret.
 - **Deliveries are queued in the event's own transaction** (outbox), and only for endpoints that existed then. Ordered per endpoint and payout: a later event waits until the earlier one is delivered or failed. Backoff 30 s doubling to 1 h, for 24 hours; timeout 10 s.
 - **SSRF guard:** https and public hosts only; every send resolves through a lookup that refuses private, loopback, link-local and IPv4-mapped addresses; redirects are not followed. `API_WEBHOOK_ALLOW_PRIVATE=true` is for local tests only.
+- **Receipt proof (decided 16 Dec):** receipts carry `on_chain`, the contract's own receipt read by simulating `receipt(Payout(id))` (all-zero source account, nothing signed), compared field by field with our record: `verified`, `mismatch`, `not_written` or `unavailable`. The bank account is an HMAC on-chain and is not compared. Paid and refunded reads are cached 6 hours, open ones 15 seconds. An RPC outage never hides a receipt.
+- **openapi.yaml is checked in CI (16 Dec):** a test holds it against the routes the server registers (both ways), checks that GET routes marked `security: []` are exactly the ones that answer without sign-in, and that error codes, payout statuses and webhook events match the code. The sandbox cannot reach Soroban RPC, so the live read is untested here; unit tests decode a real `Receipt` ScVal.
 - **Race fixed 16 Dec:** two identical `POST /v1/payouts` at once could answer `quote_used` to the second; it now gets the same payout.
 
 ### Sign-in (decided 15 Dec)

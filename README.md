@@ -22,7 +22,7 @@ Four ways in, one payout engine:
 | Surface | For |
 |---|---|
 | Dashboard | Businesses and individuals: single payouts and payroll |
-| REST API, webhooks, TypeScript SDK | Developers adding naira payouts to their own apps ([`API.md`](API.md)) |
+| REST API, webhooks, TypeScript SDK | Developers adding naira payouts to their own apps ([`API.md`](API.md), [`openapi.yaml`](openapi.yaml)) |
 | x402 endpoint | AI agents paying with their own USDC, no account needed |
 | MCP server | AI assistants such as Claude and ChatGPT |
 

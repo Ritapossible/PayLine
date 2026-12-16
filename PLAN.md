@@ -60,13 +60,13 @@ Consequences for the contract:
 
 ### Step 3: Payout API (20-21 Dec), Must
 - [x] `services/api` (Fastify + Postgres): banks, resolve, quotes, payouts, list, CSV (done 15 Dec; `pnpm smoke:payouts` passes live: [deposit](https://stellar.expert/explorer/testnet/tx/81e9c3cd5ace446d002b9cba87767a52a40f67c2aa3b69f895a4d62d59e1387e), [receipt](https://stellar.expert/explorer/testnet/tx/28df3a8cc2302783297c201ddd8cdacfaae194184399752c96ce883b1d0466dc), [refund](https://stellar.expert/explorer/testnet/tx/a890ead90d8cfd1b5af46c545dbfc597ade26f2631be9b7a2b2a7b75ea7f2dd8))
-- [ ] Receipts endpoint with the on-chain proof (agents' `GET /v1/x402/payouts/{id}/receipt` done 16 Dec; the keyed `/v1/receipts/{id}` is left)
+- [x] Receipts endpoint with the on-chain proof (16 Dec): `GET /v1/receipts/{id}` and the agents' receipt read the contract's `receipt(Payout(id))` and say whether it matches our record
 - [x] Sign-in: Privy (email or Google) for people new to crypto and Stellar SEP-10, linked to one account; organizations (done 15 Dec, `pnpm smoke:api` passes live)
 - [x] Self-serve API keys (hashed at rest, `pl_test_` prefix, shown once, revocable) (done 15 Dec)
 - [x] Idempotent `reference`, also across a crash between the anchor and our database (done 15 Dec)
 - [x] Payout statuses from `API.md`, synced from the anchor, with an event outbox for webhooks (done 15 Dec)
 - [x] Signed webhooks with retries (16 Dec): endpoints from the dashboard sign-in, derived secrets, ordered per payout, backoff for 24 hours, SSRF guard
-- [ ] `openapi.yaml` kept in sync and checked in CI
+- [x] `openapi.yaml` kept in sync and checked in CI (16 Dec): a test holds it against the registered routes, the keyless routes and the code's enums
 
 ### Scope freeze (22 Dec)
 No new features after this point. Only the items in this plan and fixes.

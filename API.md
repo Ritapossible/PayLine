@@ -104,7 +104,7 @@ A person or agent registered to an employer. The payee's owner sets the split an
 | `POST /v1/payroll-runs/{id}/submit` | Signs and settles (balance mode) |
 | `GET /v1/payroll-runs/{id}` | Run status with every payout |
 | `GET /v1/payees`, `POST /v1/payees/invite` | Read payees, invite one (the payee accepts in the app) |
-| `GET /v1/receipts/{id}` | Receipt with on-chain proof (planned; agents already have `GET /v1/x402/payouts/{id}/receipt`) |
+| `GET /v1/receipts/{id}` | A payout's rate receipt with its on-chain proof (`id` is the payout id; see Receipts below) |
 | `POST /v1/webhook-endpoints` | `{ url, events? }` to an endpoint and its signing secret, shown once (dashboard sign-in only) |
 | `GET /v1/webhook-endpoints`, `DELETE /v1/webhook-endpoints/{id}` | List endpoints; disable one (its pending deliveries are cancelled) |
 | `GET /v1/webhook-endpoints/{id}/deliveries` | Recent deliveries: status, attempts, last HTTP status or error, next attempt |
@@ -138,6 +138,26 @@ Keys are self-serve in the dashboard (Settings, Developers). `pl_test_` keys onl
 | `GET /v1/api-keys`, `POST /v1/api-keys`, `DELETE /v1/api-keys/{id}` | List, create (`{ name }`, secret returned once), revoke |
 
 Dashboard calls send `Authorization: Bearer <Privy access token or Stellar sign-in token>`. Account and key routes refuse API keys (`403 forbidden`).
+
+## Receipts
+
+`GET /v1/receipts/{id}` (and `GET /v1/x402/payouts/{id}/receipt` for agents) returns the payout's rate receipt: amounts, the executed rate, the CBN rate with its date and source, `gap_bps` with a plain sentence, the fee on its own line, the masked bank account and the bank reference. `on_chain` is the same receipt read live from the `payline_registry` contract:
+
+```json
+"on_chain": {
+  "contract_id": "CBNM2GO7...",
+  "payout_id": "1001",
+  "call": "receipt(Payout(1001))",
+  "checked_at": "2026-12-16T10:02:00Z",
+  "state": "verified",
+  "receipt": { "amount_ngn": "50000.00", "pay_usdc": "36.1516854", "fee_usdc": "0.1807585", "executed_rate": "1383.0613830", "reference_rate": "1397.0317000", "reference_date": "2026-12-14", "gap_bps": 100, "status": "paid", "bank_reference": "API-TRANSFER-...", "refund_tx": null, "ledger": 812345 },
+  "mismatches": []
+}
+```
+
+- `state` is `verified` when the naira amount, USDC paid, fee, both rates, the reference date, the gap and the anchor's quote id all equal the contract's; `mismatch` lists the fields that differ; `not_written` before the settler writes the receipt; `unavailable` when Stellar RPC cannot be read (the receipt itself is still returned).
+- `payout_id` is the on-chain id: the muxed id of the payout's deposit address. Anyone can repeat the read by simulating `receipt(Payout(id))` on the contract, with no account and no key.
+- The bank account is an HMAC on-chain, so it is not compared.
 
 ## Idempotency, errors and limits
 
@@ -196,4 +216,4 @@ API errors come back as tool errors with the same `{ code, message }`. Limits ar
 
 ## TypeScript SDK
 
-`@payline/sdk`: typed client for the REST API and a `verifyWebhook()` helper. Types come from the OpenAPI document (`openapi.yaml`), which is the source of truth for the API.
+`@payline/sdk`: typed client for the REST API and a `verifyWebhook()` helper. Types come from the OpenAPI document ([`openapi.yaml`](openapi.yaml)), which is the source of truth for the API. A test in `services/api` checks in CI that every route the server registers is in `openapi.yaml` and the other way round, that the keyless routes are the ones marked `security: []`, and that error codes, payout statuses and webhook events match the code.
