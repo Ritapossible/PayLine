@@ -331,6 +331,7 @@ describe("payroll status rules", () => {
   it("names on-chain failures", () => {
     expect(failureCode(7)).toBe("destination_changed");
     expect(failureCode(11)).toBe("already_paid");
+    expect(failureCode(19)).toBe("treasury_short");
     expect(failureCode(null)).toBe("rejected");
     expect(failureCode(2)).toBe("contract_error_2");
   });

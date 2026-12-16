@@ -6,10 +6,12 @@ import { NGN_DECIMALS, USDC_DECIMALS, formatUnits, parseUsdc } from "@payline/sh
 import type { Authenticator } from "./auth.js";
 import { ApiError } from "./errors.js";
 import type { BankAccount, PayeeView, PayrollRun, PayrollService, PreparedTx } from "./payroll.js";
+import type { RateLimiter } from "./rate-limit.js";
 
 export interface PayrollRoutesOptions {
   readonly auth: Authenticator;
   readonly payroll: PayrollService;
+  readonly limiter: RateLimiter;
 }
 
 const usdc = (units: bigint) => formatUnits(units, USDC_DECIMALS, USDC_DECIMALS);
@@ -197,7 +199,7 @@ export function registerPayrollRoutes(app: FastifyInstance, o: PayrollRoutesOpti
       },
     },
     async (request, reply) => {
-      await session(request.headers.authorization);
+      o.limiter.hit("lookup", (await session(request.headers.authorization)).organizationId);
       const b = await o.payroll.registerBankAccount({ bankCode: request.body.bank_code, accountNumber: request.body.account_number });
       return reply.status(201).send(bankAccountBody(b));
     },
@@ -231,8 +233,10 @@ export function registerPayrollRoutes(app: FastifyInstance, o: PayrollRoutesOpti
       },
     },
     async (request, reply) => {
+      const who = await session(request.headers.authorization);
+      o.limiter.hit("payroll_preview", who.organizationId);
       const run = await o.payroll.preview(
-        await session(request.headers.authorization),
+        who,
         request.body.lines.map((l) => ({ payeeId: l.payee_id, grossUsdc: parseUsdc(l.gross_usdc) })),
       );
       return reply.status(201).send(runBody(run, passphrase));

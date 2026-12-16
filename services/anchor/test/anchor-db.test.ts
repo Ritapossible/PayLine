@@ -6,7 +6,7 @@ import type { Bank, BankRail, ResolvedAccount, TransferResult } from "@payline/b
 import { parseNgn, parseUnits, type ReferenceRate } from "@payline/shared";
 import { loadEnvFile } from "../src/config.js";
 import { createDb, migrate, type Db } from "../src/db/index.js";
-import { applyPayment, decide, type IncomingPayment } from "../src/deposits.js";
+import { applyPayment, decide, initDepositCursor, type IncomingPayment } from "../src/deposits.js";
 import { QuoteError, QuoteService } from "../src/quotes.js";
 import { TransitionError, armPayout, disarmPayout, getPayout, nameTransaction, transition, type PayoutRow } from "../src/store.js";
 
@@ -151,6 +151,20 @@ describe.skipIf(!url)("anchor with Postgres", () => {
     expect(funded?.depositFrom).toBe(payer);
     const { rows } = await db.query("select paging_token from cursors where name = 'c'");
     expect(rows[0]).toEqual({ paging_token: "100" });
+  });
+
+  it("sets the deposit cursor once, after the latest payment, and refuses to guess once payouts exist", async () => {
+    let latest = "500";
+    const horizon = {
+      payments: () => ({ forAccount: () => ({ order: () => ({ limit: () => ({ call: () => Promise.resolve({ records: [{ paging_token: latest }] }) }) }) }) }),
+    } as unknown as Parameters<typeof initDepositCursor>[0]["horizon"];
+    const o = { db, horizon, anchorAccount: "GANCHOR", cursorName: "w" };
+    expect(await initDepositCursor(o)).toBe("500");
+    latest = "900";
+    expect(await initDepositCursor(o)).toBe("500"); // kept, never moved past unread payments
+
+    await newPayout();
+    await expect(initDepositCursor({ ...o, cursorName: "fresh" })).rejects.toThrow(/payouts exist/);
   });
 
   it("marks wrong amounts, late deposits and second deposits for refund", async () => {

@@ -58,6 +58,16 @@ export async function createRuntime(config: AnchorConfig, log: (message: string)
   if (mismatch.length) throw new Error(`refusing to start: ${mismatch.join("; ")}`);
 
   const rail = new NombaRail(config.nomba ? { credentials: config.nomba } : {});
+  // Sandbox only: applies only while the rail cannot check status (no Nomba account). See sandbox.ts.
+  const assumeMs = config.sandboxAssumePaidAfterSeconds * 1000;
+  const sandboxAssume = assumeMs > 0 && !rail.canQueryStatus ? { sandboxAssumePaidAfterMs: assumeMs } : {};
+  if (assumeMs > 0) {
+    log(
+      rail.canQueryStatus
+        ? "SANDBOX_ASSUME_PAID_AFTER_SECONDS is ignored: the bank rail reports real transfer status"
+        : `SANDBOX ONLY: transfers the bank accepted are treated as paid after ${config.sandboxAssumePaidAfterSeconds}s (bank reference sandbox-assumed-...)`,
+    );
+  }
   const rates = cachedRate(() => fetchCbnUsdRate(), 10 * 60_000);
   const quotes = new QuoteService({
     db,
@@ -80,6 +90,7 @@ export async function createRuntime(config: AnchorConfig, log: (message: string)
     usdc,
     senderName: "Payline",
     log,
+    ...sandboxAssume,
   });
   const payroll = new PayrollSettler({
     db,
@@ -91,6 +102,7 @@ export async function createRuntime(config: AnchorConfig, log: (message: string)
     usdc,
     senderName: "Payline",
     log,
+    ...sandboxAssume,
   });
   const horizon = new Horizon.Server(HORIZON_URL);
   const sep10 = new Sep10({

@@ -207,7 +207,7 @@ export class FakeRegistry implements Registry {
           if (usdcLeg > 0n) wallets.push([d.usdcWallet, usdcLeg]);
           writes.push({ runId, payeeId: leg.payee_id, status: nairaLegUsdc > 0n ? "Settled" : "Paid", nairaLeg: nairaLegUsdc, usdcLeg, feeUsdc: fee, ngnOut: leg.ngn_out, quoteId: leg.quote_id });
         }
-        if ((this.balances.get(t) ?? 0n) < gross + fees) throw new ContractRefused("HostError: the treasury balance is not sufficient", null);
+        if ((this.balances.get(t) ?? 0n) < gross + fees) throw new ContractRefused("HostError: Error(Contract, #19)", 19);
         if (dryRun) return gross + fees;
         this.runs.add(`${runId}:${chunk}`);
         this.balances.set(t, (this.balances.get(t) ?? 0n) - gross - fees);

@@ -207,7 +207,7 @@ export async function harness(options: { privy?: boolean; limits?: Partial<Recor
     payroll,
     // Tests share one app and one caller IP, so keyless limits are generous unless a test sets its own.
     ...(options.trustProxy ? { trustProxy: options.trustProxy } : {}),
-    limiter: new RateLimiter({ limits: options.limits ?? { resolve: 10_000, price: 10_000, x402: 10_000, read: 10_000 } }),
+    limiter: new RateLimiter({ limits: options.limits ?? { resolve: 10_000, price: 10_000, x402: 10_000, read: 10_000, quote: 10_000, lookup: 10_000, payroll_preview: 10_000 } }),
   });
 
   return {

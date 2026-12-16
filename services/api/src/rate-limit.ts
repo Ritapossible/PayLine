@@ -1,6 +1,9 @@
 import { ApiError } from "./errors.js";
 
-/** Requests per minute per caller IP, for the routes that need no key. */
+/**
+ * Requests per minute per caller: the IP for the routes that need no key, the
+ * organization for the routes that do (each of these calls the bank or the anchor).
+ */
 export const PUBLIC_LIMITS = {
   /** Account-name lookups: low, so an open lookup cannot be used to enumerate bank accounts. */
   resolve: 10,
@@ -10,14 +13,20 @@ export const PUBLIC_LIMITS = {
   x402: 30,
   /** Reading x402 payouts and receipts by id. */
   read: 120,
+  /** POST /v1/quotes, per organization: each is a firm quote with a bank name check. */
+  quote: 60,
+  /** POST /v1/bank-accounts/resolve and POST /v1/bank-accounts, per organization: bank name checks. */
+  lookup: 30,
+  /** POST /v1/payroll-runs, per organization: each preview asks for a firm quote per naira leg. */
+  payroll_preview: 10,
 } as const;
 
 export type LimitGroup = keyof typeof PUBLIC_LIMITS;
 
 /**
- * Fixed-window request counter, in memory, per caller IP and route group. It
- * protects the keyless routes from being used to enumerate bank accounts or
- * flood the anchor with quotes. Each API copy counts on its own, so the limit
+ * Fixed-window request counter, in memory, per caller and route group. It
+ * keeps the routes that call the bank or the anchor from being used to
+ * enumerate bank accounts or flood the anchor with quotes, with or without a key. Each API copy counts on its own, so the limit
  * is per copy; that is enough for abuse protection, which is all it is for.
  * Money limits are not here: they live in the database (see x402.ts).
  */

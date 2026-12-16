@@ -8,6 +8,7 @@ import type { ReceiptReader } from "./chain-receipts.js";
 import { ApiError } from "./errors.js";
 import { PAYOUT_STATUSES, type Actor, type PayoutService, type PayoutStatus } from "./payouts.js";
 import { receiptWithProof } from "./receipts.js";
+import type { RateLimiter } from "./rate-limit.js";
 
 export interface PayoutRoutesOptions {
   readonly auth: Authenticator;
@@ -17,6 +18,7 @@ export interface PayoutRoutesOptions {
   readonly contractId: string;
   /** Reads receipts from the contract for the on-chain proof. */
   readonly receipts: ReceiptReader;
+  readonly limiter: RateLimiter;
 }
 
 const usdc = (units: bigint) => formatUnits(units, USDC_DECIMALS, USDC_DECIMALS);
@@ -57,7 +59,8 @@ export function registerPayoutRoutes(app: FastifyInstance, o: PayoutRoutesOption
       },
     },
     async (request) => {
-      await principal(request.headers.authorization);
+      const who = await principal(request.headers.authorization);
+      o.limiter.hit("lookup", who.organizationId);
       const r = await o.banks.resolve(request.body.bank_code, request.body.account_number);
       return { bank_code: r.bankCode, bank_name: r.bankName, account_number: r.accountNumber, account_name: r.accountName };
     },
@@ -77,6 +80,7 @@ export function registerPayoutRoutes(app: FastifyInstance, o: PayoutRoutesOption
     },
     async (request, reply) => {
       const who = await principal(request.headers.authorization);
+      o.limiter.hit("quote", who.organizationId);
       const b = request.body;
       const quote = await o.payouts.createQuote(who.organizationId, { amountKobo: parseNgn(b.amount_ngn), bankCode: b.bank_code, accountNumber: b.account_number });
       return reply.status(201).send(quoteBody(quote));

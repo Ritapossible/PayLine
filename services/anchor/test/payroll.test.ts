@@ -31,7 +31,7 @@ const rate: ReferenceRate = {
 class Rail implements BankRail {
   readonly provider = "test";
   readonly canQueryStatus = false;
-  outcome: "succeed" | "refuse" = "succeed";
+  outcome: "succeed" | "refuse" | "pending" = "succeed";
   readonly sent: TransferRequest[] = [];
   listBanks(): Promise<readonly Bank[]> {
     return Promise.resolve([{ code: "058", name: "GTBank" }]);
@@ -42,6 +42,9 @@ class Rail implements BankRail {
   sendTransfer(request: TransferRequest): Promise<TransferResult> {
     this.sent.push(request);
     if (this.outcome === "refuse") return Promise.reject(new BankRailError("rejected", "account closed"));
+    if (this.outcome === "pending") {
+      return Promise.resolve({ provider: "test", reference: request.reference, providerId: `tr-${this.sent.length}`, state: "pending", providerStatus: "PENDING", amountKobo: request.amountKobo });
+    }
     return Promise.resolve({ provider: "test", reference: request.reference, providerId: `tr-${this.sent.length}`, state: "succeeded", providerStatus: "SUCCESS", amountKobo: request.amountKobo });
   }
   getTransfer(): Promise<TransferResult> {
@@ -192,8 +195,9 @@ describe.skipIf(!url)("payroll at the anchor", () => {
     expect(await legsOfRun(db, STRANGER, 42n)).toHaveLength(0);
   });
 
-  function settler(chain: FakeChain) {
+  function settler(chain: FakeChain, extra: { sandboxAssumePaidAfterMs?: number } = {}) {
     return new PayrollSettler({
+      ...extra,
       db,
       chain,
       rail,
@@ -232,6 +236,31 @@ describe.skipIf(!url)("payroll at the anchor", () => {
     expect(paid).toMatchObject({ status: "paid", usdcWallet: wallet, bankReference: "tr-1", receiptLedger: 1000 });
     expect(rail.sent[0]).toMatchObject({ reference: leg.id, amountKobo: 9_681_429n, accountNumber: "0123456789", accountName: "ADA OKAFOR" });
     expect(chain.ops.map((o) => o.call)).toEqual(["registry.mark_bank_paid"]);
+  });
+
+  it("waits on a pending transfer, and only the sandbox setting treats it as paid, marked as assumed", async () => {
+    const { quote } = await quotedLeg();
+    const chain = new FakeChain();
+    chain.receipts.set("42:1", receiptFor(quote.id));
+    rail.outcome = "pending";
+    await settler(chain).tick();
+    expect((await legsOfRun(db, API, 42n))[0]).toMatchObject({ status: "paying_bank", bankStatus: "PENDING", bankTransferId: "tr-1" });
+
+    // Off by default: a pending transfer stays pending however long it waits.
+    now = new Date(Date.now() + 3_600_000);
+    await settler(chain).tick();
+    expect((await legsOfRun(db, API, 42n))[0]?.status).toBe("paying_bank");
+
+    // On, but not waited long enough yet.
+    now = new Date(Date.now() + 60_000);
+    await settler(chain, { sandboxAssumePaidAfterMs: 120_000 }).tick();
+    expect((await legsOfRun(db, API, 42n))[0]?.status).toBe("paying_bank");
+
+    now = new Date(Date.now() + 121_000);
+    await settler(chain, { sandboxAssumePaidAfterMs: 120_000 }).tick();
+    expect((await legsOfRun(db, API, 42n))[0]).toMatchObject({ status: "paid", bankStatus: "sandbox_assumed_paid", bankReference: "sandbox-assumed-tr-1" });
+    expect(chain.ops.map((o) => o.call)).toEqual(["registry.mark_bank_paid"]);
+    expect(rail.sent).toHaveLength(1);
   });
 
   it("stops for a person when the receipt does not match the quote", async () => {

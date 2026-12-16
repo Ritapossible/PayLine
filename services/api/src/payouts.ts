@@ -406,7 +406,16 @@ export class PayoutService {
          where id = $1 returning *`,
         [id, a.status, a.depositTx, a.receiptTx, a.refundTx, a.bankTransferId, a.bankReference, a.failure, this.#nextSync(a.status), changed],
       );
-      const after = toPayout(updated.rows[0] as Row);
+      let after = toPayout(updated.rows[0] as Row);
+      if (after.status === "expired" && after.x402 && after.x402.state !== "settled") {
+        // The deadline passed and the anchor saw no deposit, so an x402 payment the facilitator never confirmed did not
+        // fund this payout (a late transfer is returned by the anchor). Stop counting it against the agent limits.
+        const released = await client.query(
+          "update payouts set x402_state = null, x402_payer = null, x402_at = null where id = $1 and x402_state in ('settling', 'unknown') returning *",
+          [id],
+        );
+        if (released.rows[0]) after = toPayout(released.rows[0] as Row);
+      }
       if (before.receiptTx === null && after.receiptTx !== null) await recordEvent(client, after, "payout.settled", this.#contractId);
       const type = EVENT_FOR[after.status];
       if (after.status !== before.status && type) await recordEvent(client, after, type, this.#contractId);

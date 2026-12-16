@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
 import { loadEnvFile, readConfig } from "./config.js";
 import { LOCK_WORKER, migrate } from "./db/index.js";
-import { pollDeposits } from "./deposits.js";
+import { initDepositCursor, pollDeposits } from "./deposits.js";
 import { createRuntime } from "./runtime.js";
 
 const log = (message: string) => console.log(`${new Date().toISOString()} ${message}`);
@@ -19,6 +19,9 @@ const config = readConfig();
 const runtime = await createRuntime(config, log);
 const applied = await migrate(runtime.db);
 if (applied.length) log(`applied migrations: ${applied.join(", ")}`);
+
+// Before serving: no payout may exist before the deposit watcher knows where to start.
+await initDepositCursor({ db: runtime.db, horizon: runtime.horizon, anchorAccount: config.anchor.publicKey() });
 
 const app = runtime.http(true);
 await app.listen({ port: config.port, host: "0.0.0.0" });

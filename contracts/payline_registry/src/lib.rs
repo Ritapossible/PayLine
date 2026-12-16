@@ -265,15 +265,18 @@ impl PaylineRegistry {
         if count > MAX_LEGS {
             return Err(Error::TooManyLegs);
         }
-        if reference_rate <= 0 {
-            return Err(Error::InvalidRate);
-        }
+        math::check_rate(reference_rate)?;
         let run_key = DataKey::Run(run_id, chunk);
         if env.storage().persistent().has(&run_key) {
             return Err(Error::RunExists);
         }
 
         let usdc = token::Client::new(&env, &cfg.token);
+        // USDC legs are paid after every leg is checked and the treasury's
+        // balance covers the whole call, so a short treasury gets a clear error.
+        // (A failed transfer would also undo the whole call: a Soroban
+        // transaction never leaves some legs paid and others not.)
+        let mut wallet_legs: Vec<(Address, i128)> = Vec::new(&env);
         let mut usdc_paid: i128 = 0;
         let mut naira_total: i128 = 0;
         let mut fee_total: i128 = 0;
@@ -296,6 +299,8 @@ impl PaylineRegistry {
                 return Err(Error::DuplicatePayee);
             }
 
+            math::check_usdc(leg.gross_usdc)?;
+            math::check_kobo(leg.ngn_out)?;
             let (naira_leg, usdc_leg) = math::split(leg.gross_usdc, destination.naira_bps)?;
             let (executed_rate, gap_bps) = if naira_leg > 0 {
                 if leg.ngn_out <= 0 || leg.quote_id.is_empty() {
@@ -312,7 +317,7 @@ impl PaylineRegistry {
             let fee = math::fee(leg.gross_usdc, cfg.fee_bps)?;
 
             if usdc_leg > 0 {
-                usdc.transfer(&cfg.treasury, &destination.usdc_wallet, &usdc_leg);
+                wallet_legs.push_back((destination.usdc_wallet.clone(), usdc_leg));
             }
             usdc_paid = add(usdc_paid, usdc_leg)?;
             naira_total = add(naira_total, naira_leg)?;
@@ -351,6 +356,13 @@ impl PaylineRegistry {
             bump(&env, &key);
         }
 
+        let total = add(add(usdc_paid, naira_total)?, fee_total)?;
+        if usdc.balance(&cfg.treasury) < total {
+            return Err(Error::InsufficientBalance);
+        }
+        for (wallet, amount) in wallet_legs.iter() {
+            usdc.transfer(&cfg.treasury, &wallet, &amount);
+        }
         if naira_total > 0 {
             usdc.transfer(&cfg.treasury, &cfg.anchor, &naira_total);
         }
@@ -381,6 +393,12 @@ impl PaylineRegistry {
         if record.usdc_paid <= 0 || record.ngn_out <= 0 || record.fee_usdc < 0 {
             return Err(Error::InvalidAmount);
         }
+        math::check_usdc(record.usdc_paid)?;
+        math::check_kobo(record.ngn_out)?;
+        if record.fee_usdc > math::MAX_USDC {
+            return Err(Error::InvalidAmount);
+        }
+        math::check_rate(record.reference_rate)?;
         if record.quote_id.is_empty() {
             return Err(Error::MissingQuote);
         }

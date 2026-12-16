@@ -175,6 +175,34 @@ describe.skipIf(!url)("x402 payouts for agents", () => {
     expect(retry.statusCode).toBe(202);
     expect(retry.json<PayoutBody>().x402?.state).toBe("unknown");
     expect(h.facilitator.settled).toHaveLength(0);
+
+    // The deadline passes with no deposit: the anchor expires the payout, and the reservation stops counting.
+    const stored = await h.db.query<{ id: string; anchor_payout_id: string }>("select id, anchor_payout_id from payouts where reference = 'agent-1'");
+    const row = stored.rows[0];
+    if (!row) throw new Error("payout not stored");
+    h.anchor.move(row.anchor_payout_id, { status: "expired" });
+    const payout = await h.payouts.stored(row.id);
+    if (!payout) throw new Error("payout not stored");
+    await h.payouts.sync(payout);
+    const reserved = await h.db.query("select count(*)::int as n from payouts where x402_state is not null");
+    expect(reserved.rows[0]).toEqual({ n: 0 });
+    const again = await call(body(), payment);
+    expect(again.statusCode).toBe(410);
+    expect(again.json()).toMatchObject({ code: "quote_expired" });
+  });
+
+  it("keeps a confirmed payment counted when its payout expires", async () => {
+    const r = await required();
+    expect((await call(body(), sign(r.accepts[0] as PaymentRequirements, Keypair.random().publicKey()))).statusCode).toBe(200);
+    const stored = await h.db.query<{ id: string; anchor_payout_id: string }>("select id, anchor_payout_id from payouts where reference = 'agent-1'");
+    const row = stored.rows[0];
+    if (!row) throw new Error("payout not stored");
+    h.anchor.move(row.anchor_payout_id, { status: "expired" });
+    const payout = await h.payouts.stored(row.id);
+    if (!payout) throw new Error("payout not stored");
+    await h.payouts.sync(payout);
+    const reserved = await h.db.query("select count(*)::int as n from payouts where x402_state = 'settled'");
+    expect(reserved.rows[0]).toEqual({ n: 1 });
   });
 
   describe("limits in code", () => {

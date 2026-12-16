@@ -20,6 +20,8 @@ export interface AnchorConfig {
   readonly baseUrl: string;
   readonly homeDomain: string;
   readonly nomba?: NombaCredentials;
+  /** Sandbox only, off (0) by default: treat accepted transfers as paid after this many seconds (see sandbox.ts). */
+  readonly sandboxAssumePaidAfterSeconds: number;
 }
 
 export class ConfigError extends Error {
@@ -92,6 +94,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AnchorConfig {
     port: integer(env, "ANCHOR_PORT", 8787, 1, 65_535),
     baseUrl,
     homeDomain,
+    sandboxAssumePaidAfterSeconds: integer(env, "SANDBOX_ASSUME_PAID_AFTER_SECONDS", 0, 0, 3600),
   };
   return nombaParts === 3
     ? { ...config, nomba: { clientId: nombaId ?? "", clientSecret: nombaSecret ?? "", accountId: nombaAccount ?? "" } }

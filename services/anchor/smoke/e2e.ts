@@ -19,7 +19,7 @@ import { Keypair, Operation, scValToNative } from "@stellar/stellar-sdk";
 import { USDC_DECIMALS, formatNgn, formatUnits, formatUsdc, parseNgn } from "@payline/shared";
 import { loadEnvFile, readConfig } from "../src/config.js";
 import { LOCK_WORKER, migrate } from "../src/db/index.js";
-import { pollDeposits } from "../src/deposits.js";
+import { initDepositCursor, pollDeposits } from "../src/deposits.js";
 import { createRuntime } from "../src/runtime.js";
 import { getPayout, type PayoutRow, type PayoutStatus } from "../src/store.js";
 import { ReceiptStatus, mergeDeploy, payoutSource, submitClassic } from "@payline/stellar";
@@ -35,6 +35,7 @@ const config = readConfig();
 const treasury = Keypair.fromSecret(process.env["TREASURY_SECRET"] ?? "");
 const runtime = await createRuntime(config, log);
 await migrate(runtime.db);
+await initDepositCursor({ db: runtime.db, horizon: runtime.horizon, anchorAccount: config.anchor.publicKey() });
 
 const lock = await runtime.db.connect();
 const { rows: locked } = await lock.query<{ ok: boolean }>("select pg_try_advisory_lock($1) as ok", [LOCK_WORKER]);

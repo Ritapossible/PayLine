@@ -301,6 +301,7 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 
   /v1/quotes:
@@ -329,6 +330,7 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
         "502": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 
@@ -606,6 +608,7 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 
   /v1/payroll-runs:
@@ -665,6 +668,7 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
         "502": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 
@@ -1378,7 +1382,7 @@ components:
         ledger: { type: [integer, "null"] }
         url: { type: [string, "null"], format: uri }
         error: { type: [string, "null"] }
-        error_code: { type: [string, "null"], examples: [destination_changed, payee_not_ready, already_paid, rejected] }
+        error_code: { type: [string, "null"], examples: [destination_changed, payee_not_ready, already_paid, treasury_short, rejected] }
         payee_id: { type: [integer, "null"] }
         payroll_run_id: { type: [string, "null"] }
         chunk: { type: [integer, "null"] }

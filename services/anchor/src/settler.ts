@@ -11,6 +11,7 @@ import {
   type PayoutRow,
   type QuoteRow,
 } from "./store.js";
+import { sandboxAssumedPaid } from "./sandbox.js";
 
 export interface SettlerOptions {
   readonly db: Db;
@@ -26,6 +27,8 @@ export interface SettlerOptions {
   readonly senderName: string;
   /** A payout still awaiting funds this long after its deadline expires. */
   readonly expiryGraceMs?: number;
+  /** Sandbox only, off by default: see sandbox.ts. */
+  readonly sandboxAssumePaidAfterMs?: number;
   readonly log?: (message: string) => void;
 }
 
@@ -178,6 +181,18 @@ export class Settler {
     if (!this.#o.rail.canQueryStatus) {
       if (unsure) {
         throw new Error("the transfer call got no answer and this bank rail cannot check status; do not resend");
+      }
+      const assumed = sandboxAssumedPaid(payout, {
+        provider: this.#o.rail.provider,
+        reference: payout.id,
+        amountKobo: (await this.#quote(payout)).amountKobo,
+        afterMs: this.#o.sandboxAssumePaidAfterMs,
+        now: new Date(),
+        unsureStatuses: [SENDING, UNKNOWN],
+      });
+      if (assumed) {
+        this.#o.log?.(`${payout.id}: SANDBOX ONLY: treating the accepted transfer ${payout.bankTransferId ?? ""} as paid`);
+        await this.#onBankResult(payout, assumed);
       }
       return; // pending; with no status check available it stays pending
     }

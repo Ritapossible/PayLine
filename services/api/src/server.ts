@@ -27,7 +27,7 @@ export interface ServerOptions {
   /** Browser origins allowed to call the API (the dashboard). */
   readonly corsOrigins: readonly string[];
   /** Banks, quotes and payouts; left out in tests that only cover accounts. */
-  readonly payouts?: Omit<PayoutRoutesOptions, "auth">;
+  readonly payouts?: Omit<PayoutRoutesOptions, "auth" | "limiter">;
   /** The x402 endpoint for agents; needs `payouts`. */
   readonly x402?: X402Service;
   /** Payees, bank accounts and payroll runs; their routes are left out when absent. */
@@ -190,10 +190,10 @@ export function buildServer(o: ServerOptions): FastifyInstance {
 
   const limiter = o.limiter ?? new RateLimiter();
   if (o.payouts) {
-    registerPayoutRoutes(app, { ...o.payouts, auth: o.auth });
+    registerPayoutRoutes(app, { ...o.payouts, auth: o.auth, limiter });
     registerPublicRoutes(app, { banks: o.payouts.banks, payouts: o.payouts.payouts, limiter });
   }
-  if (o.payroll) registerPayrollRoutes(app, { auth: o.auth, payroll: o.payroll });
+  if (o.payroll) registerPayrollRoutes(app, { auth: o.auth, payroll: o.payroll, limiter });
   if (o.webhooks) registerWebhookRoutes(app, { auth: o.auth, webhooks: o.webhooks });
   if (o.payouts && o.x402) registerX402Routes(app, { x402: o.x402, payouts: o.payouts.payouts, contractId: o.payouts.contractId, receipts: o.payouts.receipts, limiter });
 

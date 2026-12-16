@@ -10,6 +10,7 @@ import { RegistryError, ReceiptStatus, payrollSource, registryErrorCode, scv } f
 import { big, withTransaction, type Db, type Queryable } from "./db/index.js";
 import { ChainBusy, SimulationRefused } from "./chain.js";
 import { getQuote, type QuoteRow } from "./store.js";
+import { sandboxAssumedPaid } from "./sandbox.js";
 
 export type PayrollLegStatus =
   | "awaiting_receipt"
@@ -251,6 +252,8 @@ export interface PayrollSettlerOptions {
   readonly abandonAfterMs?: number;
   /** Slack allowed between a quote's expiry and the ledger that wrote its receipt. */
   readonly receiptGraceMs?: number;
+  /** Sandbox only, off by default: see sandbox.ts. */
+  readonly sandboxAssumePaidAfterMs?: number;
   readonly now?: () => Date;
   readonly log?: (message: string) => void;
 }
@@ -363,6 +366,18 @@ export class PayrollSettler {
     const unsure = leg.bankStatus === SENDING || leg.bankStatus === UNKNOWN;
     if (!this.#o.rail.canQueryStatus) {
       if (unsure) throw new Error("the transfer call got no answer and this bank rail cannot check status; do not resend");
+      const assumed = sandboxAssumedPaid(leg, {
+        provider: this.#o.rail.provider,
+        reference: leg.id,
+        amountKobo: (await this.#quote(leg)).amountKobo,
+        afterMs: this.#o.sandboxAssumePaidAfterMs,
+        now: this.#o.now?.() ?? new Date(),
+        unsureStatuses: [SENDING, UNKNOWN],
+      });
+      if (assumed) {
+        this.#o.log?.(`payroll ${leg.id}: SANDBOX ONLY: treating the accepted transfer ${leg.bankTransferId ?? ""} as paid`);
+        await this.#onBankResult(leg, assumed);
+      }
       return;
     }
     await this.#onBankResult(leg, await this.#o.rail.getTransfer(leg.id));

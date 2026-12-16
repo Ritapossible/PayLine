@@ -159,6 +159,14 @@ Full Orbit asks for something built with what Stellar shipped in 2026: post-quan
 - **run_id** is a random 63-bit number, so two databases on one contract never collide. The same call prepared twice from the same sequence number has the same hash and is kept as one transaction.
 - **Tested with fakes:** the sandbox cannot reach Soroban RPC, so an in-memory registry that checks signatures and the contract's rules stands in. A live run on testnet is still to do.
 
+### Review fixes (decided 16 Dec, from a code review Rita forwarded)
+- **Contract:** `run_payroll` checks the treasury balance before moving anything (`InsufficientBalance` = 19, API `treasury_short`); rates, USDC and kobo are bounded at 10^15 with checked math. Soroban is atomic, so there was never a partial run; this is for clear errors. Needs a redeploy (new contract id) to take effect on testnet.
+- **x402 hold:** a payment stuck in `settling` or `unknown` is released when its payout expires, so it stops counting against the caps and the reference can be reused. Settled payments keep counting.
+- **Sandbox bank:** `SANDBOX_ASSUME_PAID_AFTER_SECONDS` (default 0, off) lets the anchor treat a transfer as paid after that long, only when the rail cannot query status (public Nomba sandbox without credentials). The receipt's bank reference starts `sandbox-assumed-` and the log says SANDBOX ONLY. Never set it outside the sandbox.
+- **Deposit cursor:** the anchor sets its Horizon cursor before it serves, and refuses to start if the cursor is missing while payouts exist, rather than skipping or replaying history.
+- **Rate limits** on quotes (60 a minute), name checks and bank-account registration (30) and payroll previews (10) are per organization, for API keys and signed-in users alike.
+- **Webhook secrets stay derived** (trade-off and rotation plan in ARCHITECTURE.md). **Storage archival** is a plan in ARCHITECTURE.md, not built.
+
 ### Sign-in (decided 15 Dec)
 - **Two ways in, one account.** People new to crypto sign in with **Privy** (email or Google, no seed phrase), the same pattern as CarePurse. People with a Stellar wallet sign in with **SEP-10** (sign a challenge). The passkey smart-wallet plan (`smart-account-kit`) stays: it is how a signed-in employer approves money, not how they log in.
 - Each sign-in method is an **identity** (`privy` + `did:privy:...`, or `stellar` + `G...`). A user can link one of each: send the other method's token while signed in (`POST /v1/me/sign-in-methods`). An identity that already belongs to another account is refused (409), never moved or merged.

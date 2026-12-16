@@ -202,6 +202,8 @@ export function failureCode(contractError: number | null): string {
     case RegistryError.RunExists:
     case RegistryError.DuplicatePayee:
       return "already_paid";
+    case RegistryError.InsufficientBalance:
+      return "treasury_short";
     default:
       return `contract_error_${contractError}`;
   }

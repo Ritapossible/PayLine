@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Keypair } from "@stellar/stellar-sdk";
 import { gapSentence } from "../src/bodies.js";
-import { harness, truncate, url, type Harness } from "./helpers.js";
+import { bearer, harness, truncate, url, type Harness } from "./helpers.js";
 
 describe("gapSentence", () => {
   it("says the CBN gap in plain words", () => {
@@ -17,7 +17,7 @@ describe.skipIf(!url)("keyless routes for agents", () => {
   let h: Harness;
   beforeAll(async () => {
     // The MCP server runs beside the API and forwards each agent's address; only it is believed.
-    h = await harness({ limits: { resolve: 3, price: 2, x402: 1000, read: 1000 }, trustProxy: ["127.0.0.1"] });
+    h = await harness({ limits: { resolve: 3, price: 2, x402: 1000, read: 1000, quote: 2, lookup: 2 }, trustProxy: ["127.0.0.1"] });
   });
   afterAll(() => h.close());
   beforeEach(async () => {
@@ -49,6 +49,25 @@ describe.skipIf(!url)("keyless routes for agents", () => {
     expect(limited.json()).toMatchObject({ code: "rate_limited" });
     // Another caller is unaffected.
     expect((await lookup(from())).statusCode).toBe(200);
+  });
+
+  it("limits quotes and name checks per organization for callers with a key too", async () => {
+    const keyFor = async (did: string) => {
+      const user = await h.privyToken(did);
+      const created = await h.app.inject({ method: "POST", url: "/v1/api-keys", headers: bearer(user), payload: { name: "server" } });
+      return created.json<{ secret: string }>().secret;
+    };
+    const first = await keyFor("did:privy:ratelimit01");
+    const quote = (key: string) =>
+      h.app.inject({ method: "POST", url: "/v1/quotes", headers: bearer(key), payload: { amount_ngn: "1500", bank_code: "058", account_number: "0123456789" } });
+    const resolve = (key: string) =>
+      h.app.inject({ method: "POST", url: "/v1/bank-accounts/resolve", headers: bearer(key), payload: { bank_code: "058", account_number: "0123456789" } });
+    for (let i = 0; i < 2; i++) expect((await quote(first)).statusCode).toBe(201);
+    expect((await quote(first)).json()).toMatchObject({ code: "rate_limited" });
+    for (let i = 0; i < 2; i++) expect((await resolve(first)).statusCode).toBe(200);
+    expect((await resolve(first)).statusCode).toBe(429);
+    // Another organization has its own allowance.
+    expect((await quote(await keyFor("did:privy:ratelimit02"))).statusCode).toBe(201);
   });
 
   it("counts agents behind a trusted proxy (the MCP server) one by one, and ignores the header from anyone else", async () => {

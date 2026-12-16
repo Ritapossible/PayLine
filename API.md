@@ -87,7 +87,7 @@ A person or agent registered to an employer. The payee's owner sets the split an
 
 Payroll serves the one employer that the `payline_registry` contract was deployed for: the organization whose member signs in with the contract's treasury account (Stellar sign-in). Every payroll route needs a signed-in person, never an API key, because every change is signed by a person's own Stellar key.
 
-The API never signs. Each change comes back as a **prepared transaction**: `source` is the account that must sign, `xdr` the unsigned envelope, `max_time` when the network stops accepting it. Sign the `xdr` unchanged in a wallet and send it with `POST /v1/transactions/{id}/submit`. The API sends it only if its hash is exactly the one it prepared, so nobody can slip a different call through. Sending it again is safe. A transaction that fails on-chain comes back `failed` with an `error_code` (`destination_changed`, `payee_not_ready`, `already_paid`, `rejected`).
+The API never signs. Each change comes back as a **prepared transaction**: `source` is the account that must sign, `xdr` the unsigned envelope, `max_time` when the network stops accepting it. Sign the `xdr` unchanged in a wallet and send it with `POST /v1/transactions/{id}/submit`. The API sends it only if its hash is exactly the one it prepared, so nobody can slip a different call through. Sending it again is safe. A transaction that fails on-chain comes back `failed` with an `error_code` (`destination_changed`, `payee_not_ready`, `already_paid`, `treasury_short`, `rejected`).
 
 1. **Invite.** The employer prepares `POST /v1/payees` and signs it with the admin account. The payee's id is on the transaction once it lands.
 2. **Accept.** The owner signs in with the owner account, registers their bank account (`POST /v1/bank-accounts`, name checked by the anchor), and prepares `POST /v1/payees/{id}/accept` with their split. Only the owner gets this transaction, and only the owner's signature makes it valid. A destination with no naira share needs no bank account.
@@ -127,6 +127,8 @@ The API never signs. Each change comes back as a **prepared transaction**: `sour
 ### Keyless routes
 
 These need no key, for agents and the MCP server. Each is limited per caller IP (`429 rate_limited`, the message says when to try again): name checks 10 a minute, prices 30, x402 payout creation 30, reads 120.
+
+Signed-in and API-key routes are limited per organization too: quotes 60 a minute, name checks and bank-account registration 30, payroll previews 10 (`429 rate_limited`).
 
 | Method and path | What it does |
 |---|---|

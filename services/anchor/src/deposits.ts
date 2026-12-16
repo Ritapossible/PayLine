@@ -177,20 +177,37 @@ export interface WatcherOptions {
 }
 
 /**
+ * Sets the watcher's starting point once: just after the anchor account's
+ * latest payment, so the account's history is never replayed (replaying it
+ * would refund old deposits a second time). The anchor calls this before its
+ * HTTP side serves, so no payout can exist, let alone be funded, before the
+ * cursor does. If payouts exist and the cursor is missing, a deposit could be
+ * behind the latest payment, so it refuses rather than guess.
+ */
+export async function initDepositCursor(options: Pick<WatcherOptions, "db" | "horizon" | "anchorAccount" | "cursorName">): Promise<string> {
+  const cursorName = options.cursorName ?? `deposits:${options.anchorAccount}`;
+  const existing = await getCursor(options.db, cursorName);
+  if (existing !== null) return existing;
+  const { rows } = await options.db.query("select 1 from payouts limit 1");
+  if (rows.length > 0) {
+    throw new Error(`the deposit cursor ${cursorName} is missing but payouts exist; restore it (cursors table) rather than skip deposits`);
+  }
+  const latest = await options.horizon.payments().forAccount(options.anchorAccount).order("desc").limit(1).call();
+  await options.db.query("insert into cursors (name, paging_token) values ($1, $2) on conflict (name) do nothing", [
+    cursorName,
+    latest.records[0]?.paging_token ?? "0",
+  ]);
+  return (await getCursor(options.db, cursorName)) ?? "0";
+}
+
+/**
  * Polls Horizon for payments to the anchor from the saved cursor. Polling,
  * not streaming: a restart or a dropped connection simply resumes from the
  * last committed cursor. Returns how many records were read.
  */
 export async function pollDeposits(options: WatcherOptions): Promise<number> {
   const cursorName = options.cursorName ?? `deposits:${options.anchorAccount}`;
-  let cursor = await getCursor(options.db, cursorName);
-  if (cursor === null) {
-    // First run: start after the latest existing payment, not from the
-    // account's whole history. Saved before reading so nothing is skipped.
-    const latest = await options.horizon.payments().forAccount(options.anchorAccount).order("desc").limit(1).call();
-    cursor = latest.records[0]?.paging_token ?? "0";
-    await setCursor(options.db, cursorName, cursor);
-  }
+  let cursor = await initDepositCursor(options);
   const page = await options.horizon.payments().forAccount(options.anchorAccount).cursor(cursor).order("asc").limit(200).call();
   for (const record of page.records) {
     const payments = toIncoming(record, options.anchorAccount, options.usdcIssuer, cursor);

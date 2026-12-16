@@ -77,8 +77,18 @@ Deployed on testnet: [`CBNM2GO7XL2QZQUQRPIXTKCWBGCJO2O7G45O4EGGU76Q2TFDXFN5HUDP`
 - A naira share needs a quote id and a positive naira amount (`MissingQuote`).
 - A run chunk runs once (`RunExists`); a payee is paid once per run (`DuplicatePayee`); a payout id is recorded once (`PayoutExists`).
 - Receipts are append-only: amounts and rates never change; the bank outcome is set once.
+- Before any token moves, `run_payroll` checks the treasury holds the chunk's whole total and refuses with `InsufficientBalance` otherwise. A Soroban call is atomic anyway (a failed transfer or an error undoes every leg and receipt), so this only gives a clear error code (`treasury_short` in the API).
+- Rates, USDC amounts and kobo are bounded (each at most 10^15) and all money math is checked, so an absurd value is refused (`InvalidRate` or `InvalidAmount`) instead of overflowing.
 - Persistent entries are extended to the maximum TTL on every write.
 - USDC amounts use 7 decimals (`i128`); math mirrors `packages/shared` and is tested against the same vectors.
+
+### Storage and archival (plan, not built)
+Every payee, destination, run and receipt is a persistent entry, and each write extends it to the maximum TTL. That is fine for the hackathon, but rent grows with every payslip. The plan before mainnet:
+- **Receipts in final state** (`Paid` or `Refunded`) older than 12 months are archived off-chain: the engine exports each receipt with its ledger, transaction hash and a SHA-256 of its XDR to a public, append-only store, and the contract stops extending its TTL (a new `archive_receipt(source, hash)` by the settler keeps only the hash). Anyone can still check an archived receipt against the hash and the original transaction on Stellar.
+- **Run records** keep only the totals once every leg is final; per-leg detail lives in the receipts.
+- **Intermediate data** (anything only needed during a run) moves to temporary storage.
+- **Expired entries** can always be restored on Soroban by paying rent again, so nothing is lost if an archive step is missed.
+- Removed payees keep their entry, since receipts point at them.
 
 ## Payroll run
 
@@ -111,12 +121,16 @@ Deployed on testnet: [`CBNM2GO7XL2QZQUQRPIXTKCWBGCJO2O7G45O4EGGU76Q2TFDXFN5HUDP`
 
 Caps (₦50,000 a payout, ₦100,000 per rolling 24 hours, in sandbox) and the idempotency `reference` are enforced in the API, in code.
 
+When a payout expires while its x402 payment is `settling` or `unknown` (the facilitator never confirmed), the API releases the hold: it stops counting against the caps and the reference is free again. A payment that did settle keeps counting, even if the payout later expires.
+
 ## Webhooks
 
 1. **Outbox.** Every payout change writes its event (with a sequence number and a snapshot of the payout) in the same transaction as the change. The same transaction adds one delivery row for each active endpoint of the organization that wants that event type, so nothing is lost between the change and the send.
 2. **Deliver.** The API worker sends due deliveries every few seconds: signed with `Payline-Signature` (HMAC-SHA256 over `"<t>.<body>"`), one endpoint's deliveries in turn, different endpoints side by side. A delivery waits while an earlier one for the same endpoint and payout is still pending, so a receiver never sees `payout.paid` before `payout.settled`.
 3. **Retry.** A non-2xx answer, timeout (10 seconds) or network error is retried after 30 seconds, doubling up to an hour, for 24 hours; then the delivery is `failed` and the next event goes.
 4. **Secrets** are derived, never stored: `whsec_` plus an HMAC of the endpoint id under `API_WEBHOOK_SECRET`. The secret is shown once when the endpoint is created.
+   *Trade-off.* A database leak alone cannot forge deliveries, because no secret is in the database. The cost is that `API_WEBHOOK_SECRET` is a master key: if it leaks, every endpoint's secret is exposed, and rotating it changes every secret at once. Storing a random secret per endpoint would flip that (a database leak exposes them all). We keep derivation and treat `API_WEBHOOK_SECRET` like a signing key: only in the API's secret store, never logged.
+   *Rotation plan (not built).* Add a `secret_version` to each endpoint and derive from `endpoint id + version`. Rotating one endpoint bumps its version and, for 24 hours, signs with both secrets (two `v1=` values in the header) so the receiver can switch over. Rotating the master key keeps the old one for the same overlap, re-derives under the new one, and asks owners to fetch their new secrets.
 5. **SSRF guard.** URLs must be https on a public host. Each send resolves the host through a lookup that refuses private, loopback, link-local and IPv4-mapped private addresses, so a DNS change after registration cannot reach the internal network. Redirects are not followed.
 
 ## MCP server

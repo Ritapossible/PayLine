@@ -153,4 +153,6 @@ pub enum Error {
     MissingQuote = 16,
     Overflow = 17,
     InvalidPayee = 18,
+    /// The treasury holds less USDC than the run pays out, fee included.
+    InsufficientBalance = 19,
 }

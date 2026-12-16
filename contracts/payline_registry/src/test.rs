@@ -261,6 +261,103 @@ fn a_destination_changed_after_preview_stops_the_run() {
 }
 
 #[test]
+fn a_destination_changed_mid_run_stops_every_leg() {
+    // Preview: Ada, Tunde and Chika. Before the run lands, Tunde (the second leg) changes
+    // their bank. The whole call is refused: Ada, checked first, is not paid either.
+    let s = setup();
+    let (ada, _, ada_wallet) = add_human(&s, 0, 1);
+    let (tunde, _, tunde_wallet) = add_human(&s, 7000, 2);
+    let (chika, _, chika_wallet) = add_human(&s, 0, 3);
+    let legs = vec![
+        &s.env,
+        leg(&s, ada, 100 * USDC, 0, 1, 0),
+        leg(&s, tunde, 100 * USDC, 7000, 2, 11_061_750),
+        leg(&s, chika, 100 * USDC, 0, 3, 0),
+    ];
+    s.client
+        .set_destination(&tunde, &destination(&s.env, 7000, &tunde_wallet, 9));
+    assert_eq!(
+        s.client.try_run_payroll(&5, &0, &legs, &CBN, &20_261_215),
+        Err(Ok(Error::DestinationChanged))
+    );
+    assert_eq!(s.token.balance(&ada_wallet), 0);
+    assert_eq!(s.token.balance(&chika_wallet), 0);
+    assert_eq!(s.token.balance(&s.treasury), 10_000 * USDC);
+    assert_eq!(
+        s.client.try_receipt(&ReceiptSource::Payroll(5, ada)),
+        Err(Ok(Error::ReceiptNotFound))
+    );
+    assert_eq!(s.client.run(&5, &0), None);
+
+    // A fresh preview with Tunde's new bank goes through.
+    let legs = vec![
+        &s.env,
+        leg(&s, ada, 100 * USDC, 0, 1, 0),
+        leg(&s, tunde, 100 * USDC, 7000, 9, 11_061_750),
+        leg(&s, chika, 100 * USDC, 0, 3, 0),
+    ];
+    s.client.run_payroll(&5, &0, &legs, &CBN, &20_261_215);
+    assert_eq!(s.token.balance(&ada_wallet), 100 * USDC);
+}
+
+#[test]
+fn a_short_treasury_is_refused_before_anything_moves() {
+    // The treasury holds 10,000 USDC; this run needs 9,000 + 3,000 + the 0.5% fee.
+    let s = setup();
+    let (ada, _, ada_wallet) = add_human(&s, 0, 1);
+    let (tunde, _, _) = add_human(&s, 10_000, 2);
+    let legs = vec![
+        &s.env,
+        leg(&s, ada, 9_000 * USDC, 0, 1, 0),
+        leg(&s, tunde, 3_000 * USDC, 10_000, 2, 480_000_000),
+    ];
+    assert_eq!(
+        s.client.try_run_payroll(&6, &0, &legs, &CBN, &20_261_215),
+        Err(Ok(Error::InsufficientBalance))
+    );
+    assert_eq!(s.token.balance(&ada_wallet), 0);
+    assert_eq!(s.token.balance(&s.anchor), 0);
+    assert_eq!(s.token.balance(&s.treasury), 10_000 * USDC);
+    assert_eq!(s.client.run(&6, &0), None);
+
+    // Exactly enough is fine: 9,950 gross + 49.75 fee = 9,999.75.
+    let legs = vec![&s.env, leg(&s, ada, 9_950 * USDC, 0, 1, 0)];
+    s.client.run_payroll(&6, &0, &legs, &CBN, &20_261_215);
+    assert_eq!(s.token.balance(&ada_wallet), 9_950 * USDC);
+}
+
+#[test]
+fn absurd_rates_and_amounts_are_refused() {
+    let s = setup();
+    let (ada, _, _) = add_human(&s, 7000, 1);
+    let ok = vec![&s.env, leg(&s, ada, 100 * USDC, 7000, 1, 11_061_750)];
+    assert_eq!(
+        s.client
+            .try_run_payroll(&7, &0, &ok, &(math::MAX_RATE + 1), &20_261_215),
+        Err(Ok(Error::InvalidRate))
+    );
+    let huge_gross = vec![
+        &s.env,
+        leg(&s, ada, math::MAX_USDC + 1, 7000, 1, 11_061_750),
+    ];
+    assert_eq!(
+        s.client
+            .try_run_payroll(&7, &0, &huge_gross, &CBN, &20_261_215),
+        Err(Ok(Error::InvalidAmount))
+    );
+    let huge_naira = vec![
+        &s.env,
+        leg(&s, ada, 100 * USDC, 7000, 1, math::MAX_KOBO + 1),
+    ];
+    assert_eq!(
+        s.client
+            .try_run_payroll(&7, &0, &huge_naira, &CBN, &20_261_215),
+        Err(Ok(Error::InvalidAmount))
+    );
+    s.client.run_payroll(&7, &0, &ok, &CBN, &20_261_215);
+}
+
+#[test]
 fn runs_and_payees_cannot_be_paid_twice() {
     let s = setup();
     let (ada, _, _) = add_human(&s, 7000, 1);
