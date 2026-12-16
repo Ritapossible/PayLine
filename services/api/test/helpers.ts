@@ -23,6 +23,8 @@ import type { FacilitatorClient } from "@x402/core/server";
 import type { PaymentPayload, PaymentRequirements, SettleResponse, SupportedResponse, VerifyResponse } from "@x402/core/types";
 import { ExactStellarScheme } from "@x402/stellar/exact/server";
 import { X402Service } from "../src/x402.js";
+import { RateLimiter, type LimitGroup } from "../src/rate-limit.js";
+import { WebhookService } from "../src/webhooks.js";
 
 export const USDC_SAC = new Asset("USDC", USDC_ISSUER).contractId(Networks.TESTNET);
 
@@ -106,13 +108,14 @@ export interface Harness {
   readonly rail: FixedRail;
   readonly payouts: PayoutService;
   readonly facilitator: FakeFacilitator;
+  readonly webhooks: WebhookService;
   /** Mints a Privy-style access token signed by the test key. */
   privyToken(user: string, overrides?: { audience?: string; issuer?: string; expiresIn?: string; key?: CryptoKey }): Promise<string>;
   stellarToken(who: Keypair): Promise<string>;
   close(): Promise<void>;
 }
 
-export async function harness(options: { privy?: boolean } = {}): Promise<Harness> {
+export async function harness(options: { privy?: boolean; limits?: Partial<Record<LimitGroup, number>>; trustProxy?: readonly string[] } = {}): Promise<Harness> {
   const db = createDb(url ?? "");
   await db.query(`drop schema if exists ${SCHEMA} cascade`);
   await migrate(db);
@@ -143,7 +146,7 @@ export async function harness(options: { privy?: boolean } = {}): Promise<Harnes
     usdcAsset: USDC_ASSET,
     fetch: anchor.fetch,
   });
-  const payouts = new PayoutService({ db, anchor: client });
+  const payouts = new PayoutService({ db, anchor: client, contractId: CONTRACT_ID });
   const facilitator = new FakeFacilitator();
   const resourceServer = new x402ResourceServer(facilitator).register("stellar:testnet", new ExactStellarScheme());
   await resourceServer.initialize();
@@ -156,6 +159,8 @@ export async function harness(options: { privy?: boolean } = {}): Promise<Harnes
     accountRefSecret: "r".repeat(32),
     resourceUrl: `${BASE}/v1/x402/payouts`,
   });
+  // Test receivers listen on 127.0.0.1, so private addresses are allowed here (and refused in their own test).
+  const webhooks = new WebhookService({ db, secretKey: "w".repeat(32), allowPrivate: true, timeoutMs: 2_000 });
   const app = buildServer({
     db,
     auth,
@@ -166,6 +171,10 @@ export async function harness(options: { privy?: boolean } = {}): Promise<Harnes
     corsOrigins: [DASHBOARD],
     payouts: { banks: new Banks(rail), payouts, contractId: CONTRACT_ID },
     x402,
+    webhooks,
+    // Tests share one app and one caller IP, so keyless limits are generous unless a test sets its own.
+    ...(options.trustProxy ? { trustProxy: options.trustProxy } : {}),
+    limiter: new RateLimiter({ limits: options.limits ?? { resolve: 10_000, price: 10_000, x402: 10_000, read: 10_000 } }),
   });
 
   return {
@@ -175,6 +184,7 @@ export async function harness(options: { privy?: boolean } = {}): Promise<Harnes
     rail,
     payouts,
     facilitator,
+    webhooks,
     privyToken: (user, o = {}) =>
       new SignJWT({ sid: "session-1" })
         .setProtectedHeader({ alg: "ES256", kid: "test", typ: "JWT" })
@@ -204,5 +214,5 @@ export async function harness(options: { privy?: boolean } = {}): Promise<Harnes
 export const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 
 export async function truncate(db: Db): Promise<void> {
-  await db.query("truncate events, payouts, quotes, agents, api_keys, identities, memberships, organizations, users, sep10_challenges cascade");
+  await db.query("truncate webhook_deliveries, webhook_endpoints, events, payouts, quotes, agents, api_keys, identities, memberships, organizations, users, sep10_challenges cascade");
 }

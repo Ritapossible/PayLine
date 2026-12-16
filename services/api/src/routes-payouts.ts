@@ -1,10 +1,11 @@
 import { Readable } from "node:stream";
 import type { FastifyInstance } from "fastify";
 import { NGN_DECIMALS, USDC_DECIMALS, formatUnits, parseNgn } from "@payline/shared";
+import { payoutBody, quoteBody } from "./bodies.js";
 import type { Authenticator, Principal } from "./auth.js";
 import type { Banks } from "./banks.js";
 import { ApiError } from "./errors.js";
-import { PAYOUT_STATUSES, type Actor, type Payout, type PayoutService, type PayoutStatus, type Quote } from "./payouts.js";
+import { PAYOUT_STATUSES, type Actor, type PayoutService, type PayoutStatus } from "./payouts.js";
 
 export interface PayoutRoutesOptions {
   readonly auth: Authenticator;
@@ -17,53 +18,6 @@ export interface PayoutRoutesOptions {
 const usdc = (units: bigint) => formatUnits(units, USDC_DECIMALS, USDC_DECIMALS);
 const ngn = (kobo: bigint) => formatUnits(kobo, NGN_DECIMALS, NGN_DECIMALS);
 const rate = (units: bigint) => formatUnits(units, 7, 7);
-const txUrl = (hash: string) => `https://stellar.expert/explorer/testnet/tx/${hash}`;
-
-export function quoteBody(q: Quote) {
-  return {
-    id: q.id,
-    amount_ngn: ngn(q.amountKobo),
-    pay_usdc: usdc(q.payUsdc),
-    fee_usdc: usdc(q.feeUsdc),
-    total_usdc: usdc(q.totalUsdc),
-    executed_rate: rate(q.executedRate),
-    reference_rate: rate(q.referenceRate),
-    reference_date: q.referenceDate,
-    gap_bps: q.gapBps,
-    bank: { code: q.bank.code, name: q.bank.name, account_number: q.bank.accountMasked, account_name: q.bank.accountName },
-    expires_at: q.expiresAt.toISOString(),
-    created_at: q.createdAt.toISOString(),
-  };
-}
-
-export function payoutBody(p: Payout, contractId: string) {
-  return {
-    id: p.id,
-    status: p.status,
-    quote_id: p.quoteId,
-    reference: p.reference,
-    amount_ngn: ngn(p.amountKobo),
-    total_usdc: usdc(p.totalUsdc),
-    funding: {
-      mode: p.fundingMode,
-      deposit_address: p.depositAddress,
-      asset: "USDC",
-      amount: usdc(p.totalUsdc),
-      funds_deadline: p.fundsDeadline.toISOString(),
-    },
-    refund_to: p.refundTo,
-    stellar_tx: p.depositTx,
-    receipt: p.receiptTx ? { contract_id: contractId, tx: p.receiptTx, url: txUrl(p.receiptTx) } : null,
-    refund_tx: p.refundTx,
-    bank_reference: p.bankReference,
-    bank_transfer_id: p.bankTransferId,
-    failure: p.failure,
-    x402: p.x402 ? { state: p.x402.state, payer: p.x402.payer, transaction: p.x402.tx } : null,
-    settlement: "Live Stellar Testnet settlement · sandbox bank payout",
-    created_at: p.createdAt.toISOString(),
-    updated_at: p.updatedAt.toISOString(),
-  };
-}
 
 const actorOf = (p: Principal): Actor => (p.kind === "key" ? { organizationId: p.organizationId, keyId: p.keyId } : { organizationId: p.organizationId, userId: p.userId });
 

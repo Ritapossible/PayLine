@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { StrKey } from "@stellar/stellar-sdk";
 import { newId } from "@payline/shared";
 import { big, type Db, type Queryable, withTransaction } from "./db.js";
-import { AnchorError, type AnchorClient, type AnchorPayout, type AnchorPayoutStatus } from "./anchor.js";
+import { AnchorError, type AnchorClient, type AnchorPayout, type AnchorPayoutStatus, type AnchorPrice } from "./anchor.js";
+import { payoutBody } from "./bodies.js";
 import { ApiError } from "./errors.js";
 
 export type PayoutStatus = AnchorPayoutStatus;
@@ -190,6 +191,8 @@ export function anchorReference(organizationId: string, reference: string): stri
 export interface PayoutServiceOptions {
   readonly db: Db;
   readonly anchor: AnchorClient;
+  /** The receipts contract, named in the payout snapshot each event carries. */
+  readonly contractId: string;
   readonly now?: () => Date;
 }
 
@@ -197,10 +200,12 @@ export class PayoutService {
   readonly #db: Db;
   readonly #anchor: AnchorClient;
   readonly #now: () => Date;
+  readonly #contractId: string;
 
   constructor(o: PayoutServiceOptions) {
     this.#db = o.db;
     this.#anchor = o.anchor;
+    this.#contractId = o.contractId;
     this.#now = o.now ?? (() => new Date());
   }
 
@@ -234,6 +239,13 @@ export class PayoutService {
     return toQuote(rows[0] as Row);
   }
 
+  /** What a payout of this size would cost now, before any bank account is named. Not a quote: nothing is stored or held. */
+  async indicativePrice(amountKobo: bigint): Promise<AnchorPrice> {
+    const price = await call(() => this.#anchor.indicativePrice(amountKobo));
+    if (price.amountKobo !== amountKobo) throw new ApiError("upstream_error", "the payout service priced a different naira amount");
+    return price;
+  }
+
   async getQuote(organizationId: string, id: string): Promise<Quote> {
     const { rows } = await this.#db.query("select * from quotes where id = $1 and organization_id = $2", [id, organizationId]);
     if (!rows[0]) throw new ApiError("not_found", "no such quote");
@@ -255,8 +267,13 @@ export class PayoutService {
 
     const quote = await this.getQuote(actor.organizationId, input.quoteId);
     if (quote.expiresAt.getTime() <= this.#now().getTime()) throw new ApiError("quote_expired", "this quote has expired; get a new one");
-    const used = await this.#db.query("select reference from payouts where quote_id = $1", [quote.id]);
-    if (used.rowCount) throw new ApiError("quote_used", "this quote already has a payout");
+    const used = await this.#db.query<{ reference: string }>("select reference from payouts where quote_id = $1", [quote.id]);
+    if (used.rows[0]) {
+      // A concurrent identical request may have created it since we looked: that is a repeat, not a reuse.
+      const repeat = used.rows[0].reference === input.reference ? await this.#byReference(this.#db, actor.organizationId, input.reference) : null;
+      if (repeat) return { payout: sameRequest(repeat, input), created: false };
+      throw new ApiError("quote_used", "this quote already has a payout");
+    }
 
     const a = await call(() =>
       this.#anchor.createPayout({
@@ -390,9 +407,9 @@ export class PayoutService {
         [id, a.status, a.depositTx, a.receiptTx, a.refundTx, a.bankTransferId, a.bankReference, a.failure, this.#nextSync(a.status), changed],
       );
       const after = toPayout(updated.rows[0] as Row);
-      if (before.receiptTx === null && after.receiptTx !== null) await recordEvent(client, after, "payout.settled");
+      if (before.receiptTx === null && after.receiptTx !== null) await recordEvent(client, after, "payout.settled", this.#contractId);
       const type = EVENT_FOR[after.status];
-      if (after.status !== before.status && type) await recordEvent(client, after, type);
+      if (after.status !== before.status && type) await recordEvent(client, after, type, this.#contractId);
       return after;
     });
   }
@@ -456,12 +473,20 @@ function sameRequest(existing: Payout, input: { quoteId: string; refundTo?: stri
   return existing;
 }
 
-async function recordEvent(q: Queryable, payout: Payout, type: string): Promise<void> {
-  await q.query("insert into events (id, organization_id, type, payout_id, data) values ($1, $2, $3, $4, $5)", [
-    newId("evt"),
-    payout.organizationId,
-    type,
-    payout.id,
-    JSON.stringify({ payout_id: payout.id, reference: payout.reference, status: payout.status }),
-  ]);
+/**
+ * Writes an event with a snapshot of the payout as it is now, and one pending
+ * webhook delivery per endpoint that wants it, in the caller's transaction.
+ */
+async function recordEvent(q: Queryable, payout: Payout, type: string, contractId: string): Promise<void> {
+  const id = newId("evt");
+  const { rows } = await q.query<{ seq: string }>(
+    "insert into events (id, organization_id, type, payout_id, data) values ($1, $2, $3, $4, $5) returning seq",
+    [id, payout.organizationId, type, payout.id, JSON.stringify({ payout: payoutBody(payout, contractId) })],
+  );
+  await q.query(
+    `insert into webhook_deliveries (endpoint_id, event_id, event_seq, payout_id)
+     select w.id, $1, $2, $3 from webhook_endpoints w
+     where w.organization_id = $4 and w.disabled_at is null and $5 = any (w.events)`,
+    [id, rows[0]?.seq, payout.id, payout.organizationId, type],
+  );
 }

@@ -35,6 +35,14 @@ export interface AnchorQuote {
   readonly gapBps: number;
 }
 
+/** An indicative SEP-38 price: what a payout of this size would cost now. Not firm; moves no money. */
+export interface AnchorPrice {
+  readonly amountKobo: bigint;
+  readonly payUsdc: bigint;
+  readonly feeUsdc: bigint;
+  readonly totalUsdc: bigint;
+}
+
 export type AnchorPayoutStatus = "awaiting_funds" | "funded" | "settled" | "paying_bank" | "paid" | "expired" | "refunding" | "refunded" | "needs_support";
 const STATUSES = new Set<string>(["awaiting_funds", "funded", "settled", "paying_bank", "paid", "expired", "refunding", "refunded", "needs_support"]);
 
@@ -130,6 +138,15 @@ export function parseQuote(body: unknown): AnchorQuote {
   };
 }
 
+export function parsePrice(body: unknown): AnchorPrice {
+  const p = obj(body, "price");
+  const fee = obj(p["fee"], "fee");
+  const totalUsdc = amount(p, "sell_amount", USDC_DECIMALS);
+  const feeUsdc = amount(fee, "total", USDC_DECIMALS);
+  if (feeUsdc < 0n || feeUsdc > totalUsdc) throw new AnchorError(502, "unexpected_response", "anchor response: fee is larger than the total");
+  return { amountKobo: amount(p, "buy_amount", NGN_DECIMALS), payUsdc: totalUsdc - feeUsdc, feeUsdc, totalUsdc };
+}
+
 export function parsePayout(body: unknown): AnchorPayout {
   const p = obj(body, "payout");
   const funding = obj(p["funding"], "funding");
@@ -177,6 +194,17 @@ export class AnchorClient {
       payline_bank_code: input.bankCode,
       payline_account_number: input.accountNumber,
     }).then(parseQuote);
+  }
+
+  /** SEP-38 GET /price: indicative, needs no sign-in, creates nothing at the anchor. */
+  async indicativePrice(amountKobo: bigint): Promise<AnchorPrice> {
+    const query = new URLSearchParams({
+      sell_asset: this.#o.usdcAsset,
+      buy_asset: "iso4217:NGN",
+      buy_amount: formatUnits(amountKobo, NGN_DECIMALS, NGN_DECIMALS),
+      context: "sep31",
+    });
+    return parsePrice(this.#result(await this.#request("GET", `/sep38/price?${query.toString()}`)));
   }
 
   /** Idempotent at the anchor: the same reference returns the same payout. */

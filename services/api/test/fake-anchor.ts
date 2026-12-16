@@ -76,6 +76,22 @@ export class FakeAnchor {
     app.get<{ Querystring: { account: string } }>("/auth", (req) => ({ transaction: sep10.challenge(req.query.account), network_passphrase: Networks.TESTNET }));
     app.post<{ Body: { transaction: string } }>("/auth", async (req) => ({ token: await sep10.token(req.body.transaction) }));
 
+    // Indicative price: no sign-in, nothing stored. ₦50,000.00 at the numbers below; other amounts scale.
+    app.get<{ Querystring: Record<string, string> }>("/sep38/price", async (req, reply) => {
+      const q = req.query;
+      if (q["sell_asset"] !== USDC_ASSET || q["buy_asset"] !== "iso4217:NGN" || q["context"] !== "sep31") return reply.status(400).send({ error: "bad pair", code: "unsupported_pair" });
+      if (q["buy_amount"] === "1.00") return reply.status(400).send({ error: "amount is below the ₦100 minimum", code: "invalid_amount" });
+      return {
+        sell_asset: USDC_ASSET,
+        sell_amount: "36.3324439",
+        buy_asset: "iso4217:NGN",
+        buy_amount: q["buy_amount"],
+        price: "0.000723033708",
+        total_price: "0.000726648878",
+        fee: { total: "0.1807585", asset: USDC_ASSET, details: [] },
+      };
+    });
+
     app.post<{ Body: Record<string, string> }>("/sep38/quote", async (req, reply) => {
       const account = await authed(req.headers.authorization);
       const b = req.body;

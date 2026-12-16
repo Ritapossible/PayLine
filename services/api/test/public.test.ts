@@ -1,0 +1,119 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { Keypair } from "@stellar/stellar-sdk";
+import { gapSentence } from "../src/bodies.js";
+import { harness, truncate, url, type Harness } from "./helpers.js";
+
+describe("gapSentence", () => {
+  it("says the CBN gap in plain words", () => {
+    expect(gapSentence(80)).toBe("You received 0.8% fewer naira than the CBN rate");
+    expect(gapSentence(123)).toBe("You received 1.23% fewer naira than the CBN rate");
+    expect(gapSentence(100)).toBe("You received 1% fewer naira than the CBN rate");
+    expect(gapSentence(-5)).toBe("You received 0.05% more naira than the CBN rate");
+    expect(gapSentence(0)).toBe("You received exactly the CBN rate");
+  });
+});
+
+describe.skipIf(!url)("keyless routes for agents", () => {
+  let h: Harness;
+  beforeAll(async () => {
+    // The MCP server runs beside the API and forwards each agent's address; only it is believed.
+    h = await harness({ limits: { resolve: 3, price: 2, x402: 1000, read: 1000 }, trustProxy: ["127.0.0.1"] });
+  });
+  afterAll(() => h.close());
+  beforeEach(async () => {
+    await truncate(h.db);
+    h.anchor.reset();
+  });
+
+  // Each test uses its own caller address, so the per-IP windows do not leak between tests.
+  let ip = 0;
+  const from = () => `10.0.0.${++ip}`;
+
+  it("checks an account name with no key, masking the number", async () => {
+    const remoteAddress = from();
+    const res = await h.app.inject({ method: "POST", url: "/v1/public/bank-accounts/resolve", remoteAddress, payload: { bank_code: "058", account_number: "0123456789" } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ bank_code: "058", bank_name: "Guaranty Trust Bank", account_number: "******6789", account_name: "ADA OKAFOR", network: "stellar:testnet" });
+    const missing = await h.app.inject({ method: "POST", url: "/v1/public/bank-accounts/resolve", remoteAddress, payload: { bank_code: "058", account_number: "0000000000" } });
+    expect(missing.statusCode).toBe(422);
+    expect(missing.json()).toMatchObject({ code: "account_not_found" });
+  });
+
+  it("limits name lookups per caller", async () => {
+    const remoteAddress = from();
+    const lookup = (addr = remoteAddress) =>
+      h.app.inject({ method: "POST", url: "/v1/public/bank-accounts/resolve", remoteAddress: addr, payload: { bank_code: "058", account_number: "0123456789" } });
+    for (let i = 0; i < 3; i++) expect((await lookup()).statusCode).toBe(200);
+    const limited = await lookup();
+    expect(limited.statusCode).toBe(429);
+    expect(limited.json()).toMatchObject({ code: "rate_limited" });
+    // Another caller is unaffected.
+    expect((await lookup(from())).statusCode).toBe(200);
+  });
+
+  it("counts agents behind a trusted proxy (the MCP server) one by one, and ignores the header from anyone else", async () => {
+    const viaMcp = (agentIp: string, remoteAddress = "127.0.0.1") =>
+      h.app.inject({ method: "GET", url: "/v1/public/price?amount_ngn=50000", remoteAddress, headers: { "x-forwarded-for": agentIp } });
+    expect((await viaMcp("198.51.100.1")).statusCode).toBe(200);
+    expect((await viaMcp("198.51.100.1")).statusCode).toBe(200);
+    expect((await viaMcp("198.51.100.1")).statusCode).toBe(429);
+    expect((await viaMcp("198.51.100.2")).statusCode).toBe(200);
+    // A caller that is not the proxy cannot pick a fresh address per request.
+    const direct = from();
+    expect((await viaMcp("198.51.100.3", direct)).statusCode).toBe(200);
+    expect((await viaMcp("198.51.100.4", direct)).statusCode).toBe(200);
+    expect((await viaMcp("198.51.100.5", direct)).statusCode).toBe(429);
+  });
+
+  it("gives an indicative price with the fee on its own line, and creates nothing at the anchor", async () => {
+    const remoteAddress = from();
+    const res = await h.app.inject({ method: "GET", url: "/v1/public/price?amount_ngn=50000", remoteAddress });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ amount_ngn: "50000.00", pay_usdc: "36.1516854", fee_usdc: "0.1807585", total_usdc: "36.3324439", indicative: true });
+    expect(h.anchor.quotes.size).toBe(0);
+    const small = await h.app.inject({ method: "GET", url: "/v1/public/price?amount_ngn=1", remoteAddress });
+    expect(small.statusCode).toBe(422);
+    expect(small.json()).toMatchObject({ code: "invalid_amount" });
+    const limited = await h.app.inject({ method: "GET", url: "/v1/public/price?amount_ngn=50000", remoteAddress });
+    expect(limited.statusCode).toBe(429);
+  });
+
+  it("serves an x402 payout's receipt by id, and nothing for other payouts", async () => {
+    const agent = Keypair.random().publicKey();
+    const created = await h.app.inject({
+      method: "POST",
+      url: "/v1/x402/payouts",
+      payload: { amount_ngn: "20000", bank_code: "058", account_number: "0123456789", reference: "r-1", refund_to: agent },
+    });
+    expect(created.statusCode).toBe(402);
+    const id = created.json<{ payout: { id: string; status: string } }>().payout.id;
+
+    const before = await h.app.inject({ method: "GET", url: `/v1/x402/payouts/${id}/receipt` });
+    expect(before.statusCode).toBe(200);
+    expect(before.json()).toMatchObject({
+      payout_id: id,
+      status: "awaiting_funds",
+      amount_ngn: "20000.00",
+      fee_usdc: "0.1807585",
+      executed_rate: "1383.0613830",
+      reference_rate: "1397.0317000",
+      gap_bps: 100,
+      gap: "You received 1% fewer naira than the CBN rate",
+      bank: { account_name: "ADA OKAFOR", account_number: "******6789" },
+      receipt: null,
+      settlement: "Live Stellar Testnet settlement · sandbox bank payout",
+    });
+
+    const anchorId = [...h.anchor.payouts.keys()][0] ?? "";
+    h.anchor.move(anchorId, { status: "paid", deposit_tx: "d".repeat(64), receipt_tx: "e".repeat(64), bank_reference: "API-TRANSFER-1" });
+    const after = await h.app.inject({ method: "GET", url: `/v1/x402/payouts/${id}/receipt` });
+    expect(after.json()).toMatchObject({
+      status: "paid",
+      bank_reference: "API-TRANSFER-1",
+      receipt: { tx: "e".repeat(64), url: `https://stellar.expert/explorer/testnet/tx/${"e".repeat(64)}` },
+    });
+
+    const unknown = await h.app.inject({ method: "GET", url: "/v1/x402/payouts/po_nope/receipt" });
+    expect(unknown.statusCode).toBe(404);
+  });
+});

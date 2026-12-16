@@ -15,6 +15,12 @@ export interface ApiConfig {
   /** Payline's own Privy app id; email and Google sign-in are off without it. */
   readonly privyAppId?: string;
   readonly corsOrigins: readonly string[];
+  /**
+   * Whose X-Forwarded-For to believe for the caller's IP (rate limits): `true`
+   * behind a platform proxy (Railway and the like), or the addresses of the
+   * MCP server and other proxies in front. Never `true` when the API is reachable directly.
+   */
+  readonly trustProxy: boolean | readonly string[];
   /** The anchor that quotes and pays naira (ours on testnet), and the API's key for signing in to it. */
   readonly anchorUrl: string;
   readonly anchorClientKey: Keypair;
@@ -28,6 +34,10 @@ export interface ApiConfig {
   readonly agentCapPerDayKobo: bigint;
   /** Key for the bank-account hash behind the per-account agent limit. */
   readonly accountRefSecret: string;
+  /** Master key webhook endpoint secrets are derived from. */
+  readonly webhookSecret: string;
+  /** Local development only: webhooks may go to http:// and private addresses. */
+  readonly webhookAllowPrivate: boolean;
 }
 
 export class ConfigError extends Error {
@@ -104,6 +114,18 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
   const accountRefSecret = required(env, "API_ACCOUNT_REF_SECRET");
   if (Buffer.byteLength(accountRefSecret) < 32) throw new ConfigError("API_ACCOUNT_REF_SECRET must be at least 32 bytes");
 
+  const webhookSecret = required(env, "API_WEBHOOK_SECRET");
+  if (Buffer.byteLength(webhookSecret) < 32) throw new ConfigError("API_WEBHOOK_SECRET must be at least 32 bytes");
+  const allowPrivate = env["API_WEBHOOK_ALLOW_PRIVATE"]?.trim() || "false";
+  if (allowPrivate !== "true" && allowPrivate !== "false") throw new ConfigError("API_WEBHOOK_ALLOW_PRIVATE must be true or false");
+
+  const trustRaw = env["API_TRUST_PROXY"]?.trim() || "false";
+  const trustProxy =
+    trustRaw === "true" ? true : trustRaw === "false" ? false : trustRaw.split(",").map((a) => a.trim()).filter(Boolean);
+  if (Array.isArray(trustProxy) && !trustProxy.every((a) => /^[0-9a-fA-F:.]+(\/[0-9]{1,3})?$/.test(a))) {
+    throw new ConfigError("API_TRUST_PROXY must be true, false, or a comma-separated list of IP addresses or CIDR ranges");
+  }
+
   const privyAppId = env["PRIVY_APP_ID"]?.trim();
   const config: ApiConfig = {
     databaseUrl: required(env, "DATABASE_URL"),
@@ -113,6 +135,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     sep10SigningKey: Keypair.fromSecret(signing),
     sessionSecret,
     corsOrigins,
+    trustProxy,
     anchorUrl,
     anchorClientKey: Keypair.fromSecret(anchorClient),
     contractId,
@@ -122,6 +145,8 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     agentCapPerPaymentKobo,
     agentCapPerDayKobo,
     accountRefSecret,
+    webhookSecret,
+    webhookAllowPrivate: allowPrivate === "true",
   };
   return privyAppId ? { ...config, privyAppId } : config;
 }

@@ -6,7 +6,11 @@ import type { Db } from "./db.js";
 import { ApiError } from "./errors.js";
 import { createKey, listKeys, revokeKey, type ApiKey } from "./keys.js";
 import { registerPayoutRoutes, type PayoutRoutesOptions } from "./routes-payouts.js";
+import { registerPublicRoutes } from "./routes-public.js";
 import { registerX402Routes } from "./routes-x402.js";
+import { RateLimiter } from "./rate-limit.js";
+import { registerWebhookRoutes } from "./routes-webhooks.js";
+import type { WebhookService } from "./webhooks.js";
 import type { X402Service } from "./x402.js";
 
 export interface ServerOptions {
@@ -24,6 +28,12 @@ export interface ServerOptions {
   readonly payouts?: Omit<PayoutRoutesOptions, "auth">;
   /** The x402 endpoint for agents; needs `payouts`. */
   readonly x402?: X402Service;
+  /** Signed webhooks; their routes are left out when absent. */
+  readonly webhooks?: WebhookService;
+  /** Counts keyless requests per caller; one per process unless a test passes its own. */
+  readonly limiter?: RateLimiter;
+  /** Trust X-Forwarded-For from a proxy in front (Railway and the like), so limits count real callers. */
+  readonly trustProxy?: boolean | readonly string[];
   readonly logger?: boolean;
 }
 
@@ -51,6 +61,7 @@ export function buildServer(o: ServerOptions): FastifyInstance {
   const app = Fastify({
     logger: o.logger ?? false,
     bodyLimit: 64 * 1024,
+    trustProxy: typeof o.trustProxy === "boolean" || o.trustProxy === undefined ? (o.trustProxy ?? false) : [...o.trustProxy],
     // Unknown fields are refused, not silently dropped: a typo in a payout request must fail loudly.
     ajv: { customOptions: { removeAdditional: false } },
   });
@@ -161,8 +172,13 @@ export function buildServer(o: ServerOptions): FastifyInstance {
     keyBody(await revokeKey(o.db, await o.auth.session(request.headers.authorization), request.params.id)),
   );
 
-  if (o.payouts) registerPayoutRoutes(app, { ...o.payouts, auth: o.auth });
-  if (o.payouts && o.x402) registerX402Routes(app, { x402: o.x402, payouts: o.payouts.payouts, contractId: o.payouts.contractId });
+  const limiter = o.limiter ?? new RateLimiter();
+  if (o.payouts) {
+    registerPayoutRoutes(app, { ...o.payouts, auth: o.auth });
+    registerPublicRoutes(app, { banks: o.payouts.banks, payouts: o.payouts.payouts, limiter });
+  }
+  if (o.webhooks) registerWebhookRoutes(app, { auth: o.auth, webhooks: o.webhooks });
+  if (o.payouts && o.x402) registerX402Routes(app, { x402: o.x402, payouts: o.payouts.payouts, contractId: o.payouts.contractId, limiter });
 
   return app;
 }

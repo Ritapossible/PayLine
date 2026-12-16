@@ -151,6 +151,11 @@ async function main(): Promise<void> {
     env.set("API_ACCOUNT_REF_SECRET", randomBytes(32).toString("hex"));
     console.log("created API_ACCOUNT_REF_SECRET (saved to .env)");
   }
+  // Webhook endpoint secrets are derived from this key, so none is stored in the database.
+  if (env.get("API_WEBHOOK_SECRET") === undefined) {
+    env.set("API_WEBHOOK_SECRET", randomBytes(32).toString("hex"));
+    console.log("created API_WEBHOOK_SECRET (saved to .env)");
+  }
 
   const usdcContractId = USDC.contractId(NETWORK_PASSPHRASE);
   env.set("USDC_ISSUER", USDC_ISSUER);

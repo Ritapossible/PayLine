@@ -13,6 +13,7 @@ import { createDb, type Db } from "./db.js";
 import { PayoutService } from "./payouts.js";
 import { PrivyVerifier } from "./privy.js";
 import { buildServer } from "./server.js";
+import { WebhookService } from "./webhooks.js";
 import { X402_NETWORK, X402Service } from "./x402.js";
 
 /** Single-use SEP-10 challenges, kept in `sep10_challenges`. Old rows are pruned as new ones arrive. */
@@ -46,6 +47,7 @@ export async function discoverAnchor(baseUrl: string): Promise<{ signingKey: str
 export interface Runtime {
   readonly db: Db;
   readonly payouts: PayoutService;
+  readonly webhooks: WebhookService;
   http(logger: boolean): FastifyInstance;
 }
 
@@ -73,7 +75,7 @@ export async function createRuntime(config: ApiConfig): Promise<Runtime> {
     homeDomain: found.homeDomain,
     usdcAsset: `stellar:USDC:${config.usdcIssuer}`,
   });
-  const payouts = new PayoutService({ db, anchor });
+  const payouts = new PayoutService({ db, anchor, contractId: config.contractId });
   const banks = new Banks(new NombaRail());
 
   const resourceServer = new x402ResourceServer(new HTTPFacilitatorClient({ url: config.facilitatorUrl })).register(X402_NETWORK, new ExactStellarScheme());
@@ -89,9 +91,12 @@ export async function createRuntime(config: ApiConfig): Promise<Runtime> {
     resourceUrl: `${config.baseUrl}/v1/x402/payouts`,
   });
 
+  const webhooks = new WebhookService({ db, secretKey: config.webhookSecret, allowPrivate: config.webhookAllowPrivate });
+
   return {
     db,
     payouts,
+    webhooks,
     http: (logger) =>
       buildServer({
         db,
@@ -101,8 +106,10 @@ export async function createRuntime(config: ApiConfig): Promise<Runtime> {
         networkPassphrase: Networks.TESTNET,
         baseUrl: config.baseUrl,
         corsOrigins: config.corsOrigins,
+        trustProxy: config.trustProxy,
         payouts: { banks, payouts, contractId: config.contractId },
         x402,
+        webhooks,
         logger,
       }),
   };
