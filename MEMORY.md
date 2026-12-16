@@ -52,7 +52,7 @@ Full Orbit asks for something built with what Stellar shipped in 2026: post-quan
 - **Funding:** balance mode (treasury smart account; API key is an Ed25519 signer limited by an on-chain spending-limit policy the owner approves) or deposit mode (a **muxed address** per payout on the anchor account).
 - **Single payouts get receipts too**, written by the settler with `record_payout`.
 - **Keys:** self-serve in the dashboard, `pl_test_` prefix, stored hashed. 10kobo issues keys by hand; we don't.
-- **Webhooks:** `Payline-Signature: t=..,v1=HMAC-SHA256("t.body")`, `Payline-Event-Id`, 5-minute tolerance, retries for 24 hours.
+- **Webhooks:** `Payline-Signature: t=..,v1=HMAC-SHA256("t.body")`, `Payline-Event-Id`, 5-minute tolerance, retries for 24 hours (built 16 Dec; see below).
 - **Errors:** `{ code, message }`; codes listed in `API.md`.
 - **MCP server** holds no wallet and signs nothing; money moves only through x402.
 - **OpenAPI** (`openapi.yaml`) is the source of truth for the REST API and the SDK types.
@@ -131,6 +131,16 @@ Full Orbit asks for something built with what Stellar shipped in 2026: post-quan
 - **Events** are written in the same transaction as the change (outbox), ordered by a sequence. `payout.settled` comes from the receipt appearing, not from seeing the `settled` status, because the anchor can pass through it between two reads (it did on testnet).
 - **Nomba test accounts:** `0000000201` returns code 201 with no transaction id ("rely on web hook"); the payout honestly stays `paying_bank` / `PENDING_BILLING`. Ordinary account numbers get an `API-TRANSFER-...` id. Smoke tests use an ordinary number for the paid path.
 - Unknown request fields are refused; CSV exports defuse spreadsheet formulas.
+
+### Agent routes, MCP and webhooks (decided 16 Dec)
+- **Keyless routes for agents:** `GET /v1/banks`, `POST /v1/public/bank-accounts/resolve`, `GET /v1/public/price` (indicative, from SEP-38 `GET /price`, creates no quote), the x402 routes and `GET /v1/x402/payouts/{id}/receipt`. Limited per caller IP in code (name checks 10 a minute, prices 30, x402 creation 30, reads 120; `429 rate_limited`). The limiter is in memory, fine for one API process; a shared store is needed before running several.
+- **Trust proxy:** off by default. `API_TRUST_PROXY` lists the proxies (the MCP server among them) whose `X-Forwarded-For` counts, so one agent cannot spoof another's address to dodge limits.
+- **MCP server (`services/mcp`):** a thin client of those routes, no database, no wallet, signs nothing. `create_payout` relays the 402 and, when the agent sends `payment_signature`, the signed payment. Streamable HTTP runs stateless with JSON responses; stdio for local clients (`pnpm --silent` keeps stdout clean).
+- **Webhook endpoints are created only by a signed-in person**, never an API key, so a leaked key cannot redirect events. At most 10 per organization.
+- **Secrets are derived, not stored:** `whsec_` + HMAC(`API_WEBHOOK_SECRET`, endpoint id), shown once. Rotating `API_WEBHOOK_SECRET` rotates every endpoint's secret.
+- **Deliveries are queued in the event's own transaction** (outbox), and only for endpoints that existed then. Ordered per endpoint and payout: a later event waits until the earlier one is delivered or failed. Backoff 30 s doubling to 1 h, for 24 hours; timeout 10 s.
+- **SSRF guard:** https and public hosts only; every send resolves through a lookup that refuses private, loopback, link-local and IPv4-mapped addresses; redirects are not followed. `API_WEBHOOK_ALLOW_PRIVATE=true` is for local tests only.
+- **Race fixed 16 Dec:** two identical `POST /v1/payouts` at once could answer `quote_used` to the second; it now gets the same payout.
 
 ### Sign-in (decided 15 Dec)
 - **Two ways in, one account.** People new to crypto sign in with **Privy** (email or Google, no seed phrase), the same pattern as CarePurse. People with a Stellar wallet sign in with **SEP-10** (sign a challenge). The passkey smart-wallet plan (`smart-account-kit`) stays: it is how a signed-in employer approves money, not how they log in.

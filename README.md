@@ -53,7 +53,14 @@ pnpm api               # run the Payline API (sign-in, API keys, banks, quotes, 
 pnpm smoke:api         # live: Stellar sign-in with the treasury, create, use and revoke an API key (API running)
 pnpm smoke:payouts     # live through the API with a key: quote, payout, deposit, receipt, Nomba transfer, refund (anchor and API running)
 pnpm demo:agent        # live: an agent wallet pays a bank account through x402 (402, sign, retry, settle) (anchor and API running)
+pnpm mcp               # MCP server over HTTP at http://localhost:8789/mcp (API running)
 cd contracts && cargo test
+```
+
+**Use Payline from Claude Desktop.** Add this to `claude_desktop_config.json` with the API running:
+
+```json
+{ "mcpServers": { "payline": { "command": "pnpm", "args": ["--silent", "--dir", "/path/to/payline", "mcp:stdio"], "env": { "PAYLINE_API_URL": "http://localhost:8788" } } } }
 ```
 
 `pnpm setup:testnet` is safe to re-run. Secrets stay in `.env`; public keys go to `deploy/testnet.json`. The full `pnpm demo` command arrives with the app.

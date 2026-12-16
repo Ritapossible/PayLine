@@ -34,7 +34,8 @@ The employer and agents never touch bank rails directly. USDC settles on-chain f
 |---|---|---|
 | Contract | `contracts/payline_registry` | Payees, owner-only destinations, the payroll run, append-only receipts |
 | Web app | `apps/web` | Employer dashboard, payee app, public receipt pages |
-| Payout API | `services/api` | Sign-in (Privy email/Google or Stellar SEP-10, one account), organizations, API keys, banks and name checks, quotes and payouts through the anchor (SEP-10 + SEP-38 client), status sync, event outbox, x402 for agents with limits in code; next: webhooks, MCP server |
+| Payout API | `services/api` | Sign-in (Privy email/Google or Stellar SEP-10, one account), organizations, API keys, banks and name checks, quotes and payouts through the anchor (SEP-10 + SEP-38 client), status sync, event outbox, x402 for agents with limits in code, keyless agent routes with per-caller rate limits, signed webhooks with retries |
+| MCP server | `services/mcp` | Six tools over the API's keyless routes, streamable HTTP or stdio; holds no wallet and signs nothing |
 | Payroll engine | `services/engine` | Split, quote, reference rate, preview, build the `run_payroll` call |
 | SDK | `packages/sdk` | Typed client from `openapi.yaml`, `verifyWebhook()` |
 | Sandbox anchor | `services/anchor` | SEP-10 auth, SEP-38 quotes, payouts with muxed deposit addresses, Horizon deposit watcher, settler (receipt, bank payout, refunds) |
@@ -109,6 +110,18 @@ Deployed on testnet: [`CBNM2GO7XL2QZQUQRPIXTKCWBGCJO2O7G45O4EGGU76Q2TFDXFN5HUDP`
 **Why payTo is the anchor's plain G address.** The facilitator checks the transfer event's recipient against `payTo`, and the USDC contract reports the base account there (the muxed id goes in the event data), so a muxed deposit address never verifies (live run, 16 Dec: `invalid_exact_stellar_payload_event_wrong_to`). The anchor therefore matches an x402 transfer by its transaction once named, else by its sender: a wallet can have one armed payout waiting for an unnamed transfer, so the sender is never ambiguous. A plain payment from a wallet that armed nothing (a treasury top-up) is not a deposit. A late or wrong-amount x402 transfer is refunded, never kept.
 
 Caps (₦50,000 a payout, ₦100,000 per rolling 24 hours, in sandbox) and the idempotency `reference` are enforced in the API, in code.
+
+## Webhooks
+
+1. **Outbox.** Every payout change writes its event (with a sequence number and a snapshot of the payout) in the same transaction as the change. The same transaction adds one delivery row for each active endpoint of the organization that wants that event type, so nothing is lost between the change and the send.
+2. **Deliver.** The API worker sends due deliveries every few seconds: signed with `Payline-Signature` (HMAC-SHA256 over `"<t>.<body>"`), one endpoint's deliveries in turn, different endpoints side by side. A delivery waits while an earlier one for the same endpoint and payout is still pending, so a receiver never sees `payout.paid` before `payout.settled`.
+3. **Retry.** A non-2xx answer, timeout (10 seconds) or network error is retried after 30 seconds, doubling up to an hour, for 24 hours; then the delivery is `failed` and the next event goes.
+4. **Secrets** are derived, never stored: `whsec_` plus an HMAC of the endpoint id under `API_WEBHOOK_SECRET`. The secret is shown once when the endpoint is created.
+5. **SSRF guard.** URLs must be https on a public host. Each send resolves the host through a lookup that refuses private, loopback, link-local and IPv4-mapped private addresses, so a DNS change after registration cannot reach the internal network. Redirects are not followed.
+
+## MCP server
+
+`services/mcp` turns the six tools in `API.md` into calls to the keyless routes (`/v1/banks`, `/v1/public/...`, `/v1/x402/...`). It has no database, no keys and no wallet. `create_payout` returns the x402 requirements from the API's 402; the agent's own wallet signs the USDC transfer and sends it back through the same tool, and the API settles it with the usual limits. The HTTP transport is stateless (a fresh server per request), so it scales like any web handler; stdio serves local clients. The API's per-caller limits see each agent's address because the MCP server forwards it, and the API trusts that header only from addresses in `API_TRUST_PROXY`.
 
 ## Rate receipt
 

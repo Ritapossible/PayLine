@@ -104,8 +104,24 @@ A person or agent registered to an employer. The payee's owner sets the split an
 | `POST /v1/payroll-runs/{id}/submit` | Signs and settles (balance mode) |
 | `GET /v1/payroll-runs/{id}` | Run status with every payout |
 | `GET /v1/payees`, `POST /v1/payees/invite` | Read payees, invite one (the payee accepts in the app) |
-| `GET /v1/receipts/{id}` | Receipt with on-chain proof |
-| `POST /v1/webhook-endpoints` | Register a webhook URL; returns its signing secret once |
+| `GET /v1/receipts/{id}` | Receipt with on-chain proof (planned; agents already have `GET /v1/x402/payouts/{id}/receipt`) |
+| `POST /v1/webhook-endpoints` | `{ url, events? }` to an endpoint and its signing secret, shown once (dashboard sign-in only) |
+| `GET /v1/webhook-endpoints`, `DELETE /v1/webhook-endpoints/{id}` | List endpoints; disable one (its pending deliveries are cancelled) |
+| `GET /v1/webhook-endpoints/{id}/deliveries` | Recent deliveries: status, attempts, last HTTP status or error, next attempt |
+
+### Keyless routes
+
+These need no key, for agents and the MCP server. Each is limited per caller IP (`429 rate_limited`, the message says when to try again): name checks 10 a minute, prices 30, x402 payout creation 30, reads 120.
+
+| Method and path | What it does |
+|---|---|
+| `GET /v1/banks` | Nigerian banks and their codes |
+| `POST /v1/public/bank-accounts/resolve` | `{ bank_code, account_number }` to `{ bank_code, bank_name, account_number, account_name }`, with the number masked |
+| `GET /v1/public/price?amount_ngn=` | Indicative price from the anchor's SEP-38 `GET /price`: `pay_usdc`, `fee_usdc`, `total_usdc`, `indicative: true`. Creates no quote; the firm price comes with the x402 payout |
+| `POST /v1/x402/payouts`, `GET /v1/x402/payouts/{id}` | Agent payouts over x402 (below) |
+| `GET /v1/x402/payouts/{id}/receipt` | The payout's rate receipt: executed rate, CBN rate and its source, `gap_bps` with a plain sentence, the fee on its own line, the masked bank account, the bank reference and the on-chain receipt (`null` until the settler writes it) |
+
+Behind a proxy, set `API_TRUST_PROXY` to the proxy's addresses (or `true`) so limits count the forwarded caller, not the proxy.
 
 Keys are self-serve in the dashboard (Settings, Developers). `pl_test_` keys only exist on testnet.
 
@@ -126,14 +142,24 @@ Dashboard calls send `Authorization: Bearer <Privy access token or Stellar sign-
 ## Idempotency, errors and limits
 
 - `POST /v1/payouts` requires `reference`; the same key and reference always returns the same payout. Other POSTs accept an `Idempotency-Key` header.
-- Errors are `{ "code": "...", "message": "..." }` with these codes: `invalid_request` (400), `unauthorized` (401), `invalid_key` (401), `forbidden` (403), `not_found` (404), `quote_expired` (410), `reference_used` (409), `quote_used` (409), `identity_in_use` (409), `identity_conflict` (409), `account_not_found` (422), `invalid_amount` (422, below the minimum or above the maximum; the message says which), `too_many_keys` (422), `over_payment_limit` (422), `over_daily_limit` (422), `payer_busy` (409, x402: this wallet has another payment settling), `insufficient_allowance` (422, balance mode), `rate_limited` (429), `upstream_error` (502), `bank_unavailable` (503), `anchor_unavailable` (503), `sign_in_unavailable` (503).
+- Errors are `{ "code": "...", "message": "..." }` with these codes: `invalid_request` (400), `unauthorized` (401), `invalid_key` (401), `forbidden` (403), `not_found` (404), `quote_expired` (410), `reference_used` (409), `quote_used` (409), `identity_in_use` (409), `identity_conflict` (409), `account_not_found` (422), `invalid_amount` (422, below the minimum or above the maximum; the message says which), `too_many_keys` (422), `too_many_endpoints` (422, at most 10 active webhook endpoints), `over_payment_limit` (422), `over_daily_limit` (422), `payer_busy` (409, x402: this wallet has another payment settling), `insufficient_allowance` (422, balance mode), `rate_limited` (429), `upstream_error` (502), `bank_unavailable` (503), `anchor_unavailable` (503), `sign_in_unavailable` (503).
 - Testnet limits: ₦50,000 a payout and ₦100,000 per rolling 24 hours for x402 (each for the paying wallet, the refund wallet and the bank account); per-key daily limits for API keys, set by the owner.
 
 ## Webhooks
 
 Events are written in the same database transaction as the change they report, in a strict order (`payout.settled` follows the on-chain receipt, so it is sent even if the payout moved on before we read it). Events: `payout.settled`, `payout.paid`, `payout.refunded`, `payout.expired`, `payout.needs_support`, `payroll_run.settled`.
 
-Each delivery is signed: `Payline-Signature: t=<unix>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">` with the endpoint secret, plus `Payline-Event-Id` for de-duplication. Reject signatures older than 5 minutes. Any 2xx acknowledges; failures retry with exponential backoff for 24 hours.
+Endpoints are created by a signed-in person in the dashboard (an API key cannot add one, so a leaked key cannot send events elsewhere). At most 10 per organization. An endpoint gets the events that happen after it was created, filtered by its `events` list (default: all). The URL must be `https`, on a public host, with no credentials or fragment; Payline refuses private, loopback and link-local addresses, checks the address again at every delivery, and never follows redirects.
+
+Each delivery is a POST with this body:
+
+```json
+{ "id": "evt_...", "type": "payout.paid", "created_at": "2026-12-16T10:01:40Z", "sequence": 42, "network": "stellar:testnet", "data": { "payout": { "id": "po_...", "status": "paid", "...": "..." } } }
+```
+
+`data.payout` is the payout as it was when the event happened. Headers: `Payline-Signature: t=<unix>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">` with the endpoint secret, `Payline-Event-Id` for de-duplication and `Payline-Event-Type`. Reject signatures older than 5 minutes, and compare in constant time.
+
+Any 2xx within 10 seconds acknowledges. Anything else is retried with exponential backoff (30 seconds, doubling, at most an hour apart) for 24 hours, then marked `failed`. Events for one payout reach an endpoint in order: a later event waits until the earlier one is delivered or has failed for good.
 
 ## x402 for agents
 
@@ -150,18 +176,23 @@ Limits are plain code, never a prompt: the per-payout cap and the refund wallet'
 
 ## MCP server
 
-Hosted at `https://api.payline.dev/mcp` (streamable HTTP). Tools:
+`services/mcp`, a thin layer over the keyless routes above. It holds no wallet and signs nothing. Two ways to run it:
+
+- **Streamable HTTP:** `pnpm mcp` serves `POST /mcp` (stateless JSON responses) and `GET /health` on `MCP_PORT` (default 8789). Hosted at `https://api.payline.dev/mcp` once deployed.
+- **stdio**, for Claude Desktop and other local clients: `pnpm --silent --dir <repo> mcp:stdio`.
+
+`PAYLINE_API_URL` points it at the API. Behind a proxy, `MCP_TRUST_PROXY` lets it forward the caller's address so the API's per-caller limits apply to each agent, not to the MCP server.
 
 | Tool | Moves money? |
 |---|---|
-| `list_banks` | No |
-| `resolve_bank_account` | No |
-| `quote_naira_payout` | No; returns the quote and the account name |
-| `create_payout` | Returns x402 payment requirements; money moves only when the agent's wallet pays them |
+| `list_banks` | No; optional `search` by name |
+| `resolve_bank_account` | No; returns the account holder's name |
+| `quote_naira_payout` | No; the account name and an indicative price, with the fee on its own line |
+| `create_payout` | Without `payment_signature`: returns the firm quote, the payout and the x402 payment requirements. With the agent's signed `payment_signature`: Payline settles it. Money moves only when the agent's own wallet signs |
 | `get_payout` | No |
-| `get_receipt` | No |
+| `get_receipt` | No; the rate receipt with the on-chain proof |
 
-The MCP server holds no wallet and signs nothing.
+API errors come back as tool errors with the same `{ code, message }`. Limits are the x402 limits, enforced by the API in code.
 
 ## TypeScript SDK
 

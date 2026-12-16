@@ -60,12 +60,12 @@ Consequences for the contract:
 
 ### Step 3: Payout API (20-21 Dec), Must
 - [x] `services/api` (Fastify + Postgres): banks, resolve, quotes, payouts, list, CSV (done 15 Dec; `pnpm smoke:payouts` passes live: [deposit](https://stellar.expert/explorer/testnet/tx/81e9c3cd5ace446d002b9cba87767a52a40f67c2aa3b69f895a4d62d59e1387e), [receipt](https://stellar.expert/explorer/testnet/tx/28df3a8cc2302783297c201ddd8cdacfaae194184399752c96ce883b1d0466dc), [refund](https://stellar.expert/explorer/testnet/tx/a890ead90d8cfd1b5af46c545dbfc597ade26f2631be9b7a2b2a7b75ea7f2dd8))
-- [ ] Receipts endpoint with the on-chain proof
+- [ ] Receipts endpoint with the on-chain proof (agents' `GET /v1/x402/payouts/{id}/receipt` done 16 Dec; the keyed `/v1/receipts/{id}` is left)
 - [x] Sign-in: Privy (email or Google) for people new to crypto and Stellar SEP-10, linked to one account; organizations (done 15 Dec, `pnpm smoke:api` passes live)
 - [x] Self-serve API keys (hashed at rest, `pl_test_` prefix, shown once, revocable) (done 15 Dec)
 - [x] Idempotent `reference`, also across a crash between the anchor and our database (done 15 Dec)
 - [x] Payout statuses from `API.md`, synced from the anchor, with an event outbox for webhooks (done 15 Dec)
-- [ ] Signed webhooks with retries
+- [x] Signed webhooks with retries (16 Dec): endpoints from the dashboard sign-in, derived secrets, ordered per payout, backoff for 24 hours, SSRF guard
 - [ ] `openapi.yaml` kept in sync and checked in CI
 
 ### Scope freeze (22 Dec)
@@ -81,7 +81,7 @@ No new features after this point. Only the items in this plan and fixes.
 ### Step 5: Agents, Must (x402) · Should (MCP). Moved up to 16-18 Dec: agent payments are the centre of the pitch (see MEMORY.md, Hackathon themes), and they reuse the payout API from Step 3. Webhooks follow straight after.
 - [x] `POST /v1/x402/payouts` with `@x402/core` and `@x402/stellar`, limits in code (16 Dec)
 - [x] Agent demo script that pays a bank through 402 (`pnpm demo:agent`, live on testnet 16 Dec)
-- [ ] MCP server with the six tools in `API.md`
+- [x] MCP server with the six tools in `API.md` (16 Dec): `services/mcp`, streamable HTTP and stdio, over new keyless routes (name check, indicative price, x402 receipt) with per-caller rate limits
 
 ### Step 6: SDK, docs, deploy, video (27-28 Dec)
 - [ ] `@payline/sdk` generated types + client + `verifyWebhook()`
