@@ -35,7 +35,7 @@ import {
 const RPC_URL = "https://soroban-testnet.stellar.org";
 
 interface Role {
-  readonly name: "treasury" | "anchor" | "settler" | "fees" | "agent";
+  readonly name: "treasury" | "anchor" | "settler" | "fees" | "agent" | "relayer";
   readonly envKey: string;
   /** USDC this account should hold; null means it needs no USDC trustline. */
   readonly usdcTarget: string | null;
@@ -48,6 +48,8 @@ const ROLES: readonly Role[] = [
   { name: "fees", envKey: "FEES_SECRET", usdcTarget: "0" },
   // The wallet of the demo agent (pnpm demo:agent). It is an outside client: Payline never holds it.
   { name: "agent", envKey: "AGENT_DEMO_SECRET", usdcTarget: "20" },
+  // Sends Circle's CCTP mint_and_forward so USDC from other chains lands in the treasury. XLM for fees only, never USDC.
+  { name: "relayer", envKey: "CCTP_RELAYER_SECRET", usdcTarget: null },
 ];
 
 function keypairFor(env: EnvFile, role: Role): Keypair {

@@ -3,6 +3,7 @@ import { HTTPFacilitatorClient } from "@x402/core/http";
 import { x402ResourceServer } from "@x402/core/server";
 import { ExactStellarScheme } from "@x402/stellar/exact/server";
 import { NombaRail } from "@payline/bank-rail";
+import { IrisClient, RpcStellarReceiver } from "@payline/chains";
 import { HORIZON_URL, Sep10, type ClaimChallenge } from "@payline/stellar";
 import { fetchCbnUsdRate, type ReferenceRate } from "@payline/shared";
 import type { FastifyInstance } from "fastify";
@@ -12,6 +13,7 @@ import { Authenticator } from "./auth.js";
 import { Banks } from "./banks.js";
 import type { ApiConfig } from "./config.js";
 import { createDb, type Db } from "./db.js";
+import { FundingService } from "./funding.js";
 import { PayoutService } from "./payouts.js";
 import { PayrollService } from "./payroll.js";
 import { RpcRegistry } from "./registry.js";
@@ -53,6 +55,7 @@ export interface Runtime {
   readonly payouts: PayoutService;
   readonly webhooks: WebhookService;
   readonly payroll: PayrollService;
+  readonly funding?: FundingService;
   http(logger: boolean): FastifyInstance;
 }
 
@@ -108,11 +111,24 @@ export async function createRuntime(config: ApiConfig): Promise<Runtime> {
 
   const webhooks = new WebhookService({ db, secretKey: config.webhookSecret, allowPrivate: config.webhookAllowPrivate });
 
+  const funding = config.cctp
+    ? new FundingService({
+        db,
+        treasuryFor: async (session) => (await payroll.employer(session)).treasury,
+        attestations: new IrisClient({ baseUrl: config.cctp.irisUrl }),
+        receiver: new RpcStellarReceiver({ rpcUrl: config.rpcUrl, relayer: config.cctp.relayer }),
+        maxFeeUnits: config.cctp.maxFeeUnits,
+        minFinality: config.cctp.minFinality,
+        log: (message) => console.log(`${new Date().toISOString()} ${message}`),
+      })
+    : undefined;
+
   return {
     db,
     payouts,
     webhooks,
     payroll,
+    ...(funding ? { funding } : {}),
     http: (logger) =>
       buildServer({
         db,
@@ -127,6 +143,7 @@ export async function createRuntime(config: ApiConfig): Promise<Runtime> {
         x402,
         payroll,
         webhooks,
+        ...(funding ? { funding } : {}),
         logger,
       }),
   };

@@ -31,6 +31,20 @@ describe("API config for a deployment", () => {
     expect(() => readConfig({ ...base(), STELLAR_NETWORK: "public" })).toThrow(/testnet only/);
   });
 
+  it("turns CCTP funding on only with a relayer key, and never at Circle's mainnet", () => {
+    expect(readConfig(base()).cctp).toBeUndefined();
+    const relayer = Keypair.random();
+    const on = readConfig({ ...base(), CCTP_RELAYER_SECRET: relayer.secret() }).cctp;
+    expect(on?.relayer.publicKey()).toBe(relayer.publicKey());
+    expect(on).toMatchObject({ irisUrl: "https://iris-api-sandbox.circle.com", maxFeeUnits: 500n, minFinality: 2000 });
+    const with_ = (extra: NodeJS.ProcessEnv) => () => readConfig({ ...base(), CCTP_RELAYER_SECRET: relayer.secret(), ...extra });
+    expect(with_({ CCTP_MAX_FEE_USDC: "0.25", CCTP_MIN_FINALITY: "1000" })()).toMatchObject({ cctp: { maxFeeUnits: 250_000n, minFinality: 1000 } });
+    expect(with_({ CCTP_IRIS_URL: "https://iris-api.circle.com/" })).toThrow(/mainnet/);
+    expect(with_({ CCTP_MAX_FEE_USDC: "0.0000001" })).toThrow(ConfigError);
+    expect(with_({ CCTP_MIN_FINALITY: "500" })).toThrow(ConfigError);
+    expect(() => readConfig({ ...base(), CCTP_RELAYER_SECRET: relayer.publicKey() })).toThrow(ConfigError);
+  });
+
   it("reads API_TRUST_PROXY as false, a hop count, a list of addresses or true", () => {
     expect(parseTrustProxy("false")).toBe(false);
     expect(parseTrustProxy("true")).toBe(true);

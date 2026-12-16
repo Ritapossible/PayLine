@@ -38,6 +38,7 @@ pnpm bench:limit             # optional: re-measures payees per call on testnet
 | `services/api` | Payline API: Privy or Stellar sign-in, API keys, banks, quotes, payouts, x402 for agents, keyless agent routes, signed webhooks (`pnpm api`, `pnpm smoke:api`, `pnpm smoke:payouts`) |
 | `services/mcp` | MCP server: six tools over the API, no wallet (`pnpm mcp` for HTTP, `pnpm mcp:stdio` for local clients) |
 | `scripts/agent-pays-bank.ts` | An outside agent paying a bank through x402 with its own wallet (`pnpm demo:agent`) |
+| `packages/chains` | Circle CCTP V2 inbound to Stellar: Circle's testnet addresses, burn calls, message checks, attestation client, `mint_and_forward` sender (`pnpm smoke:funding`) |
 | `packages/bank-rail` | Bank payouts behind one interface (Nomba sandbox) |
 | `packages/shared` | Money, split and rate/gap math (integer only) |
 | `contracts/payroll_bench` | Benchmark contract used to size `run_payroll` |

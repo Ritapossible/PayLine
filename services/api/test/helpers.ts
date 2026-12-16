@@ -28,6 +28,8 @@ import { RateLimiter, type LimitGroup } from "../src/rate-limit.js";
 import { WebhookService } from "../src/webhooks.js";
 import { PayrollService } from "../src/payroll.js";
 import { FakeRegistry } from "./fake-registry.js";
+import { FakeAttestations, FakeReceiver } from "./fake-cctp.js";
+import { FundingService } from "../src/funding.js";
 
 export const USDC_SAC = new Asset("USDC", USDC_ISSUER).contractId(Networks.TESTNET);
 
@@ -158,6 +160,9 @@ export interface Harness {
   readonly receipts: FakeReceipts;
   readonly registry: FakeRegistry;
   readonly payroll: PayrollService;
+  readonly funding: FundingService;
+  readonly attestations: FakeAttestations;
+  readonly receiver: FakeReceiver;
   /** Moves the payroll service's and the fake chain's clock forward. */
   readonly clock: { offsetMs: number };
   /** Mints a Privy-style access token signed by the test key. */
@@ -226,6 +231,17 @@ export async function harness(options: { privy?: boolean; limits?: Partial<Recor
     referenceRate: () => Promise.resolve({ rate: 13_970_317_000n, rateDate: "2026-12-14" }),
     now,
   });
+  const attestations = new FakeAttestations();
+  const receiver = new FakeReceiver();
+  receiver.now = now;
+  const funding = new FundingService({
+    db,
+    treasuryFor: async (session) => (await payroll.employer(session)).treasury,
+    attestations,
+    receiver,
+    maxFeeUnits: 500n,
+    now,
+  });
   const app = buildServer({
     db,
     auth,
@@ -238,6 +254,7 @@ export async function harness(options: { privy?: boolean; limits?: Partial<Recor
     x402,
     webhooks,
     payroll,
+    funding,
     // Tests share one app and one caller IP, so keyless limits are generous unless a test sets its own.
     ...(options.trustProxy !== undefined ? { trustProxy: options.trustProxy } : {}),
     limiter: new RateLimiter({ limits: options.limits ?? { resolve: 10_000, price: 10_000, x402: 10_000, read: 10_000, quote: 10_000, lookup: 10_000, payroll_preview: 10_000 } }),
@@ -254,6 +271,9 @@ export async function harness(options: { privy?: boolean; limits?: Partial<Recor
     receipts,
     registry,
     payroll,
+    funding,
+    attestations,
+    receiver,
     clock,
     privyToken: (user, o = {}) =>
       new SignJWT({ sid: "session-1" })
@@ -284,5 +304,5 @@ export async function harness(options: { privy?: boolean; limits?: Partial<Recor
 export const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 
 export async function truncate(db: Db): Promise<void> {
-  await db.query("truncate prepared_txs, payroll_legs, payroll_runs, bank_accounts, webhook_deliveries, webhook_endpoints, events, payouts, quotes, agents, api_keys, identities, memberships, organizations, users, sep10_challenges cascade");
+  await db.query("truncate funding_intents, prepared_txs, payroll_legs, payroll_runs, bank_accounts, webhook_deliveries, webhook_endpoints, events, payouts, quotes, agents, api_keys, identities, memberships, organizations, users, sep10_challenges cascade");
 }

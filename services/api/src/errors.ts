@@ -23,6 +23,7 @@ export const ERROR_STATUS = {
   bank_account_unknown: 422,
   too_many_keys: 422,
   too_many_endpoints: 422,
+  burn_already_linked: 409,
   rate_limited: 429,
   upstream_error: 502,
   bank_unavailable: 503,

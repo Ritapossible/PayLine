@@ -41,6 +41,19 @@ export interface ApiConfig {
   readonly webhookSecret: string;
   /** Local development only: webhooks may go to http:// and private addresses. */
   readonly webhookAllowPrivate: boolean;
+  /** Treasury funding over Circle CCTP; off (no /v1/funding routes) until CCTP_RELAYER_SECRET is set. */
+  readonly cctp?: CctpConfig;
+}
+
+export interface CctpConfig {
+  /** Pays the network fee for Circle's mint_and_forward on Stellar. Holds XLM only, never USDC. */
+  readonly relayer: Keypair;
+  /** Circle's attestation API (Iris); the sandbox host serves testnets. */
+  readonly irisUrl: string;
+  /** Highest fee Circle may take from a burn, in 6-decimal units. */
+  readonly maxFeeUnits: bigint;
+  /** 2000 (Standard, finalized) or 1000 (Fast, confirmed). */
+  readonly minFinality: number;
 }
 
 export class ConfigError extends Error {
@@ -151,6 +164,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
   const trustProxy = parseTrustProxy(trustRaw);
 
   const privyAppId = env["PRIVY_APP_ID"]?.trim();
+  const cctp = readCctpConfig(env);
   const config: ApiConfig = {
     databaseUrl: required(env, "DATABASE_URL"),
     port,
@@ -173,5 +187,21 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     webhookSecret,
     webhookAllowPrivate: allowPrivate === "true",
   };
-  return privyAppId ? { ...config, privyAppId } : config;
+  return { ...config, ...(privyAppId ? { privyAppId } : {}), ...(cctp ? { cctp } : {}) };
+}
+
+export function readCctpConfig(env: NodeJS.ProcessEnv): CctpConfig | undefined {
+  const relayer = env["CCTP_RELAYER_SECRET"]?.trim();
+  if (!relayer) return undefined;
+  if (!StrKey.isValidEd25519SecretSeed(relayer)) throw new ConfigError("CCTP_RELAYER_SECRET is not a Stellar secret key");
+  const irisUrl = (env["CCTP_IRIS_URL"]?.trim() || "https://iris-api-sandbox.circle.com").replace(/\/+$/, "");
+  url("CCTP_IRIS_URL", irisUrl);
+  if (new URL(irisUrl).hostname === "iris-api.circle.com") throw new ConfigError("CCTP_IRIS_URL points at Circle's mainnet attestation API; Payline runs on testnet only");
+  const feeRaw = env["CCTP_MAX_FEE_USDC"]?.trim() || "0.0005";
+  if (!/^[0-9]{1,6}(\.[0-9]{1,6})?$/.test(feeRaw)) throw new ConfigError("CCTP_MAX_FEE_USDC must be a USDC amount with at most 6 decimals");
+  const [whole = "0", fraction = ""] = feeRaw.split(".");
+  const maxFeeUnits = BigInt(whole) * 1_000_000n + BigInt(fraction.padEnd(6, "0"));
+  const finalityRaw = env["CCTP_MIN_FINALITY"]?.trim() || "2000";
+  if (finalityRaw !== "1000" && finalityRaw !== "2000") throw new ConfigError("CCTP_MIN_FINALITY must be 2000 (Standard) or 1000 (Fast)");
+  return { relayer: Keypair.fromSecret(relayer), irisUrl, maxFeeUnits, minFinality: Number(finalityRaw) };
 }

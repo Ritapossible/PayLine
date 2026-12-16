@@ -565,6 +565,69 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/funding/cctp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The organization's latest 100 funding intents */
+        get: operations["listFundingIntents"];
+        put?: never;
+        /**
+         * Start funding the treasury with USDC from another chain
+         * @description Returns the two calls for the employer's own wallet on the source chain, in order: `approve` on the
+         *     chain's USDC, then `depositForBurnWithHook` on Circle's TokenMessengerV2. The burn mints to Circle's
+         *     CctpForwarder on Stellar (domain 27), and its hook data forwards the USDC to the treasury and names
+         *     this intent. The same `reference` with the same chain and amount returns the same intent (200).
+         */
+        post: operations["createFundingIntent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/funding/cctp/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A funding intent and where it stands */
+        get: operations["getFundingIntent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/funding/cctp/{id}/burn": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Link the source-chain burn transaction to the intent
+         * @description Send the hash of the `depositForBurnWithHook` transaction. The same hash again is a no-op; another
+         *     hash, or a hash linked to another intent, is refused with `burn_already_linked`. Nothing is credited
+         *     from the hash alone: PayLine reads Circle's attested message and checks it against the intent.
+         */
+        post: operations["linkFundingBurn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/webhook-endpoints": {
         parameters: {
             query?: never;
@@ -795,7 +858,7 @@ export interface components {
         Settlement: "Live Stellar Testnet settlement · sandbox bank payout";
         Error: {
             /** @enum {string} */
-            code: "invalid_request" | "unauthorized" | "invalid_key" | "forbidden" | "not_found" | "quote_expired" | "identity_in_use" | "identity_conflict" | "quote_used" | "reference_used" | "account_not_found" | "invalid_amount" | "over_payment_limit" | "over_daily_limit" | "payer_busy" | "too_many_keys" | "too_many_endpoints" | "rate_limited" | "upstream_error" | "bank_unavailable" | "anchor_unavailable" | "sign_in_unavailable" | "chain_unavailable" | "destination_changed" | "transaction_expired" | "transaction_mismatch" | "payee_not_ready" | "treasury_short" | "bank_account_unknown" | "internal";
+            code: "invalid_request" | "unauthorized" | "invalid_key" | "forbidden" | "not_found" | "quote_expired" | "identity_in_use" | "identity_conflict" | "quote_used" | "reference_used" | "account_not_found" | "invalid_amount" | "over_payment_limit" | "over_daily_limit" | "payer_busy" | "too_many_keys" | "too_many_endpoints" | "burn_already_linked" | "rate_limited" | "upstream_error" | "bank_unavailable" | "anchor_unavailable" | "sign_in_unavailable" | "chain_unavailable" | "destination_changed" | "transaction_expired" | "transaction_mismatch" | "payee_not_ready" | "treasury_short" | "bank_account_unknown" | "internal";
             message: string;
             network?: components["schemas"]["Network"];
         };
@@ -1205,6 +1268,79 @@ export interface components {
             /** Format: uri */
             url: string;
             network?: components["schemas"]["Network"];
+        };
+        /** @enum {string} */
+        FundingSourceChain: "base_sepolia" | "ethereum_sepolia";
+        /**
+         * @description `pending` until Circle attests the burn; `attested` once the message is checked and being relayed;
+         *     `received` once the Stellar mint_and_forward transaction is confirmed (only then is the credit in the
+         *     treasury); `failed` with a `failure` code otherwise.
+         * @enum {string}
+         */
+        FundingStatus: "pending" | "attested" | "received" | "failed";
+        FundingIntent: {
+            id: string;
+            status: components["schemas"]["FundingStatus"];
+            reference: string;
+            source_chain: components["schemas"]["FundingSourceChain"];
+            /** @description Circle CCTP domain: 0 Ethereum, 6 Base */
+            source_domain: number;
+            /**
+             * @description Circle CCTP domain of Stellar
+             * @constant
+             */
+            destination_domain: 27;
+            /** @description Amount burned on the source chain */
+            amount_usdc: string;
+            /** @description Highest fee Circle may take from the burn */
+            max_fee_usdc: string;
+            treasury: components["schemas"]["StellarAccount"];
+            burn: {
+                chain_id: number;
+                /** @description USDC on the source chain */
+                usdc: string;
+                /** @description Circle TokenMessengerV2 on the source chain */
+                token_messenger: string;
+                /** @description Circle CctpForwarder on Stellar */
+                mint_recipient: string;
+                /** @description Same as mint_recipient */
+                destination_caller: string;
+                /** @description Forwarder hook: 24 zero bytes, version 0, length, treasury strkey, then payline:<id> */
+                hook_data: string;
+                /** @enum {integer} */
+                min_finality_threshold: 1000 | 2000;
+                transactions: {
+                    /** @enum {string} */
+                    step: "approve" | "deposit_for_burn_with_hook";
+                    chain_id: number;
+                    to: string;
+                    data: string;
+                    /** @constant */
+                    value: "0";
+                }[];
+            };
+            burn_tx_hash?: string | null;
+            burn_tx_url?: string | null;
+            cctp_nonce?: string | null;
+            fee_executed_usdc?: string | null;
+            /** @description USDC (7 decimals) the treasury gets; in the treasury only once status is received */
+            credit_usdc?: string | null;
+            /** @description The Stellar mint_and_forward transaction */
+            receive_tx_hash?: string | null;
+            /** @description Set once status is received */
+            receive_tx_url?: string | null;
+            received_ledger?: number | null;
+            /** Format: date-time */
+            received_at?: string | null;
+            failure?: {
+                /** @enum {string} */
+                code: "ambiguous_burn" | "message_mismatch" | "nonce_used" | "receive_refused" | "receive_failed";
+                message: string;
+            } | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
         };
         /** @enum {string} */
         WebhookEvent: "payout.settled" | "payout.paid" | "payout.refunded" | "payout.expired" | "payout.needs_support" | "payroll_run.settled";
@@ -2186,6 +2322,133 @@ export interface operations {
             410: components["responses"]["Error"];
             422: components["responses"]["Error"];
             503: components["responses"]["Error"];
+        };
+    };
+    listFundingIntents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Intents, newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["FundingIntent"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    createFundingIntent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    source_chain: components["schemas"]["FundingSourceChain"];
+                    /**
+                     * @description USDC with at most 6 decimals
+                     * @example 250.00
+                     */
+                    amount_usdc: string;
+                    /** @description Your idempotency key for this intent */
+                    reference: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The intent already made with this reference. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FundingIntent"];
+                };
+            };
+            /** @description The new intent, waiting for the burn. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FundingIntent"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    getFundingIntent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The intent. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FundingIntent"];
+                };
+            };
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    linkFundingBurn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    tx_hash: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The intent with its burn linked. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FundingIntent"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
         };
     };
     listWebhookEndpoints: {

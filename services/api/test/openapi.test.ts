@@ -4,7 +4,9 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parse } from "yaml";
+import { SOURCE_CHAINS } from "@payline/chains";
 import { ERROR_STATUS } from "../src/errors.js";
+import { FUNDING_FAILURES, FUNDING_STATUSES } from "../src/funding.js";
 import { PAYOUT_STATUSES } from "../src/payouts.js";
 import { LEG_STATUSES, RUN_STATUSES, TX_KINDS, TX_STATUSES } from "../src/payroll.js";
 import { registeredRoutes } from "../src/server.js";
@@ -80,6 +82,10 @@ describe("openapi.yaml", () => {
     expect(new Set(s["PayrollLegStatus"]?.enum)).toEqual(new Set(LEG_STATUSES));
     expect(new Set(s["PreparedTransaction"]?.properties?.["status"]?.enum)).toEqual(new Set(TX_STATUSES));
     expect(new Set(s["PreparedTransaction"]?.properties?.["kind"]?.enum)).toEqual(new Set(TX_KINDS));
+    expect(new Set(s["FundingStatus"]?.enum)).toEqual(new Set(FUNDING_STATUSES));
+    expect(new Set(s["FundingSourceChain"]?.enum)).toEqual(new Set(SOURCE_CHAINS));
+    const failure = (s["FundingIntent"]?.properties?.["failure"] as { properties?: Record<string, { enum?: string[] }> } | undefined)?.properties?.["code"]?.enum;
+    expect(new Set(failure)).toEqual(new Set(FUNDING_FAILURES));
   });
 });
 

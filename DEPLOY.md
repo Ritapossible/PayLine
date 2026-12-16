@@ -140,6 +140,10 @@ These stay on your machine and are never set on a server: `TREASURY_SECRET`
 | `AGENT_CAP_PER_PAYMENT_NGN` | no | no | Largest single agent payout in naira |
 | `AGENT_CAP_PER_DAY_NGN` | no | no | Agent naira per 24 hours, per wallet and per bank account |
 | `PRIVY_APP_ID` | no | no | Payline's own Privy app id (public); empty turns Privy sign-in off |
+| `CCTP_RELAYER_SECRET` | no | yes | The CCTP relayer: a testnet account that holds XLM only and sends Circle's `mint_and_forward`. Empty turns `/v1/funding/cctp` off |
+| `CCTP_IRIS_URL` | no | no | Circle's attestation API (default `https://iris-api-sandbox.circle.com`; the mainnet URL is refused) |
+| `CCTP_MAX_FEE_USDC` | no | no | Highest fee Circle may take from a burn (default `0.0005`) |
+| `CCTP_MIN_FINALITY` | no | no | `2000` Standard (default) or `1000` Fast |
 
 ### mcp
 
@@ -161,6 +165,46 @@ The MCP server holds no key and no database.
 | `NEXT_PUBLIC_PRIVY_APP_ID` | no | no | The same Privy app id as the API's `PRIVY_APP_ID`; empty means wallet-only sign-in |
 
 Both are read when the site is built, so redeploy after changing them.
+
+## Treasury funding over CCTP (testnet)
+
+`POST /v1/funding/cctp` lets the employer move USDC from Base Sepolia or Ethereum
+Sepolia into the Stellar treasury with Circle's CCTP V2. It is on only when
+`CCTP_RELAYER_SECRET` is set on the API. The relayer account pays Stellar fees
+(XLM) for Circle's `mint_and_forward` and never holds USDC; `pnpm setup:testnet`
+creates and funds it with Friendbot. The treasury already has its USDC trustline,
+which the forwarder needs. The employer's source-chain wallet signs the burn
+itself, so no EVM key is ever set on the server.
+
+Every value below is copied from Circle's docs (checked 16 Dec 2026). The code
+uses only the testnet column; the mainnet column is for reference and is not
+wired anywhere, because Payline runs on testnet only.
+
+| What | Testnet (used) | Mainnet (reference only) |
+| --- | --- | --- |
+| Stellar CCTP domain | `27` | `27` |
+| Stellar CctpForwarder | `CA66Q2WFBND6V4UEB7RD4SAXSVIWMD6RA4X3U32ELVFGXV5PJK4T4VSZ` | `CBZL2IH7F6BIDAA3WBNXYKIXSATJGMSW7K5P5MJ6STX5RXN47TZJDF5T` |
+| Stellar TokenMessengerMinter | `CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP` | `CAE2G5Z77UP7GYPYGFOWFGW7C7J6I4YP2AFGSADRKQY62SYUFLPNFTXL` |
+| Stellar MessageTransmitter | `CBJ6MTCKKZG73PMDZCJMSFRD7DQEMI4FKDH7CGDSV4W6FHCRBCQAVVJY` | `CACMENFFJPJMSDAJQLX4R7K3SFZIW2LJSE3R2UMLGSWHFHS353FVXAZV` |
+| Stellar USDC | `USDC-GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5` (contract `CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA`) | `USDC-GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN` |
+| EVM TokenMessengerV2 | `0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA` | `0x28b5a0e9C621a5BadaA536219b3a228C8168cf5d` |
+| EVM MessageTransmitterV2 | `0xE737e5cEBEEBa77EFE34D4aa090756590b1CE275` | `0x81D40F21F12A8F0E3252Bccb954D722d4c464B64` |
+| Base domain, USDC | `6`, Base Sepolia `0x036CbD53842c5426634e7929541eC2318f3dCF7e` | `6`, `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913` |
+| Ethereum domain, USDC | `0`, Sepolia `0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238` | `0`, `0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48` |
+| Solana domain, USDC (not built yet) | `5`, Devnet `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU` | `5`, `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v` |
+| Attestation API | `https://iris-api-sandbox.circle.com` | `https://iris-api.circle.com` |
+
+Sources:
+- Stellar contracts: https://developers.circle.com/cctp/references/stellar-contracts
+- EVM contracts: https://developers.circle.com/cctp/references/contract-addresses
+- Domains: https://developers.circle.com/cctp/concepts/supported-chains-and-domains
+- USDC addresses: https://developers.circle.com/stablecoins/usdc-contract-addresses
+- Forwarder and hook data: https://developers.circle.com/cctp/references/stellar
+- Inbound to Stellar walkthrough: https://developers.circle.com/cctp/quickstarts/transfer-usdc-stellar-arc
+- Attestation API: https://developers.circle.com/api-reference/cctp/all/get-messages-v2
+- Solana programs (for the next source chain): https://developers.circle.com/cctp/references/solana-programs
+
+To try it end to end, see "Smoke path" in ARCHITECTURE.md's "Treasury funding over CCTP".
 
 ## Rate limits through the hosted MCP server
 

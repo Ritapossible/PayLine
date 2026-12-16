@@ -21,7 +21,7 @@ if (applied.length) log(`applied migrations: ${applied.join(", ")}`);
 
 const app = runtime.http(true);
 await app.listen({ port: config.port, host: "0.0.0.0" });
-log(`API on ${config.baseUrl} (sign-in: Stellar${config.privyAppId ? " and Privy" : "; Privy off until PRIVY_APP_ID is set"}; anchor ${config.anchorUrl})`);
+log(`API on ${config.baseUrl} (sign-in: Stellar${config.privyAppId ? " and Privy" : "; Privy off until PRIVY_APP_ID is set"}; anchor ${config.anchorUrl}; CCTP funding ${config.cctp ? "on" : "off until CCTP_RELAYER_SECRET is set"})`);
 
 const controller = new AbortController();
 for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => controller.abort());
@@ -39,6 +39,13 @@ while (!controller.signal.aborted) {
     await runtime.payroll.syncDue();
   } catch (error) {
     log(`payroll sync failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (runtime.funding) {
+    try {
+      await runtime.funding.syncDue();
+    } catch (error) {
+      log(`funding sync failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
   try {
     await runtime.webhooks.deliverDue();

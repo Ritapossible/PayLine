@@ -10,10 +10,12 @@
     "smoke": "tsx smoke/accounts.ts",
     "smoke:payouts": "tsx smoke/payouts.ts",
     "smoke:payroll": "tsx smoke/payroll.ts",
-    "seed:demo": "tsx smoke/seed-demo.ts"
+    "seed:demo": "tsx smoke/seed-demo.ts",
+    "smoke:funding": "tsx smoke/funding-cctp.ts"
   },
   "dependencies": {
     "@payline/bank-rail": "workspace:*",
+    "@payline/chains": "workspace:*",
     "@payline/db": "workspace:*",
     "@payline/shared": "workspace:*",
     "@payline/stellar": "workspace:*",
@@ -26,6 +28,7 @@
   "devDependencies": {
     "@payline/sdk": "workspace:*",
     "tsx": "^4.23.16",
+    "viem": "2.57.17",
     "yaml": "2.9.1"
   }
 }

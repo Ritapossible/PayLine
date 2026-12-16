@@ -44,7 +44,7 @@ Full Orbit asks for something built with what Stellar shipped in 2026: post-quan
 - **Owner control and rate receipts:** the trust story around the agent. Only an owner changes destinations; every payout has an on-chain receipt with the CBN rate and the fee as its own line.
 - **Post-quantum (ML-DSA treasury signer):** stretch, only if it works on testnet.
 - **ZK:** mention only. Auditability is what Nigerian payroll needs; a future idea is proving a receipt's rate without revealing the payee.
-- **Cross-chain (Circle CCTP on Stellar):** mention only, as the mainnet funding path (an employer moves USDC from Ethereum or Base into the Stellar treasury). We do not build a bridge.
+- **Cross-chain (Circle CCTP on Stellar):** built on testnet (16 Dec, Rita asked): an employer moves USDC from Base Sepolia or Ethereum Sepolia into the Stellar treasury with Circle's own CCTP V2 contracts and CctpForwarder, `POST /v1/funding/cctp`. Still no bridge of ours and no wrapped asset. Credit only after the Stellar receive is confirmed. Every Circle address from Circle's docs (`DEPLOY.md`). Mainnet addresses documented, not wired. Solana source not built yet.
 
 ### Platform API (decided 14 Dec)
 - **One engine.** Dashboard, REST API, x402 and MCP all call the same quote, settle, bank-payout and receipt code.

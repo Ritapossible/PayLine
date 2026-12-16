@@ -99,6 +99,7 @@ The API never signs. Each change comes back as a **prepared transaction**: `sour
 ## Funding modes
 
 - **Balance mode.** The business has a treasury smart account. Creating an API key adds an Ed25519 signer to that account, limited by an on-chain spending-limit policy that the owner approves with their passkey (for example 500 USDC a day). Payline's server signs payouts with that key; the contract-level policy, not our code, stops it at the limit. Revoking the key removes the signer.
+- **Treasury funding over CCTP (testnet).** The employer moves USDC from Base Sepolia or Ethereum Sepolia into the Stellar treasury with Circle's CCTP V2: `POST /v1/funding/cctp` gives the two calls their own wallet signs (approve, then `depositForBurnWithHook` to Circle's CctpForwarder on Stellar), they post the burn hash, and PayLine relays Circle's attested message. An intent is `received`, and its USDC counted, only once the Stellar transaction is confirmed. Off unless the API has `CCTP_RELAYER_SECRET`. How it works: `ARCHITECTURE.md`, "Treasury funding over CCTP".
 - **Deposit mode.** No treasury needed. Each payout gets its own **muxed address** (`M...`) on the anchor account, so deposits are matched to payouts by Stellar itself, with no memo to forget. The payer sends exactly `total_usdc` before `funds_deadline`.
 
 ## REST endpoints
@@ -121,6 +122,9 @@ The API never signs. Each change comes back as a **prepared transaction**: `sour
 | `GET /v1/payroll-runs`, `GET /v1/payroll-runs/{id}` | Runs with each leg's status, from Stellar and the anchor |
 | `GET /v1/payslips?payee_id=&cursor=&limit=`, `GET /v1/payslips/{id}` | Payslips (legs of runs that landed), newest first: every payee's for the employer, only their own payees' for anyone else; one payslip carries its on-chain proof (Payroll below) |
 | `GET /v1/treasury` | The employer's treasury account, its USDC balance and the fee in bps |
+| `POST /v1/funding/cctp` | `{ source_chain, amount_usdc, reference }` to a funding intent with the two source-chain calls for the employer's wallet: 201 when created, 200 for a repeat. `source_chain` is `base_sepolia` or `ethereum_sepolia`; `amount_usdc` has at most 6 decimals |
+| `GET /v1/funding/cctp`, `GET /v1/funding/cctp/{id}` | Funding intents and their status: `pending` (waiting for Circle), `attested`, `received` (in the treasury, with the Stellar transaction) or `failed` with a code |
+| `POST /v1/funding/cctp/{id}/burn` | `{ tx_hash }` links the source-chain burn; one burn per intent, one intent per burn (`burn_already_linked`) |
 | `GET /v1/transactions/{id}`, `POST /v1/transactions/{id}/submit` | A prepared transaction; send it signed (`{ envelope }`) |
 | `GET /v1/receipts/{id}` | A payout's rate receipt with its on-chain proof (`id` is the payout id; see Receipts below) |
 | `POST /v1/webhook-endpoints` | `{ url, events? }` to an endpoint and its signing secret, shown once (dashboard sign-in only) |

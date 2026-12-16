@@ -34,6 +34,12 @@ tags:
       The API never signs: each change comes back as a prepared transaction for the right person to sign
       in their own wallet and send with `POST /v1/transactions/{id}/submit`. Only a payee's owner can
       choose or change where their pay goes.
+  - name: Funding
+    description: |
+      Treasury funding over Circle CCTP V2 (testnet). The employer signs a USDC burn on the source chain in
+      their own wallet; Circle attests it; PayLine relays Circle's message to Circle's CctpForwarder on Stellar,
+      which mints and forwards the USDC to the treasury in one call. An intent is `received`, and its credit
+      counted, only once that Stellar transaction is confirmed. A signed-in person of the employer only.
   - name: Webhooks
     description: Signed event delivery. Endpoints are managed by a signed-in person.
   - name: Agents
@@ -812,6 +818,109 @@ paths:
         "422": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 
+  /v1/funding/cctp:
+    get:
+      tags: [Funding]
+      operationId: listFundingIntents
+      summary: The organization's latest 100 funding intents
+      responses:
+        "200":
+          description: Intents, newest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/FundingIntent" } }
+        "401": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [Funding]
+      operationId: createFundingIntent
+      summary: Start funding the treasury with USDC from another chain
+      description: |
+        Returns the two calls for the employer's own wallet on the source chain, in order: `approve` on the
+        chain's USDC, then `depositForBurnWithHook` on Circle's TokenMessengerV2. The burn mints to Circle's
+        CctpForwarder on Stellar (domain 27), and its hook data forwards the USDC to the treasury and names
+        this intent. The same `reference` with the same chain and amount returns the same intent (200).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [source_chain, amount_usdc, reference]
+              additionalProperties: false
+              properties:
+                source_chain: { $ref: "#/components/schemas/FundingSourceChain" }
+                amount_usdc: { type: string, maxLength: 24, description: USDC with at most 6 decimals, examples: ["250.00"] }
+                reference: { type: string, minLength: 1, maxLength: 100, description: Your idempotency key for this intent }
+      responses:
+        "200":
+          description: The intent already made with this reference.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FundingIntent" }
+        "201":
+          description: The new intent, waiting for the burn.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FundingIntent" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /v1/funding/cctp/{id}:
+    get:
+      tags: [Funding]
+      operationId: getFundingIntent
+      summary: A funding intent and where it stands
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The intent.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FundingIntent" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/funding/cctp/{id}/burn:
+    post:
+      tags: [Funding]
+      operationId: linkFundingBurn
+      summary: Link the source-chain burn transaction to the intent
+      description: |
+        Send the hash of the `depositForBurnWithHook` transaction. The same hash again is a no-op; another
+        hash, or a hash linked to another intent, is refused with `burn_already_linked`. Nothing is credited
+        from the hash alone: PayLine reads Circle's attested message and checks it against the intent.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tx_hash]
+              additionalProperties: false
+              properties:
+                tx_hash: { type: string, pattern: "^0x[0-9a-fA-F]{64}$" }
+      responses:
+        "200":
+          description: The intent with its burn linked.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FundingIntent" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
   /v1/webhook-endpoints:
     post:
       tags: [Webhooks]
@@ -1158,6 +1267,7 @@ components:
             - payer_busy
             - too_many_keys
             - too_many_endpoints
+            - burn_already_linked
             - rate_limited
             - upstream_error
             - bank_unavailable
@@ -1612,6 +1722,70 @@ components:
         url: { type: string, format: uri }
         network: { $ref: "#/components/schemas/Network" }
 
+    FundingSourceChain:
+      type: string
+      enum: [base_sepolia, ethereum_sepolia]
+    FundingStatus:
+      type: string
+      enum: [pending, attested, received, failed]
+      description: |
+        `pending` until Circle attests the burn; `attested` once the message is checked and being relayed;
+        `received` once the Stellar mint_and_forward transaction is confirmed (only then is the credit in the
+        treasury); `failed` with a `failure` code otherwise.
+    FundingIntent:
+      type: object
+      required: [id, status, reference, source_chain, source_domain, destination_domain, amount_usdc, max_fee_usdc, treasury, burn, created_at, updated_at]
+      properties:
+        id: { type: string }
+        status: { $ref: "#/components/schemas/FundingStatus" }
+        reference: { type: string }
+        source_chain: { $ref: "#/components/schemas/FundingSourceChain" }
+        source_domain: { type: integer, description: "Circle CCTP domain: 0 Ethereum, 6 Base" }
+        destination_domain: { type: integer, const: 27, description: Circle CCTP domain of Stellar }
+        amount_usdc: { type: string, description: Amount burned on the source chain }
+        max_fee_usdc: { type: string, description: Highest fee Circle may take from the burn }
+        treasury: { $ref: "#/components/schemas/StellarAccount" }
+        burn:
+          type: object
+          required: [chain_id, usdc, token_messenger, mint_recipient, destination_caller, hook_data, min_finality_threshold, transactions]
+          properties:
+            chain_id: { type: integer }
+            usdc: { type: string, description: USDC on the source chain }
+            token_messenger: { type: string, description: Circle TokenMessengerV2 on the source chain }
+            mint_recipient: { type: string, description: Circle CctpForwarder on Stellar, as bytes32 }
+            destination_caller: { type: string, description: Same as mint_recipient, so only the forwarder can receive it }
+            hook_data: { type: string, description: "Forwarder hook: 24 zero bytes, version 0, length, treasury strkey, then payline:<id>" }
+            min_finality_threshold: { type: integer, enum: [1000, 2000] }
+            transactions:
+              type: array
+              minItems: 2
+              maxItems: 2
+              items:
+                type: object
+                required: [step, chain_id, to, data, value]
+                properties:
+                  step: { type: string, enum: [approve, deposit_for_burn_with_hook] }
+                  chain_id: { type: integer }
+                  to: { type: string }
+                  data: { type: string }
+                  value: { type: string, const: "0" }
+        burn_tx_hash: { type: [string, "null"] }
+        burn_tx_url: { type: [string, "null"] }
+        cctp_nonce: { type: [string, "null"] }
+        fee_executed_usdc: { type: [string, "null"] }
+        credit_usdc: { type: [string, "null"], description: USDC (7 decimals) the treasury gets; in the treasury only once status is received }
+        receive_tx_hash: { type: [string, "null"], description: The Stellar mint_and_forward transaction }
+        receive_tx_url: { type: [string, "null"], description: Set once status is received }
+        received_ledger: { type: [integer, "null"] }
+        received_at: { type: [string, "null"], format: date-time }
+        failure:
+          type: [object, "null"]
+          required: [code, message]
+          properties:
+            code: { type: string, enum: [ambiguous_burn, message_mismatch, nonce_used, receive_refused, receive_failed] }
+            message: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
     WebhookEvent:
       type: string
       enum: [payout.settled, payout.paid, payout.refunded, payout.expired, payout.needs_support, payroll_run.settled]

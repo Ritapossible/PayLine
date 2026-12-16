@@ -40,6 +40,7 @@ The employer and agents never touch bank rails directly. USDC settles on-chain f
 | SDK | `packages/sdk` | Typed client from `openapi.yaml`, `verifyWebhook()` |
 | Sandbox anchor | `services/anchor` | SEP-10 auth, SEP-38 quotes, payouts with muxed deposit addresses, Horizon deposit watcher, settler (receipt, bank payout, refunds) |
 | Stellar helpers | `packages/stellar` | Testnet network, Soroban invoke/read, contract ScVal encoders, SEP-10, `deploy/testnet.json` |
+| Chains | `packages/chains` | Circle CCTP V2 inbound to Stellar: Circle's addresses and domains, the EVM burn calls with the CctpForwarder hook, the V2 message decoder and checks, the attestation API client, and the `mint_and_forward` sender. No bridge of our own |
 | Bank rail | `packages/bank-rail` | `BankRail` interface and the Nomba sandbox adapter; final transfer status only from the provider |
 | Shared | `packages/shared` | Types, 7-decimal money helpers, rate and gap math, sortable ids |
 | Database | `packages/db` | Postgres pool per schema (anchor `public`, API `api`), migrations, bigint columns |
@@ -123,6 +124,38 @@ Every payee, destination, run and receipt is a persistent entry, and each write 
 Caps (₦50,000 a payout, ₦100,000 per rolling 24 hours, in sandbox) and the idempotency `reference` are enforced in the API, in code.
 
 When a payout expires while its x402 payment is `settling` or `unknown` (the facilitator never confirmed), the API releases the hold: it stops counting against the caps and the reference is free again. A payment that did settle keeps counting, even if the payout later expires.
+
+## Treasury funding over CCTP
+
+The treasury can be funded with USDC from Base Sepolia or Ethereum Sepolia through Circle's CCTP V2, burned there and minted natively on Stellar: no wrapped asset and no bridge of ours. Every address, domain and format comes from Circle's docs; the table and links are in `DEPLOY.md`. Testnet only. The `payline_registry` contract is unchanged: the USDC simply arrives in the treasury account the contract already pays from.
+
+```
+ Employer's EVM wallet          PayLine API + worker                Circle                 Stellar testnet
+ ---------------------          --------------------                ------                 ---------------
+ POST /v1/funding/cctp  ----->  intent (pending), two unsigned
+                                calls: approve, depositForBurnWithHook
+ signs both, burns USDC  ---------------------------------------->  TokenMessengerV2
+ POST .../{id}/burn      ----->  links the tx hash (unique)
+                                 polls /v2/messages/{domain}  <----  attestation
+                                 decodes + checks the message
+                                 (attested, nonce unique)
+                                 relayer sends mint_and_forward  ------------------------->  CctpForwarder
+                                                                                              mints, forwards
+                                 getTransaction = SUCCESS  <---------------------------------  to the treasury
+                                 (received: credit counted)
+```
+
+1. **Intent.** `POST /v1/funding/cctp { source_chain, amount_usdc, reference }`, employer only. The `reference` is the idempotency key (unique per organization). The API answers with the two calls for the employer's own wallet: `approve(TokenMessengerV2, amount)` on the chain's USDC, then `depositForBurnWithHook(amount, 27, forwarder, usdc, forwarder, maxFee, minFinalityThreshold, hookData)`. PayLine holds no source-chain key.
+2. **Hook data.** Inbound CCTP to Stellar goes through Circle's CctpForwarder: `mintRecipient` and `destinationCaller` are both the forwarder (as bytes32), and `hookData` tells it where to forward. Layout, per Circle: 24 zero bytes, `uint32` version `0` at byte 24, `uint32` length at byte 28, the recipient strkey in UTF-8 from byte 32. PayLine appends `payline:<intent id>` after the strkey, so the attested message itself names the intent.
+3. **Burn.** The employer sends both transactions and posts the burn hash to `POST /v1/funding/cctp/{id}/burn`. A hash can link to one intent only (unique per source domain).
+4. **Attestation.** The worker asks Circle's attestation API (`GET /v2/messages/{sourceDomain}?transactionHash=`) every 5 seconds, doubling to a minute. A transaction with more than one CCTP message is refused (`ambiguous_burn`).
+5. **Check.** Before relaying, the worker decodes the raw V2 message (header: destination domain at byte 8, nonce at 12, destinationCaller at 108, body at 148; burn body: burnToken at 4, mintRecipient at 36, amount at 68, maxFee at 132, feeExecuted at 164, hookData at 228) and refuses it unless it goes to domain 27 from the intent's domain, mints to the forwarder, burns the chain's USDC, burns exactly the intent's amount with a fee within its maximum, and forwards to this treasury for this intent. Circle's nonce is stored with a unique index, so one message can never be credited to two intents (`nonce_used`). The intent becomes `attested`; its credit is `(amount - feeExecuted) * 10` (CCTP moves 6 decimals, Stellar USDC has 7).
+6. **Receive.** The relayer (`CCTP_RELAYER_SECRET`, XLM only) builds `mint_and_forward(message, attestation)` on the forwarder, stores the signed envelope and its hash before sending, and sends it. Until the hash shows on the ledger it resends the same envelope; only after its time bounds pass (plus 30 seconds) does it build a new one, so it can never land twice.
+7. **Credit.** The intent becomes `received` only when `getTransaction` reports `SUCCESS`, with the ledger and a stellar.expert link. A failed transaction is `receive_failed`. If the forwarder refuses the call (`receive_refused`), someone else may already have relayed the message (anyone can); the message says to check the treasury's balance before trying again.
+
+**What is not built.** Solana as a source (Circle's V2 programs are listed in `DEPLOY.md`; it needs its own burn instruction builder), a dashboard screen, and a reconciliation that reads the treasury's balance change for `receive_refused` intents. Mainnet stays off: the API refuses Circle's mainnet attestation URL.
+
+**Smoke path.** With mocked attestations, `pnpm --filter @payline/api test` runs the whole path (`test/funding.test.ts`): a message built from the intent, Circle's offsets, every check, relay, resend, rebuild and credit only on success. Live on testnet, `pnpm --filter @payline/api smoke:funding` signs in as the treasury, creates an intent, burns test USDC from Circle's faucet on Base Sepolia with `CCTP_SMOKE_EVM_KEY` (a throwaway test wallet on your own machine, never on a server), links the burn and waits for `received`, printing the Stellar transaction. It needs the API running with `CCTP_RELAYER_SECRET` set.
 
 ## Webhooks
 
