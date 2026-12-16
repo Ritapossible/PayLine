@@ -3,6 +3,7 @@ import { GeistSans } from "geist/font/sans";
 import { GeistMono } from "geist/font/mono";
 import { PrivyAuthProvider } from "@/lib/privy";
 import { SessionProvider } from "@/lib/session";
+import { RELOAD_TO_TOP_SCRIPT } from "@/lib/reload-to-top";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -16,6 +17,9 @@ export const viewport: Viewport = { themeColor: "#f3f0eb" };
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className={`${GeistSans.variable} ${GeistMono.variable}`}>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: RELOAD_TO_TOP_SCRIPT }} />
+      </head>
       <body className="min-h-dvh">
         <PrivyAuthProvider>
           <SessionProvider>{children}</SessionProvider>
