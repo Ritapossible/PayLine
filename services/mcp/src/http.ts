@@ -10,14 +10,24 @@ const MAX_BODY = 1024 * 1024;
 
 export interface HttpOptions {
   readonly client: PaylineClient;
-  /** Behind a proxy: take the caller's address from X-Forwarded-For. */
-  readonly trustProxy?: boolean;
+  /**
+   * Behind a proxy: take the caller's address from X-Forwarded-For. A number
+   * trusts that many proxy hops (1 behind Railway and the like), so a forged
+   * header changes nothing; `true` takes the leftmost address, for a proxy that
+   * overwrites the header.
+   */
+  readonly trustProxy?: boolean | number;
 }
 
-function callerIp(req: IncomingMessage, trustProxy: boolean): string | undefined {
+export function callerIp(req: Pick<IncomingMessage, "headers" | "socket">, trustProxy: boolean | number): string | undefined {
+  const socket = req.socket.remoteAddress ?? undefined;
   const forwarded = req.headers["x-forwarded-for"];
-  if (trustProxy && typeof forwarded === "string") return forwarded.split(",")[0]?.trim() || undefined;
-  return req.socket.remoteAddress ?? undefined;
+  if (trustProxy === false || typeof forwarded !== "string") return socket;
+  const hops = forwarded.split(",").map((a) => a.trim()).filter(Boolean);
+  if (trustProxy === true) return hops[0] ?? socket;
+  // The nearest proxy is the socket; each trusted hop steps one address further back.
+  const chain = socket ? [...hops, socket] : hops;
+  return chain[Math.max(0, chain.length - 1 - trustProxy)];
 }
 
 async function readJson(req: IncomingMessage): Promise<unknown> {

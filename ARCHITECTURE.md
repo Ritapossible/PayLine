@@ -136,7 +136,7 @@ When a payout expires while its x402 payment is `settling` or `unknown` (the fac
 
 ## MCP server
 
-`services/mcp` turns the six tools in `API.md` into calls to the keyless routes (`/v1/banks`, `/v1/public/...`, `/v1/x402/...`). It has no database, no keys and no wallet. `create_payout` returns the x402 requirements from the API's 402; the agent's own wallet signs the USDC transfer and sends it back through the same tool, and the API settles it with the usual limits. The HTTP transport is stateless (a fresh server per request), so it scales like any web handler; stdio serves local clients. The API's per-caller limits see each agent's address because the MCP server forwards it, and the API trusts that header only from addresses in `API_TRUST_PROXY`.
+`services/mcp` turns the six tools in `API.md` into calls to the keyless routes (`/v1/banks`, `/v1/public/...`, `/v1/x402/...`). It has no database, no keys and no wallet. `create_payout` returns the x402 requirements from the API's 402; the agent's own wallet signs the USDC transfer and sends it back through the same tool, and the API settles it with the usual limits. The HTTP transport is stateless (a fresh server per request), so it scales like any web handler; stdio serves local clients. The API's per-caller limits see each agent's address because the MCP server forwards it, and the API trusts that header only from addresses in `API_TRUST_PROXY`. Behind a platform proxy both services trust one hop (`1`), so a forged `X-Forwarded-For` changes nothing; there the API counts the MCP server's address, and agents coming through it share one count, which is stricter, never looser. Deployment is in `DEPLOY.md`.
 
 ## Receipt proof
 

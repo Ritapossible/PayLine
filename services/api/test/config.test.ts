@@ -1,0 +1,88 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import Fastify from "fastify";
+import { Keypair } from "@stellar/stellar-sdk";
+import { describe, expect, it } from "vitest";
+import { ConfigError, parseTrustProxy, readConfig } from "../src/config.js";
+import { fastifyTrustProxy } from "../src/server.js";
+
+const root = resolve(import.meta.dirname, "../../..");
+const hex = "ab".repeat(32);
+const base = (): NodeJS.ProcessEnv => ({
+  DATABASE_URL: "postgres://payline@127.0.0.1:5432/payline",
+  API_SEP10_SIGNING_SECRET: Keypair.random().secret(),
+  API_SESSION_SECRET: hex,
+  API_ANCHOR_CLIENT_SECRET: Keypair.random().secret(),
+  PAYLINE_CONTRACT_ID: "CBNM2GO7XL2QZQUQRPIXTKCWBGCJO2O7G45O4EGGU76Q2TFDXFN5HUDP",
+  USDC_ISSUER: Keypair.random().publicKey(),
+  API_ACCOUNT_REF_SECRET: hex,
+  API_WEBHOOK_SECRET: hex,
+});
+
+describe("API config for a deployment", () => {
+  it("listens on PORT when the host sets it, with API_PORT winning", () => {
+    expect(readConfig(base()).port).toBe(8788);
+    expect(readConfig({ ...base(), PORT: "4100" }).port).toBe(4100);
+    expect(readConfig({ ...base(), PORT: "4100", API_PORT: "4200" }).port).toBe(4200);
+    expect(() => readConfig({ ...base(), PORT: "not-a-port" })).toThrow(ConfigError);
+  });
+
+  it("refuses anything but testnet", () => {
+    expect(() => readConfig({ ...base(), STELLAR_NETWORK: "public" })).toThrow(/testnet only/);
+  });
+
+  it("reads API_TRUST_PROXY as false, a hop count, a list of addresses or true", () => {
+    expect(parseTrustProxy("false")).toBe(false);
+    expect(parseTrustProxy("true")).toBe(true);
+    expect(parseTrustProxy("1")).toBe(1);
+    expect(parseTrustProxy("127.0.0.1, 10.0.0.0/8")).toEqual(["127.0.0.1", "10.0.0.0/8"]);
+    expect(() => parseTrustProxy("0")).toThrow(ConfigError);
+    expect(() => parseTrustProxy("11")).toThrow(ConfigError);
+    expect(() => parseTrustProxy("railway")).toThrow(ConfigError);
+    expect(readConfig({ ...base(), API_TRUST_PROXY: "1" }).trustProxy).toBe(1);
+  });
+
+  it("with one trusted hop, a forged X-Forwarded-For does not change the caller", async () => {
+    // What API_TRUST_PROXY=1 gives Fastify: the address the platform proxy saw, not what the caller wrote.
+    const ipWith = async (trust: Parameters<typeof fastifyTrustProxy>[0], forwarded?: string) => {
+      const app = Fastify({ trustProxy: fastifyTrustProxy(trust) });
+      app.get("/ip", (req) => ({ ip: req.ip }));
+      const res = await app.inject({ method: "GET", url: "/ip", remoteAddress: "10.9.9.9", headers: forwarded ? { "x-forwarded-for": forwarded } : {} });
+      await app.close();
+      return (res.json() as { ip: string }).ip;
+    };
+    expect(await ipWith(1, "1.2.3.4, 203.0.113.7")).toBe("203.0.113.7");
+    expect(await ipWith(1, "203.0.113.7")).toBe("203.0.113.7");
+    expect(await ipWith(1)).toBe("10.9.9.9");
+    expect(await ipWith(2, "1.2.3.4, 203.0.113.7")).toBe("1.2.3.4");
+    expect(await ipWith(false, "1.2.3.4")).toBe("10.9.9.9");
+    expect(await ipWith(["10.9.9.9"], "1.2.3.4, 203.0.113.7")).toBe("203.0.113.7");
+  });
+});
+
+describe("deploy guide", () => {
+  const guide = readFileSync(resolve(root, "DEPLOY.md"), "utf8");
+  const dockerfile = readFileSync(resolve(root, "Dockerfile"), "utf8");
+
+  it("documents every setting the three services read", () => {
+    const names = new Set<string>();
+    for (const file of ["services/api/src/config.ts", "services/anchor/src/config.ts", "services/mcp/src/config.ts"]) {
+      for (const match of readFileSync(resolve(root, file), "utf8").matchAll(/(?:env\["|required\(env, "|secretKey\(env, "|integer\(env, ")([A-Z][A-Z0-9_]+)"/g)) {
+        names.add(match[1] ?? "");
+      }
+    }
+    expect(names.size).toBeGreaterThan(30);
+    const missing = [...names].filter((name) => !guide.includes(`\`${name}\``));
+    expect(missing).toEqual([]);
+  });
+
+  it("starts each service from a file that exists, and never bakes in a secret", () => {
+    for (const service of ["api", "anchor", "mcp"]) {
+      const entry = `services/${service}/src/main.ts`;
+      expect(readFileSync(resolve(root, entry), "utf8")).toContain("readConfig");
+      expect(guide).toContain(`node --import tsx ${entry}`);
+    }
+    expect(dockerfile).not.toMatch(/SECRET|DATABASE_URL/);
+    expect(readFileSync(resolve(root, ".dockerignore"), "utf8")).toMatch(/^\.env$/m);
+  });
+});

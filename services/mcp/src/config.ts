@@ -5,7 +5,8 @@ export interface McpConfig {
   /** The Payline API the tools call (no /v1). */
   readonly apiUrl: string;
   readonly port: number;
-  readonly trustProxy: boolean;
+  /** false, true (leftmost forwarded address) or a number of proxy hops to trust (1 behind Railway and the like). */
+  readonly trustProxy: boolean | number;
 }
 
 export class ConfigError extends Error {
@@ -26,9 +27,13 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): McpConfig {
   } catch {
     throw new ConfigError("PAYLINE_API_URL is not a URL");
   }
-  const port = Number(env["MCP_PORT"]?.trim() || "8789");
+  // PORT is what hosting platforms such as Railway set; MCP_PORT wins when both are set.
+  const port = Number(env["MCP_PORT"]?.trim() || env["PORT"]?.trim() || "8789");
   if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new ConfigError("MCP_PORT must be a port number");
   const trust = env["MCP_TRUST_PROXY"]?.trim() || "false";
-  if (trust !== "true" && trust !== "false") throw new ConfigError("MCP_TRUST_PROXY must be true or false");
-  return { apiUrl, port, trustProxy: trust === "true" };
+  let trustProxy: boolean | number;
+  if (trust === "true" || trust === "false") trustProxy = trust === "true";
+  else if (/^[0-9]+$/.test(trust) && Number(trust) >= 1 && Number(trust) <= 10) trustProxy = Number(trust);
+  else throw new ConfigError("MCP_TRUST_PROXY must be false, true, or a number of proxy hops from 1 to 10");
+  return { apiUrl, port, trustProxy };
 }

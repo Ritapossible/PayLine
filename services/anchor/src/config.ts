@@ -91,7 +91,8 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AnchorConfig {
     pollIntervalMs: integer(env, "ANCHOR_POLL_MS", 5000, 1000, 60_000),
     sep10SigningKey: secretKey(env, "SEP10_SIGNING_SECRET"),
     sep10JwtSecret,
-    port: integer(env, "ANCHOR_PORT", 8787, 1, 65_535),
+    // PORT is what hosting platforms such as Railway set; ANCHOR_PORT wins when both are set.
+    port: integer(env, env["ANCHOR_PORT"]?.trim() ? "ANCHOR_PORT" : "PORT", 8787, 1, 65_535),
     baseUrl,
     homeDomain,
     sandboxAssumePaidAfterSeconds: integer(env, "SANDBOX_ASSUME_PAID_AFTER_SECONDS", 0, 0, 3600),

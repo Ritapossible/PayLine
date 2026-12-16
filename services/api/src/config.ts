@@ -16,11 +16,12 @@ export interface ApiConfig {
   readonly privyAppId?: string;
   readonly corsOrigins: readonly string[];
   /**
-   * Whose X-Forwarded-For to believe for the caller's IP (rate limits): `true`
-   * behind a platform proxy (Railway and the like), or the addresses of the
-   * MCP server and other proxies in front. Never `true` when the API is reachable directly.
+   * Whose X-Forwarded-For to believe for the caller's IP (rate limits): a hop
+   * count (1 behind a platform proxy such as Railway's), the addresses of the
+   * MCP server and other proxies in front, or `true` for a proxy that overwrites
+   * the header. Never anything but `false` when the API is reachable directly.
    */
-  readonly trustProxy: boolean | readonly string[];
+  readonly trustProxy: boolean | number | readonly string[];
   /** The anchor that quotes and pays naira (ours on testnet), and the API's key for signing in to it. */
   readonly anchorUrl: string;
   readonly anchorClientKey: Keypair;
@@ -66,6 +67,28 @@ function url(name: string, value: string): URL {
   }
 }
 
+/**
+ * API_TRUST_PROXY: false; a number of proxy hops (1 behind one platform proxy such
+ * as Railway's, so the caller is the address that proxy saw and a forged
+ * X-Forwarded-For changes nothing); a list of proxy addresses or CIDR ranges; or
+ * true, which believes the leftmost forwarded address and so only suits a proxy
+ * that overwrites the header.
+ */
+export function parseTrustProxy(raw: string): boolean | number | readonly string[] {
+  if (raw === "true") return true;
+  if (raw === "false") return false;
+  if (/^[0-9]+$/.test(raw)) {
+    const hops = Number(raw);
+    if (hops < 1 || hops > 10) throw new ConfigError("API_TRUST_PROXY hops must be from 1 to 10 (use false for none)");
+    return hops;
+  }
+  const list = raw.split(",").map((a) => a.trim()).filter(Boolean);
+  if (!list.length || !list.every((a) => /^[0-9a-fA-F:.]+(\/[0-9]{1,3})?$/.test(a))) {
+    throw new ConfigError("API_TRUST_PROXY must be false, a number of proxy hops, a comma-separated list of IP addresses or CIDR ranges, or true");
+  }
+  return list;
+}
+
 export function readConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
   if ((env["STELLAR_NETWORK"] ?? "testnet") !== "testnet") throw new ConfigError("Payline runs on Stellar testnet only");
 
@@ -74,7 +97,8 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
   const sessionSecret = required(env, "API_SESSION_SECRET");
   if (Buffer.byteLength(sessionSecret) < 32) throw new ConfigError("API_SESSION_SECRET must be at least 32 bytes");
 
-  const portRaw = env["API_PORT"]?.trim() || "8788";
+  // PORT is what hosting platforms such as Railway set; API_PORT wins when both are set.
+  const portRaw = env["API_PORT"]?.trim() || env["PORT"]?.trim() || "8788";
   const port = Number(portRaw);
   if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new ConfigError("API_PORT must be a port number");
 
@@ -124,11 +148,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
   if (allowPrivate !== "true" && allowPrivate !== "false") throw new ConfigError("API_WEBHOOK_ALLOW_PRIVATE must be true or false");
 
   const trustRaw = env["API_TRUST_PROXY"]?.trim() || "false";
-  const trustProxy =
-    trustRaw === "true" ? true : trustRaw === "false" ? false : trustRaw.split(",").map((a) => a.trim()).filter(Boolean);
-  if (Array.isArray(trustProxy) && !trustProxy.every((a) => /^[0-9a-fA-F:.]+(\/[0-9]{1,3})?$/.test(a))) {
-    throw new ConfigError("API_TRUST_PROXY must be true, false, or a comma-separated list of IP addresses or CIDR ranges");
-  }
+  const trustProxy = parseTrustProxy(trustRaw);
 
   const privyAppId = env["PRIVY_APP_ID"]?.trim();
   const config: ApiConfig = {

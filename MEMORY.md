@@ -169,6 +169,12 @@ Full Orbit asks for something built with what Stellar shipped in 2026: post-quan
 - `pnpm seed:demo` builds the demo script's team through the API, never straight on the contract: Ada (70% naira, 30% USDC), Tunde (100% naira), Support Agent (agent payee owned by Ada, following her split, paid to her wallet and bank).
 - Keys `DEMO_ADA_SECRET`, `DEMO_TUNDE_SECRET`, `DEMO_SUPPORT_AGENT_SECRET` are created once in `.env`; the team is saved under `demo` in `deploy/testnet.json`. Re-running reuses payees and only changes a split with its owner's signature.
 
+### Deploy setup (decided 16 Dec)
+- One image (`Dockerfile` at the root) for the API, anchor and MCP server; the start command picks the service (`node --import tsx services/<name>/src/main.ts`). No secret in the image; `.dockerignore` keeps `.env` out.
+- Each service listens on `PORT` from the host when its own `*_PORT` is empty.
+- `API_TRUST_PROXY` and `MCP_TRUST_PROXY` take a hop count; `1` behind Railway, so a forged `X-Forwarded-For` cannot dodge the per-IP limits. `true` (leftmost address) is only for a proxy that overwrites the header.
+- `ANCHOR_URL` on the API must equal the anchor's `ANCHOR_BASE_URL` (SEP-10 home domain). Treasury, fees, demo and agent-demo keys never go on a server. Steps and every variable in `DEPLOY.md`. Nothing is deployed; accounts on a host are Rita's to open.
+
 ### Review fixes (decided 16 Dec, from a code review Rita forwarded)
 - **Contract:** `run_payroll` checks the treasury balance before moving anything (`InsufficientBalance` = 19, API `treasury_short`); rates, USDC and kobo are bounded at 10^15 with checked math. Soroban is atomic, so there was never a partial run; this is for clear errors. Needs a redeploy (new contract id) to take effect on testnet.
 - **x402 hold:** a payment stuck in `settling` or `unknown` is released when its payout expires, so it stops counting against the caps and the reference can be reused. Settled payments keep counting.

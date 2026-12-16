@@ -1,0 +1,175 @@
+# Deploying Payline (testnet)
+
+This is the setup for running the API, the sandbox anchor and the MCP server on a
+host such as Railway. It is config and steps only: nothing here creates an
+account or deploys anything by itself. The web app goes on Vercel separately.
+
+Payline runs on **Stellar testnet only**. The image sets `STELLAR_NETWORK=testnet`
+and every service refuses to start with anything else.
+
+## What runs
+
+| Service | Start command | Health | Needs |
+| --- | --- | --- | --- |
+| anchor | `node --import tsx services/anchor/src/main.ts` | `GET /health` | Postgres, Horizon and Soroban RPC (testnet) |
+| api | `node --import tsx services/api/src/main.ts` | `GET /health` | Postgres, the anchor, Soroban RPC (testnet), the x402 facilitator |
+| mcp | `node --import tsx services/mcp/src/main.ts` | `GET /health` | the API |
+
+All three come from one image, built from the `Dockerfile` at the root. The
+start command picks the service; the image's default is the API. The image holds
+no secret: `.dockerignore` keeps `.env` out, and every secret is set as a
+variable on the host.
+
+The API and the anchor share one Postgres 16 database. Each keeps its tables in
+its own schema (the anchor in `public`, the API in its own) and runs its own
+migrations at start, one process at a time behind an advisory lock.
+
+## Order and wiring
+
+1. **Postgres.** One Postgres 16 database.
+2. **anchor.** Give it a public https URL, then set `ANCHOR_BASE_URL` to exactly
+   that URL. Its host is the anchor's SEP-10 home domain. At start the anchor
+   reads the contract and refuses to start unless `ANCHOR_SECRET`,
+   `SETTLER_SECRET` and `USDC_ISSUER` are the ones the contract was built with.
+3. **api.** Set `ANCHOR_URL` to the same URL as the anchor's `ANCHOR_BASE_URL`
+   (the API signs in to the anchor with SEP-10, and the home domain has to
+   match). At start the API reads the anchor's `stellar.toml`; if the anchor is
+   not up yet the API exits and the host's restart brings it back. Set
+   `API_BASE_URL` to the API's own public https URL: its host is the sign-in
+   home domain and the base of every link the API returns.
+4. **mcp.** Set `PAYLINE_API_URL` to the API's public URL.
+5. **web** (later, on Vercel). Add its origin to the API's `API_CORS_ORIGINS`.
+
+When the contract is redeployed (the review fixes need a new contract ID), put
+the new ID in `PAYLINE_CONTRACT_ID` on both the anchor and the API.
+
+## Railway
+
+These are the steps in Railway's dashboard. One project, four services:
+
+1. Add a Postgres database.
+2. Add three services from the GitHub repo, named `anchor`, `api` and `mcp`.
+   Railway builds the root `Dockerfile` for each. In each service's settings set:
+   - **Custom start command:** the start command from the table above.
+   - **Healthcheck path:** `/health`. The first start runs migrations and the
+     contract check before it listens, so allow about two minutes.
+   - **Restart policy:** on failure.
+   - **Networking:** generate a public domain. Each service listens on the
+     `PORT` Railway sets.
+3. Set the variables below. Railway's reference variables save copying:
+   `DATABASE_URL=${{Postgres.DATABASE_URL}}`,
+   `ANCHOR_BASE_URL=https://${{anchor.RAILWAY_PUBLIC_DOMAIN}}` (on the anchor),
+   `ANCHOR_URL=https://${{anchor.RAILWAY_PUBLIC_DOMAIN}}` and
+   `API_BASE_URL=https://${{api.RAILWAY_PUBLIC_DOMAIN}}` (on the API),
+   `PAYLINE_API_URL=https://${{api.RAILWAY_PUBLIC_DOMAIN}}` (on the MCP server).
+4. Behind Railway's proxy set `API_TRUST_PROXY=1` and `MCP_TRUST_PROXY=1`. One
+   trusted hop means the rate limits count the address Railway's proxy saw, and
+   a forged `X-Forwarded-For` changes nothing. A hop count is only right for a
+   service that can be reached solely through that proxy. Anything else in the
+   same Railway project might reach a service over the private network and skip
+   the proxy, so keep only Payline's own services in that project.
+
+One copy of each service is enough for the demo. More copies of the HTTP side
+are safe (only one worker acts at a time, behind a Postgres lock), but each copy
+keeps its own per-minute rate limits.
+
+Any other host that builds a Dockerfile (Pxxl, Fly, Render) works the same way:
+same image, same start commands, same variables, `/health` as the check.
+
+## Secrets
+
+Every secret below comes from the `.env` that `pnpm setup:testnet` wrote on your
+own machine. Paste each value into the host's variables. Never commit them, never
+put them in the Dockerfile, and never print them in a log.
+
+These stay on your machine and are never set on a server: `TREASURY_SECRET`
+(the employer's treasury signs payroll itself), `FEES_SECRET`,
+`AGENT_DEMO_SECRET` and the `DEMO_*` keys.
+
+## Variables
+
+**Secret** means a key or token: set it as a variable on the host, never in git.
+
+### anchor
+
+| Variable | Required | Secret | Value |
+| --- | --- | --- | --- |
+| `DATABASE_URL` | yes | yes | The shared Postgres |
+| `STELLAR_NETWORK` | no | no | `testnet` (set by the image; anything else is refused) |
+| `PAYLINE_CONTRACT_ID` | yes | no | The `payline_registry` contract ID |
+| `USDC_ISSUER` | yes | no | The testnet USDC issuer the contract uses |
+| `ANCHOR_SECRET` | yes | yes | The anchor account; must be the contract's anchor |
+| `SETTLER_SECRET` | yes | yes | The settler account; must be the contract's settler |
+| `SEP10_SIGNING_SECRET` | yes | yes | Signs SEP-10 challenges only |
+| `SEP10_JWT_SECRET` | yes | yes | Signs SEP-10 tokens (32+ bytes) |
+| `BANK_REF_SECRET` | yes | yes | Keys the on-chain bank references (32+ bytes). Never change it once payouts exist |
+| `ANCHOR_BASE_URL` | yes on a host | no | The anchor's public https URL (default `http://localhost:8787`) |
+| `PORT` | set by the host | no | The port to listen on; `ANCHOR_PORT` wins if both are set |
+| `ANCHOR_PORT` | no | no | Local port (default 8787) |
+| `ANCHOR_SPREAD_BPS` | no | no | Spread below the CBN rate (default 100) |
+| `QUOTE_TTL_SECONDS` | no | no | How long a quote lasts (default 300) |
+| `ANCHOR_POLL_MS` | no | no | How often the worker reads Horizon (default 5000) |
+| `NOMBA_CLIENT_ID` | no | yes | Nomba sandbox; set all three or none |
+| `NOMBA_CLIENT_SECRET` | no | yes | Nomba sandbox |
+| `NOMBA_ACCOUNT_ID` | no | no | Nomba sandbox |
+| `SANDBOX_ASSUME_PAID_AFTER_SECONDS` | no | no | Sandbox only. Leave `0` when the Nomba keys are set |
+
+### api
+
+| Variable | Required | Secret | Value |
+| --- | --- | --- | --- |
+| `DATABASE_URL` | yes | yes | The shared Postgres |
+| `STELLAR_NETWORK` | no | no | `testnet` (set by the image; anything else is refused) |
+| `STELLAR_RPC_URL` | no | no | Soroban RPC (default the public testnet RPC) |
+| `PAYLINE_CONTRACT_ID` | yes | no | The `payline_registry` contract ID |
+| `USDC_ISSUER` | yes | no | The testnet USDC issuer the contract uses |
+| `API_SEP10_SIGNING_SECRET` | yes | yes | Signs Stellar sign-in challenges only |
+| `API_SESSION_SECRET` | yes | yes | Signs sign-in tokens (32+ bytes) |
+| `API_ANCHOR_CLIENT_SECRET` | yes | yes | The API's key for signing in to the anchor; holds no money |
+| `API_ACCOUNT_REF_SECRET` | yes | yes | Keys the bank-account hash behind the agent limits (32+ bytes) |
+| `API_WEBHOOK_SECRET` | yes | yes | Webhook signing secrets are derived from it (32+ bytes) |
+| `API_BASE_URL` | yes on a host | no | The API's public https URL |
+| `ANCHOR_URL` | yes on a host | no | Exactly the anchor's `ANCHOR_BASE_URL` |
+| `PORT` | set by the host | no | The port to listen on; `API_PORT` wins if both are set |
+| `API_PORT` | no | no | Local port (default 8788) |
+| `API_CORS_ORIGINS` | no | no | The web app's origins, comma separated |
+| `API_TRUST_PROXY` | yes on a host | no | `1` behind Railway's proxy. Also takes `false`, a list of proxy addresses, or `true` |
+| `API_SYNC_MS` | no | no | How often the worker reads open payouts (default 3000) |
+| `API_WEBHOOK_ALLOW_PRIVATE` | no | no | Always `false` on a host |
+| `FACILITATOR_URL` | no | no | The x402 facilitator |
+| `AGENT_CAP_PER_PAYMENT_NGN` | no | no | Largest single agent payout in naira |
+| `AGENT_CAP_PER_DAY_NGN` | no | no | Agent naira per 24 hours, per wallet and per bank account |
+| `PRIVY_APP_ID` | no | no | Payline's own Privy app id (public); empty turns Privy sign-in off |
+
+### mcp
+
+| Variable | Required | Secret | Value |
+| --- | --- | --- | --- |
+| `PAYLINE_API_URL` | yes on a host | no | The API's public URL (falls back to `API_BASE_URL`) |
+| `STELLAR_NETWORK` | no | no | `testnet` (set by the image) |
+| `PORT` | set by the host | no | The port to listen on; `MCP_PORT` wins if both are set |
+| `MCP_PORT` | no | no | Local port (default 8789) |
+| `MCP_TRUST_PROXY` | yes on a host | no | `1` behind Railway's proxy. Also takes `false` or `true` |
+
+The MCP server holds no key and no database.
+
+## Rate limits through the hosted MCP server
+
+The MCP server forwards each agent's address to the API, but the API only
+believes the address its own trusted hop saw. When both run on Railway, that is
+the MCP server's address, so agents that come through the hosted MCP server
+share one count on the API's keyless routes (10 name checks and 30 prices a
+minute). The limits get stricter, never looser, and the money limits (per
+payout, per wallet and per bank account per day) are counted in the database and
+are not affected.
+
+## Check the image on your machine
+
+```
+docker build -t payline .
+docker run --rm --env-file .env -e ANCHOR_BASE_URL=http://localhost:8787 -p 8787:8787 payline node --import tsx services/anchor/src/main.ts
+```
+
+`--env-file` keeps whatever follows `#` on a line as part of the value, so use a
+copy of `.env` without comments at the end of lines. Point `DATABASE_URL` at a
+Postgres the container can reach.

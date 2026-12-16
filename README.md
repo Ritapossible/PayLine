@@ -64,7 +64,7 @@ cd contracts && cargo test
 { "mcpServers": { "payline": { "command": "pnpm", "args": ["--silent", "--dir", "/path/to/payline", "mcp:stdio"], "env": { "PAYLINE_API_URL": "http://localhost:8788" } } } }
 ```
 
-`pnpm setup:testnet` is safe to re-run. Secrets stay in `.env`; public keys go to `deploy/testnet.json`. The full `pnpm demo` command arrives with the app.
+`pnpm setup:testnet` is safe to re-run. Secrets stay in `.env`; public keys go to `deploy/testnet.json`. To host the API, anchor and MCP server (one Docker image, testnet only), see [DEPLOY.md](DEPLOY.md). The full `pnpm demo` command arrives with the app.
 
 ## Contract and transactions
 

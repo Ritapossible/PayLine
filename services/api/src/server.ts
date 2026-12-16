@@ -1,4 +1,4 @@
-import Fastify, { type FastifyInstance } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyServerOptions } from "fastify";
 import { Sep10Error, type Sep10 } from "@payline/stellar";
 import { getMe, linkIdentity, renameOrganization, type Me } from "./accounts.js";
 import type { Authenticator } from "./auth.js";
@@ -36,8 +36,8 @@ export interface ServerOptions {
   readonly webhooks?: WebhookService;
   /** Counts keyless requests per caller; one per process unless a test passes its own. */
   readonly limiter?: RateLimiter;
-  /** Trust X-Forwarded-For from a proxy in front (Railway and the like), so limits count real callers. */
-  readonly trustProxy?: boolean | readonly string[];
+  /** Trust X-Forwarded-For from a proxy in front (a hop count behind Railway and the like), so limits count real callers. */
+  readonly trustProxy?: boolean | number | readonly string[];
   readonly logger?: boolean;
 }
 
@@ -68,11 +68,23 @@ export function registeredRoutes(app: FastifyInstance): readonly { method: strin
   return ROUTES.get(app) ?? [];
 }
 
+/**
+ * Fastify's own `trustProxy: <number>` trusts nothing, so a hop count becomes a
+ * function: the socket peer and the next hops - 1 addresses are proxies, and the
+ * address before them is the caller. Only for a service that can be reached
+ * solely through those proxies, as behind Railway's.
+ */
+export function fastifyTrustProxy(trust: boolean | number | readonly string[] = false): NonNullable<FastifyServerOptions["trustProxy"]> {
+  if (typeof trust === "number") return (_address: string, hop: number) => hop < trust;
+  return typeof trust === "object" ? [...trust] : trust;
+}
+
 export function buildServer(o: ServerOptions): FastifyInstance {
+  const trustProxy = fastifyTrustProxy(o.trustProxy);
   const app = Fastify({
     logger: o.logger ?? false,
     bodyLimit: 64 * 1024,
-    trustProxy: typeof o.trustProxy === "boolean" || o.trustProxy === undefined ? (o.trustProxy ?? false) : [...o.trustProxy],
+    trustProxy,
     // Unknown fields are refused, not silently dropped: a typo in a payout request must fail loudly.
     ajv: { customOptions: { removeAdditional: false } },
   });

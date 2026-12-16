@@ -141,7 +141,7 @@ Signed-in and API-key routes are limited per organization too: quotes 60 a minut
 | `POST /v1/x402/payouts`, `GET /v1/x402/payouts/{id}` | Agent payouts over x402 (below) |
 | `GET /v1/x402/payouts/{id}/receipt` | The payout's rate receipt: executed rate, CBN rate and its source, `gap_bps` with a plain sentence, the fee on its own line, the masked bank account, the bank reference and the on-chain receipt (`null` until the settler writes it) |
 
-Behind a proxy, set `API_TRUST_PROXY` to the proxy's addresses (or `true`) so limits count the forwarded caller, not the proxy.
+Behind a proxy, set `API_TRUST_PROXY` so limits count the forwarded caller, not the proxy: `1` behind one platform proxy such as Railway's (a forged `X-Forwarded-For` changes nothing), or the addresses of the proxies in front. `true` believes the leftmost forwarded address and only suits a proxy that overwrites the header. See `DEPLOY.md`.
 
 Keys are self-serve in the dashboard (Settings, Developers). `pl_test_` keys only exist on testnet.
 
@@ -221,7 +221,7 @@ Limits are plain code, never a prompt: the per-payout cap and the refund wallet'
 - **Streamable HTTP:** `pnpm mcp` serves `POST /mcp` (stateless JSON responses) and `GET /health` on `MCP_PORT` (default 8789). Hosted at `https://api.payline.dev/mcp` once deployed.
 - **stdio**, for Claude Desktop and other local clients: `pnpm --silent --dir <repo> mcp:stdio`.
 
-`PAYLINE_API_URL` points it at the API. Behind a proxy, `MCP_TRUST_PROXY` lets it forward the caller's address so the API's per-caller limits apply to each agent, not to the MCP server.
+`PAYLINE_API_URL` points it at the API. Behind a proxy, `MCP_TRUST_PROXY` (`1` behind Railway's proxy) lets it forward the caller's address so the API's per-caller limits apply to each agent, not to the MCP server, when the API trusts the MCP server's address. When both sit behind a platform proxy, the API sees the MCP server's address and agents coming through it share one count (see `DEPLOY.md`).
 
 | Tool | Moves money? |
 |---|---|
