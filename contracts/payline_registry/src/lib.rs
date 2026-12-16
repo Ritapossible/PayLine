@@ -700,3 +700,5 @@ impl PaylineRegistry {
 mod test;
 #[cfg(test)]
 mod test_zk;
+#[cfg(test)]
+mod zk_fixture;

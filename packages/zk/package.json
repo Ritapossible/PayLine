@@ -7,12 +7,28 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./snarkjs": {
+      "types": "./dist/snarkjs-prover.d.ts",
+      "import": "./dist/snarkjs-prover.js"
     }
   },
-  "files": ["dist"],
+  "files": [
+    "dist",
+    "artifacts"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "fixture": "tsx scripts/fixture.ts",
+    "trusted-setup": "tsx scripts/setup.ts"
+  },
+  "dependencies": {
+    "snarkjs": "0.8.0"
+  },
+  "devDependencies": {
+    "circom2": "0.2.23",
+    "circomlib": "2.0.5"
   }
 }

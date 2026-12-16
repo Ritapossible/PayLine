@@ -6,6 +6,7 @@ import { NombaRail } from "@payline/bank-rail";
 import { IrisClient, RpcStellarReceiver } from "@payline/chains";
 import { HORIZON_URL, Sep10, type ClaimChallenge } from "@payline/stellar";
 import { fetchCbnUsdRate, type ReferenceRate } from "@payline/shared";
+import { SnarkjsProver } from "@payline/zk/snarkjs";
 import type { FastifyInstance } from "fastify";
 import { AnchorClient } from "./anchor.js";
 import { CachedReceiptReader, RpcReceiptReader } from "./chain-receipts.js";
@@ -85,7 +86,10 @@ export async function createRuntime(config: ApiConfig): Promise<Runtime> {
   });
   const payouts = new PayoutService({ db, anchor, contractId: config.contractId });
   const banks = new Banks(new NombaRail());
-  const receipts = new CachedReceiptReader(new RpcReceiptReader({ rpcUrl: config.rpcUrl, contractId: config.contractId }));
+  const chainReceipts = new RpcReceiptReader({ rpcUrl: config.rpcUrl, contractId: config.contractId });
+  const receipts = new CachedReceiptReader(chainReceipts);
+  // Proofs read the tree straight from the chain, since a cached path would point at an old root.
+  const privateProofs = config.proofSecret ? { tree: chainReceipts, prover: new SnarkjsProver(), secretKey: config.proofSecret } : undefined;
 
   const resourceServer = new x402ResourceServer(new HTTPFacilitatorClient({ url: config.facilitatorUrl })).register(X402_NETWORK, new ExactStellarScheme());
   await resourceServer.initialize();
@@ -139,7 +143,7 @@ export async function createRuntime(config: ApiConfig): Promise<Runtime> {
         baseUrl: config.baseUrl,
         corsOrigins: config.corsOrigins,
         trustProxy: config.trustProxy,
-        payouts: { banks, payouts, contractId: config.contractId, receipts },
+        payouts: { banks, payouts, contractId: config.contractId, receipts, ...(privateProofs ? { privateProofs } : {}) },
         x402,
         payroll,
         webhooks,

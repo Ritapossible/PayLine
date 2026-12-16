@@ -45,6 +45,12 @@ describe("API config for a deployment", () => {
     expect(() => readConfig({ ...base(), CCTP_RELAYER_SECRET: relayer.publicKey() })).toThrow(ConfigError);
   });
 
+  it("turns private-receipt proofs on only with a long enough PROOF_SECRET", () => {
+    expect(readConfig(base()).proofSecret).toBeUndefined();
+    expect(readConfig({ ...base(), PROOF_SECRET: "cd".repeat(32) }).proofSecret).toBe("cd".repeat(32));
+    expect(() => readConfig({ ...base(), PROOF_SECRET: "short" })).toThrow(/PROOF_SECRET/);
+  });
+
   it("reads API_TRUST_PROXY as false, a hop count, a list of addresses or true", () => {
     expect(parseTrustProxy("false")).toBe(false);
     expect(parseTrustProxy("true")).toBe(true);

@@ -43,6 +43,11 @@ export interface ApiConfig {
   readonly webhookAllowPrivate: boolean;
   /** Treasury funding over Circle CCTP; off (no /v1/funding routes) until CCTP_RELAYER_SECRET is set. */
   readonly cctp?: CctpConfig;
+  /**
+   * Private receipts: the same PROOF_SECRET as the anchor, which derives each
+   * payout's proof secret. Off (GET /v1/receipts/{id}/private-proof answers 503) when unset.
+   */
+  readonly proofSecret?: string;
 }
 
 export interface CctpConfig {
@@ -165,6 +170,8 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
 
   const privyAppId = env["PRIVY_APP_ID"]?.trim();
   const cctp = readCctpConfig(env);
+  const proofSecret = env["PROOF_SECRET"]?.trim();
+  if (proofSecret && Buffer.byteLength(proofSecret) < 32) throw new ConfigError("PROOF_SECRET must be at least 32 bytes");
   const config: ApiConfig = {
     databaseUrl: required(env, "DATABASE_URL"),
     port,
@@ -187,7 +194,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     webhookSecret,
     webhookAllowPrivate: allowPrivate === "true",
   };
-  return { ...config, ...(privyAppId ? { privyAppId } : {}), ...(cctp ? { cctp } : {}) };
+  return { ...config, ...(privyAppId ? { privyAppId } : {}), ...(cctp ? { cctp } : {}), ...(proofSecret ? { proofSecret } : {}) };
 }
 
 export function readCctpConfig(env: NodeJS.ProcessEnv): CctpConfig | undefined {

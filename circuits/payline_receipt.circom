@@ -16,9 +16,9 @@ pragma circom 2.1.6;
 // under a contract root is a paid receipt the contract wrote. Its layout must
 // match `receipt_leaf` in contracts/payline_registry/src/zk.rs.
 
-include "../node_modules/circomlib/circuits/poseidon.circom";
-include "../node_modules/circomlib/circuits/comparators.circom";
-include "../node_modules/circomlib/circuits/bitify.circom";
+include "circomlib/circuits/poseidon.circom";
+include "circomlib/circuits/comparators.circom";
+include "circomlib/circuits/bitify.circom";
 
 // "payline-receipt-v1" and "payline-holder" as numbers.
 function LEAF_VERSION() { return 0x7061796c696e652d726563656970742d7631; }

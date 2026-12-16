@@ -11,3 +11,4 @@ dist/
 .data/
 test_snapshots/
 *.tsbuildinfo
+packages/zk/build/

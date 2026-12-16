@@ -91,21 +91,33 @@ checker's context is useful only to them.
 
 Groth16 needs a trusted setup; it is not transparent.
 
-- **Phase 1** (circuit-independent): the public Perpetual Powers of Tau
-  ceremony (Hermez `powersOfTau28_hez_final_14.ptau`, about 2^14 constraints).
-  Anyone can check its hash against the published one.
-- **Phase 2** (this circuit): `snarkjs zkey new` plus at least one contribution.
+- **Phase 1** (circuit-independent): the Privacy & Scaling Explorations
+  Perpetual Powers of Tau, `ppot_0080_14.ptau` (2^14 constraints, 80
+  contributions), from PSE's public bucket. The script refuses the file unless its
+  SHA-256 is `3ca1149e9349b22b0ee0649399cfb787677129b7b1189d1899fc0d615d9583db`.
+  (The older Hermez `powersOfTau28_hez_final_14.ptau` links now answer 403.)
+  `snarkjs powersoftau verify` on the whole file did not finish in ten minutes on
+  the build machine, so phase 1 was not re-verified here; we rely on the pinned
+  hash and on `snarkjs zkey verify`, which checks the phase-2 key against it.
+- **Phase 2** (this circuit): `snarkjs groth16 setup` plus one contribution with
+  64 random bytes, then `snarkjs zkey verify` ("ZKey Ok!"). The committed key,
+  `packages/zk/artifacts/payline_receipt.zkey`, has SHA-256
+  `88eb899c2628d5d1add5cc4d8ce6f2b39e6a5a8ae8e1b51f7e704ba178c9ec3f`.
   If every contributor to phase 2 colluded or kept their randomness, they could
-  forge proofs for this circuit. For the hackathon, one contribution is made by
-  whoever runs `pnpm -F @payline/zk setup`; for anything real, collect several
-  independent contributions and publish the transcript. The verification key is
-  compiled into the contract (`src/zk_vk.rs`), so a new key means a new
-  deployment.
+  forge proofs for this circuit. For the hackathon there is one contribution,
+  made by whoever ran `pnpm -F @payline/zk trusted-setup`; for anything real,
+  collect several independent contributions and publish the transcript.
+- The verification key is compiled into the contract (`src/zk_vk.rs`), so a new
+  key means a new deployment, and `artifacts/` must stay the matching set: the
+  zk package's tests check that `verification_key.json` and `zk_vk.rs` hold the
+  same key. Rerunning `trusted-setup` makes a new key; run `pnpm -F @payline/zk
+  fixture` after it to remake the contract tests' proof.
 
 ## Circuit
 
-`circuits/payline_receipt.circom`, `PaylineReceipt(16)`, about 9,000
-constraints (estimate until compiled): 30 Poseidon(2) hashes (12 for the leaf,
+`circuits/payline_receipt.circom`, `PaylineReceipt(16)`, 8,267 constraints
+compiled with `circom2 --O2` (without `--O2` it is about 16,600, over the 2^14
+Powers of Tau file): 30 Poseidon(2) hashes (12 for the leaf,
 16 for the path, the holder and the tag), ten 64-bit range checks and six
 comparisons.
 
@@ -131,7 +143,9 @@ rounds, circomlib's constants copied from soroban-env-host 30.0.1's test vectors
 
 `commit_receipt` hashes 12 + 16 times; the native test measures about 31M CPU
 instructions, inside the 100M per-transaction limit. `verify_receipt_proof` is a
-10-point `g1_msm` and a 4-pair `pairing_check`.
+10-point `g1_msm` and a 4-pair `pairing_check`; with the real key and a real
+proof the native test measures about 29M CPU instructions. Proving takes about
+3 seconds on one core in Node.
 
 ## The API
 
@@ -152,24 +166,31 @@ outside the bounds.
 
 ## Status
 
-Built and tested: the contract side (tree, `commit_receipt`, the Groth16
-verifier and the views), the TypeScript leaf, Poseidon and proof-input code
-(`packages/zk`), the API route with a pluggable prover, and the anchor's commit
-step. Not yet done: the snarkjs prover, compiling the circuit and the trusted
-setup, which need the `snarkjs`, `circomlib` and `circom2` packages. Until then
-`src/zk_vk.rs` is a placeholder, so `verify_receipt_proof` answers `false` for
-every proof, and the API route answers `private_proofs_unavailable`.
+Built and tested on the branch: the contract side (tree, `commit_receipt`, the
+Groth16 verifier and the views), the circuit, compiled, with its trusted setup
+and real verification key, the snarkjs prover (`@payline/zk/snarkjs`), the API
+route and the anchor's commit step. The contract tests verify a real proof of a
+committed receipt and refuse it for a tampered proof, a changed bound, another
+`context` or tag, and a root the contract never produced. Not done: a run on
+testnet, which needs a redeploy with your keys (below), and a build of the
+contract to wasm, which this build machine could not do.
+
+`snarkjs`, `circomlib` and `circom2` are GPL-3.0, while Payline is MIT. `snarkjs`
+runs inside the API to make proofs; `circomlib` and `circom2` are only used to
+build the circuit.
 
 ## Testnet walkthrough
 
 Run this with your own keys; nothing here touches mainnet.
 
-1. Build the circuit and keys: `pnpm -F @payline/zk setup` (compiles the
-   circuit, checks the Powers of Tau file's hash, makes the phase-2 key with one
-   contribution, and writes `contracts/payline_registry/src/zk_vk.rs`).
+1. The circuit files and the key are already in the repo
+   (`packages/zk/artifacts`, `src/zk_vk.rs`). To make your own key instead, run
+   `pnpm -F @payline/zk trusted-setup` (compiles the circuit, checks the Powers of
+   Tau file's hash, makes the phase-2 key with one contribution, and writes
+   `zk_vk.rs`), then `pnpm -F @payline/zk fixture`.
 2. Rebuild and test the contract: `cd contracts && cargo test && stellar contract build`.
    The proof tests (valid proof accepted, tampered proof and inputs rejected)
-   run against the new key.
+   run against the committed key.
 3. Redeploy: `pnpm deploy:registry`, then put the new contract id in
    `PAYLINE_CONTRACT_ID` for the anchor and the API, and run `pnpm setup:testnet`
    as for any redeploy.

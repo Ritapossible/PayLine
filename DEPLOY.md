@@ -145,6 +145,7 @@ These stay on your machine and are never set on a server: `TREASURY_SECRET`
 | `CCTP_IRIS_URL` | no | no | Circle's attestation API (default `https://iris-api-sandbox.circle.com`; the mainnet URL is refused) |
 | `CCTP_MAX_FEE_USDC` | no | no | Highest fee Circle may take from a burn (default `0.0005`) |
 | `CCTP_MIN_FINALITY` | no | no | `2000` Standard (default) or `1000` Fast |
+| `PROOF_SECRET` | no | yes | Exactly the anchor's `PROOF_SECRET`. Turns on `GET /v1/receipts/{id}/private-proof`, which builds a Groth16 proof from `packages/zk/artifacts` (answers 503 when empty) |
 
 ### mcp
 

@@ -379,3 +379,137 @@ fn leaf_matches_the_typescript_vector() {
         )
     );
 }
+
+/// The receipt zk_fixture.rs proves: paid_payout(7), committed alone with secret 5.
+fn proved_receipt(s: &Setup) -> (ReceiptProof, ReceiptClaim) {
+    let source = paid_payout(s, 7);
+    let p = Poseidon::new(&s.env);
+    let holder = p.hash2(
+        &n(&s.env, 5),
+        &U256::from_parts(&s.env, 0, 0, 0x7061_796c_696e, 0x652d_686f_6c64_6572),
+    );
+    s.client.commit_receipt(&source, &holder);
+    let (root, _) = s.client.receipt_tree();
+    assert_eq!(root, hex(&s.env, zk_fixture::ROOT));
+    let proof = ReceiptProof {
+        a: BytesN::from_array(&s.env, &zk_fixture::PROOF_A),
+        b: BytesN::from_array(&s.env, &zk_fixture::PROOF_B),
+        c: BytesN::from_array(&s.env, &zk_fixture::PROOF_C),
+    };
+    let claim = ReceiptClaim {
+        root,
+        rate_min: 15_000_000_000,
+        rate_max: 16_000_000_000,
+        reference_date: 20_261_215,
+        max_gap_bps: 150,
+        max_fee_usdc: 5_000_000,
+        ngn_min: 15_000_000,
+        ngn_max: 16_000_000,
+        context: n(&s.env, 42),
+        receipt_tag: hex(&s.env, zk_fixture::RECEIPT_TAG),
+    };
+    (proof, claim)
+}
+
+#[test]
+fn a_real_proof_of_a_committed_receipt_verifies() {
+    let s = setup();
+    let (proof, claim) = proved_receipt(&s);
+    s.env.cost_estimate().budget().reset_default();
+    assert!(s.client.verify_receipt_proof(&proof, &claim));
+    let cpu = s.env.cost_estimate().budget().cpu_instruction_cost();
+    std::println!("verify_receipt_proof cpu instructions: {cpu}");
+    assert!(cpu < 100_000_000);
+}
+
+#[test]
+fn a_proof_is_refused_for_any_other_claim() {
+    let s = setup();
+    let (proof, claim) = proved_receipt(&s);
+    let refused = |c: ReceiptClaim| assert!(!s.client.verify_receipt_proof(&proof, &c));
+    refused(ReceiptClaim {
+        ngn_min: 15_000_001,
+        ..claim.clone()
+    });
+    refused(ReceiptClaim {
+        ngn_max: 15_900_000,
+        ..claim.clone()
+    });
+    refused(ReceiptClaim {
+        rate_min: 15_000_000_001,
+        ..claim.clone()
+    });
+    refused(ReceiptClaim {
+        reference_date: 20_261_216,
+        ..claim.clone()
+    });
+    refused(ReceiptClaim {
+        max_gap_bps: 149,
+        ..claim.clone()
+    });
+    refused(ReceiptClaim {
+        max_fee_usdc: 5_000_001,
+        ..claim.clone()
+    });
+    refused(ReceiptClaim {
+        context: n(&s.env, 43),
+        ..claim.clone()
+    });
+    refused(ReceiptClaim {
+        receipt_tag: n(&s.env, 1),
+        ..claim.clone()
+    });
+    // A bound written as a field element plus the modulus is the same number to the
+    // circuit, but the contract refuses the second spelling.
+    refused(ReceiptClaim {
+        context: n(&s.env, 42).add(&poseidon::modulus(&s.env)),
+        ..claim.clone()
+    });
+}
+
+#[test]
+fn a_proof_is_refused_against_a_root_the_contract_never_produced() {
+    let s = setup();
+    let (proof, claim) = proved_receipt(&s);
+    assert!(!s.client.verify_receipt_proof(
+        &proof,
+        &ReceiptClaim {
+            root: n(&s.env, 1),
+            ..claim
+        }
+    ));
+}
+
+#[test]
+fn a_tampered_proof_is_refused() {
+    let s = setup();
+    let (proof, claim) = proved_receipt(&s);
+    // Swapped points are still valid curve points, so this reaches the pairing check.
+    let swapped = ReceiptProof {
+        a: proof.c.clone(),
+        b: proof.b.clone(),
+        c: proof.a.clone(),
+    };
+    assert!(!s.client.verify_receipt_proof(&swapped, &claim));
+    // A changed byte is not on the curve any more: the call fails rather than answering true.
+    let mut a = proof.a.to_array();
+    a[63] ^= 1;
+    let bent = ReceiptProof {
+        a: BytesN::from_array(&s.env, &a),
+        ..proof.clone()
+    };
+    assert!(!matches!(
+        s.client.try_verify_receipt_proof(&bent, &claim),
+        Ok(Ok(true))
+    ));
+}
+
+#[test]
+fn a_root_stays_valid_after_more_receipts_are_committed() {
+    let s = setup();
+    let (proof, claim) = proved_receipt(&s);
+    let later = paid_payout(&s, 8);
+    s.client.commit_receipt(&later, &n(&s.env, 9));
+    assert_ne!(s.client.receipt_tree().0, claim.root);
+    assert!(s.client.verify_receipt_proof(&proof, &claim));
+}
