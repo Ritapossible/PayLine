@@ -17,11 +17,11 @@ With Payline, the employer signs **one** Stellar transaction that pays everyone 
 - Every naira leg gets an on-chain **rate receipt**: the executed rate, the CBN reference rate, the gap in basis points, and our fee on its own line.
 - **AI agents** can pay any Nigerian bank account in naira over x402 or through the MCP server, and an agent can be a payee whose pay follows its human owner's split.
 
-Four ways in, one payout engine:
+Four ways in, one payout engine. The web app has a page for each audience and a `/demo` page that needs no sign-up; until the back end is hosted, the hosted site runs on sample data.
 
 | Surface | For | Status |
 |---|---|---|
-| Dashboard and payee app | Businesses and individuals: single payouts, payroll, payslips | Back end built; screens not built yet |
+| Dashboard and payee app | Businesses and individuals: single payouts, payroll, payslips | Built; the hosted site shows sample data until the back end is hosted |
 | REST API, webhooks, TypeScript SDK | Developers adding naira payouts to their own apps ([`API.md`](API.md), [`openapi.yaml`](openapi.yaml)) | Payouts live on testnet; SDK private until we publish it |
 | x402 endpoint | AI agents paying with their own USDC, no account needed | Live on testnet |
 | MCP server | AI assistants that speak MCP, such as Claude Desktop | Built and tested locally; not hosted yet |
@@ -111,8 +111,10 @@ This contract was deployed on 15 December. The review fixes since then (a treasu
 | Payroll through the API, payslips, demo team | Built and tested against an in-memory copy of the contract's rules; not yet run on testnet (this build's sandbox cannot reach Soroban RPC) |
 | Signed webhooks, MCP server, TypeScript SDK | Built and tested; the MCP server runs locally, the SDK is not published |
 | Contract review fixes | In the code and tests; need a redeploy to take effect on testnet |
-| Hosting | Docker image and steps ready ([`DEPLOY.md`](DEPLOY.md)); not deployed yet |
-| Dashboard and payee app screens | Not built yet |
+| Hosting | Web app deployed on Vercel. The API, anchor and MCP server are not hosted yet; the Docker image and steps are ready ([`DEPLOY.md`](DEPLOY.md)) |
+| Dashboard and payee app screens | Built: overview, single payout, payroll run, payees, payslips, the payee's own page, public receipts, and a developers page for API keys and webhooks |
+| Public pages | Built: home, Personal, Business, Agents and Developers pages, and `/demo`, where people and agents can try PayLine with no sign-up |
+| Data on the hosted site | Sample data only, until the API is hosted. Live data needs a wallet sign-in (Freighter for now; Privy and the passkey wallet are not built) |
 
 **About the reference rate:** the contract records the CBN rate that Payline supplies and its date, and Payline keeps a SHA-256 of the exact CBN response it read. Anyone can query the CBN API for that date and compare.
 
