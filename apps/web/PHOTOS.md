@@ -15,3 +15,7 @@ photographer under the photo.
 
 Pick photos without brand logos. To swap one, change `PHOTOS` in
 `src/components/marketing/photo.tsx` and this table.
+
+To serve a photo from the site itself, put it in `public/photos/` as
+`team.jpg`, `phone.jpg`, `payroll.jpg`, `market.jpg` or `developer.jpg`. The page
+uses the local file when it is there and falls back to Unsplash otherwise.

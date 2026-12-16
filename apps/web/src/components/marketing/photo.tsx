@@ -1,7 +1,11 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 /**
- * Photos from Unsplash, free to use under the Unsplash License
+ * Each photo loads from apps/web/public/photos/<key>.jpg when that file is
+ * there, and otherwise from Unsplash. Photos from Unsplash, free to use under the Unsplash License
  * (https://unsplash.com/license). Served from Unsplash's own image CDN, as
  * Unsplash asks. Credits are listed in apps/web/PHOTOS.md.
  */
@@ -47,19 +51,38 @@ function url(src: string, width: number): string {
 /** A large rounded photo under a hero, with one product fact on top and the credit under it. */
 export function HeroPhoto({ photo, children, position = "center" }: { photo: PhotoKey; children?: ReactNode; position?: string }) {
   const p = PHOTOS[photo];
+  const [local, setLocal] = useState(true);
+  const ref = useRef<HTMLImageElement>(null);
+  // An error that fired before hydration never reaches onError, so check once.
+  useEffect(() => {
+    const img = ref.current;
+    if (img && img.complete && img.naturalWidth === 0) setLocal(false);
+  }, []);
   return (
     <figure className="mx-auto max-w-6xl">
       <div className="relative aspect-[4/3] overflow-hidden rounded-[2rem] bg-canvas-deep sm:aspect-[21/9]">
-        <img
-          src={url(p.src, 1800)}
-          srcSet={`${url(p.src, 800)} 800w, ${url(p.src, 1400)} 1400w, ${url(p.src, 2200)} 2200w`}
-          sizes="(min-width: 1200px) 1152px, 100vw"
-          alt={p.alt}
-          loading="lazy"
-          decoding="async"
-          className="absolute inset-0 size-full object-cover"
-          style={{ objectPosition: position }}
-        />
+        {local ? (
+          <img
+            ref={ref}
+            src={`/photos/${photo}.jpg`}
+            alt={p.alt}
+            decoding="async"
+            onError={() => setLocal(false)}
+            className="absolute inset-0 size-full object-cover"
+            style={{ objectPosition: position }}
+          />
+        ) : (
+          <img
+            src={url(p.src, 1800)}
+            srcSet={`${url(p.src, 800)} 800w, ${url(p.src, 1400)} 1400w, ${url(p.src, 2200)} 2200w`}
+            sizes="(min-width: 1200px) 1152px, 100vw"
+            alt={p.alt}
+            loading="lazy"
+            decoding="async"
+            className="absolute inset-0 size-full object-cover"
+            style={{ objectPosition: position }}
+          />
+        )}
         {children && <div className="absolute bottom-4 left-4 right-4 sm:bottom-6 sm:left-6 sm:right-auto">{children}</div>}
       </div>
       <figcaption className="mt-3 text-right text-xs text-muted">
