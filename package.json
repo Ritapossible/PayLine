@@ -21,7 +21,9 @@
     "api": "pnpm -F @payline/api start",
     "smoke:api": "pnpm -F @payline/api smoke",
     "smoke:payouts": "pnpm -F @payline/api smoke:payouts",
-    "demo:agent": "tsx scripts/agent-pays-bank.ts"
+    "demo:agent": "tsx scripts/agent-pays-bank.ts",
+    "mcp": "pnpm -F @payline/mcp start",
+    "mcp:stdio": "pnpm --silent -F @payline/mcp stdio"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
