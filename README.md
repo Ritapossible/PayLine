@@ -69,6 +69,7 @@ pnpm smoke:payroll     # live payroll through the API: invite, bank account, acc
 pnpm seed:demo         # live: the demo team (Ada 70% naira, Tunde 100% naira, Ada's Support Agent) through the payroll API, safe to re-run (anchor and API running; not yet run on testnet)
 pnpm demo:agent        # live: an agent wallet pays a bank account through x402 (402, sign, retry, settle) (anchor and API running)
 pnpm mcp               # MCP server over HTTP at http://localhost:8789/mcp (API running)
+pnpm -F @payline/web dev  # web app at http://localhost:3000; "Explore with sample data" needs nothing else, wallet sign-in needs the API with API_CORS_ORIGINS=http://localhost:3000
 cd contracts && cargo test
 ```
 

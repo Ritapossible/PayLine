@@ -1,0 +1,157 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useState, type ReactNode } from "react";
+import { Code2, FileText, LayoutGrid, LogOut, Menu, Send, Sparkles, Users, Wallet, WalletCards, X } from "lucide-react";
+import { Logo } from "../logo";
+import { cx, Mono } from "../ui";
+import { useData, useSession } from "@/lib/session";
+import { shortAddress } from "@/lib/money";
+import { SETTLEMENT_LABEL } from "@/lib/types";
+
+const NAV = [
+  { href: "/app", label: "Overview", icon: LayoutGrid },
+  { href: "/app/payouts", label: "Payouts", icon: Send },
+  { href: "/app/payroll", label: "Payroll", icon: WalletCards },
+  { href: "/app/payees", label: "Payees", icon: Users },
+  { href: "/app/payslips", label: "Payslips", icon: FileText },
+  { href: "/app/me", label: "My pay", icon: Wallet },
+  { href: "/app/developers", label: "Developers", icon: Code2 },
+];
+
+function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
+  const path = usePathname();
+  return (
+    <ul className="space-y-1">
+      {NAV.map(({ href, label, icon: Icon }) => {
+        const active = href === "/app" ? path === "/app" : path.startsWith(href);
+        return (
+          <li key={href}>
+            <Link
+              href={href}
+              onClick={() => onNavigate?.()}
+              className={cx(
+                "flex items-center gap-3 rounded-full px-4 py-2.5 text-sm font-medium transition-colors",
+                active ? "bg-ink text-white" : "text-ink/70 hover:bg-ink/5 hover:text-ink",
+              )}
+            >
+              <Icon className="size-4" aria-hidden />
+              {label}
+            </Link>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function AccountCard() {
+  const { session, account, signOut } = useSession();
+  const router = useRouter();
+  const me = useData((s) => s.me());
+  const sample = session?.mode === "sample";
+  const subject = account ?? me.data?.sign_in_methods.find((m) => m.provider === "stellar")?.subject ?? null;
+  return (
+    <div className="rounded-3xl border border-line bg-card p-3.5">
+      <div className="flex items-center gap-3">
+        <div className="bg-gradient-brand grid size-9 shrink-0 place-items-center rounded-full text-xs font-semibold text-white">
+          {(me.data?.organization.name ?? "P").slice(0, 1)}
+        </div>
+        <div className="min-w-0">
+          <p className="truncate text-sm font-medium">{me.data?.organization.name ?? "Your organization"}</p>
+          <p className="truncate text-xs text-muted">{subject ? <Mono>{shortAddress(subject, 5)}</Mono> : "Signed in"}</p>
+        </div>
+      </div>
+      <button
+        type="button"
+        onClick={() => {
+          signOut();
+          router.replace(sample ? "/" : "/sign-in");
+        }}
+        className="mt-3 flex w-full items-center justify-center gap-2 rounded-full border border-line py-2 text-xs font-medium text-muted transition-colors hover:border-ink/30 hover:text-ink"
+      >
+        <LogOut className="size-3.5" aria-hidden /> {sample ? "Leave sample mode" : "Sign out"}
+      </button>
+    </div>
+  );
+}
+
+export function AppShell({ children }: { children: ReactNode }) {
+  const { ready, session } = useSession();
+  const router = useRouter();
+  const path = usePathname();
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    if (ready && !session) router.replace("/sign-in");
+  }, [ready, session, router]);
+
+  useEffect(() => setOpen(false), [path]);
+
+  if (!ready || !session) {
+    return <div className="grid min-h-dvh place-items-center text-sm text-muted">Loading…</div>;
+  }
+
+  const sample = session.mode === "sample";
+
+  return (
+    <div className="min-h-dvh lg:grid lg:grid-cols-[264px_1fr]">
+      <aside className="sticky top-0 hidden h-dvh flex-col justify-between border-r border-line/80 bg-canvas px-4 py-6 lg:flex">
+        <div>
+          <div className="px-3">
+            <Logo href="/app" />
+          </div>
+          <nav className="mt-9" aria-label="Dashboard">
+            <NavLinks />
+          </nav>
+        </div>
+        <AccountCard />
+      </aside>
+
+      <div className="min-w-0">
+        <header className="sticky top-0 z-30 border-b border-line/80 bg-canvas/85 backdrop-blur">
+          <div className="flex h-14 items-center gap-3 px-5 sm:px-8">
+            <button type="button" className="grid size-9 place-items-center rounded-full hover:bg-ink/5 lg:hidden" onClick={() => setOpen(true)} aria-label="Open menu">
+              <Menu className="size-5" />
+            </button>
+            <div className="lg:hidden">
+              <Logo href="/app" />
+            </div>
+            <div className="ml-auto flex items-center gap-2 text-xs">
+              {sample && (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-warn-soft px-3 py-1 font-medium text-warn">
+                  <Sparkles className="size-3.5" aria-hidden /> Sample data · nothing here is on-chain
+                </span>
+              )}
+              <span className="hidden items-center gap-1.5 rounded-full border border-line bg-card px-3 py-1 text-muted sm:inline-flex">
+                <span className="size-1.5 rounded-full bg-teal" aria-hidden /> {SETTLEMENT_LABEL}
+              </span>
+            </div>
+          </div>
+        </header>
+        <main className="mx-auto max-w-6xl px-5 py-8 sm:px-8 sm:py-10">{children}</main>
+      </div>
+
+      {open && (
+        <div className="fixed inset-0 z-50 lg:hidden">
+          <button type="button" className="absolute inset-0 bg-ink/30" aria-label="Close menu" onClick={() => setOpen(false)} />
+          <div className="absolute inset-y-0 left-0 flex w-72 flex-col justify-between bg-canvas p-4">
+            <div>
+              <div className="flex items-center justify-between px-2">
+                <Logo href="/app" />
+                <button type="button" onClick={() => setOpen(false)} className="grid size-9 place-items-center rounded-full hover:bg-ink/5" aria-label="Close menu">
+                  <X className="size-5" />
+                </button>
+              </div>
+              <nav className="mt-8">
+                <NavLinks onNavigate={() => setOpen(false)} />
+              </nav>
+            </div>
+            <AccountCard />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

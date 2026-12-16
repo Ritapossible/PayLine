@@ -1,0 +1,75 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, monospace;
+
+  /* Warm paper page, near-black ink, white cards. */
+  --color-canvas: #f3f0eb;
+  --color-canvas-deep: #ebe6df;
+  --color-card: #ffffff;
+  --color-ink: #161616;
+  --color-ink-soft: #2b2a28;
+  --color-muted: #6b675f;
+  --color-faint: #9a958c;
+  --color-line: #e5e0d8;
+  --color-line-strong: #d6d0c6;
+
+  /* Headline gradient stops: teal, sky blue, sand. */
+  --color-teal: #2ec4c0;
+  --color-sky: #5f9cf0;
+  --color-sand: #d3bb84;
+  --color-umber: #8a6a3d;
+
+  --color-ok: #17905f;
+  --color-ok-soft: #e4f4ec;
+  --color-warn: #a86a12;
+  --color-warn-soft: #fbf0dc;
+  --color-bad: #b4372f;
+  --color-bad-soft: #f9e4e1;
+  --color-info-soft: #e6eefb;
+
+  --radius-card: 1.75rem;
+  --radius-panel: 1.25rem;
+
+  --shadow-card: 0 1px 2px rgb(22 22 22 / 0.04), 0 12px 32px -12px rgb(22 22 22 / 0.12);
+  --shadow-float: 0 2px 4px rgb(22 22 22 / 0.06), 0 24px 48px -16px rgb(22 22 22 / 0.22);
+}
+
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    scroll-behavior: smooth;
+  }
+  body {
+    @apply bg-canvas text-ink font-sans;
+  }
+  ::selection {
+    background: color-mix(in oklab, var(--color-sky) 30%, transparent);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-sky);
+    outline-offset: 2px;
+  }
+}
+
+@utility text-gradient {
+  background-image: linear-gradient(95deg, var(--color-teal) 0%, var(--color-sky) 48%, var(--color-sand) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+@utility bg-gradient-brand {
+  background-image: linear-gradient(120deg, var(--color-teal) 0%, var(--color-sky) 52%, var(--color-sand) 100%);
+}
+
+@utility tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+@utility dot-grid {
+  background-image: radial-gradient(circle at 1px 1px, rgb(22 22 22 / 0.07) 1px, transparent 0);
+  background-size: 22px 22px;
+}

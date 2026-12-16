@@ -72,17 +72,18 @@ Consequences for the contract:
 No new features after this point. Only the items in this plan and fixes.
 
 ### Step 4: Dashboard and payroll (22-24 Dec), Must
-- [ ] Privy sign-in page (email or Google, Payline's own Privy app) and "Sign in with a Stellar wallet"; passkey smart wallet (smart-account-kit) to approve money; treasury balance
-- [ ] Single payout: bank, amount, name check, quote, sign, receipt
+- [ ] Privy sign-in page (email or Google, Payline's own Privy app) and "Sign in with a Stellar wallet"; passkey smart wallet (smart-account-kit) to approve money; treasury balance. 16 Dec: Stellar wallet sign-in (Freighter) and the treasury balance are built; Privy and the passkey wallet are not
+- [x] Single payout: bank, amount, name check, quote, sign, receipt (16 Dec, signed in Freighter)
 - [x] Payroll back end, no screens (16 Dec): payees from the contract, owner-only destinations, bank accounts with the anchor's name check, run preview with firm quotes, prepared `run_payroll` per 50 payees for the treasury to sign, the anchor paying banks only after reading each receipt, refunds to the payee's wallet (23 new tests)
 - [x] Review fixes (16 Dec): treasury check and bounds in the contract, x402 hold released on expiry, sandbox-only "assume paid" setting, deposit cursor set before serving, per-organization limits on quotes and name checks; archival and webhook key rotation planned in ARCHITECTURE.md
 - [x] Payslips and treasury back end, no screens (16 Dec): `GET /v1/payslips` for the employer and each payee's owner (agent payees under their owner), one payslip with its receipt read back from the contract and compared, `GET /v1/treasury` for the employer's USDC balance
 - [x] Demo team seed (16 Dec): `pnpm seed:demo` invites and onboards Ada (70% naira), Tunde (100% naira) and Ada's Support Agent through the payroll API, each step signed by the right key, safe to re-run; tested against the API with the in-memory chain, still to be run on testnet
 - [ ] Redeploy `payline_registry` for the review fixes (`stellar contract build`, then `pnpm deploy:registry`; new contract id) from a machine that reaches Soroban RPC
 - [ ] Live payroll smoke test on testnet through the API: `pnpm smoke:payroll` is written (invite, bank account, accept, refused redirect, run, USDC leg, naira leg to the bank) and still to be run from a machine that reaches Soroban RPC
-- [ ] Payroll screens: payees, amounts, preview with quote timers, one signature per 50 payees, payslips
-- [ ] Payee app: split, bank account, payslips; agent payees under their owner
-- [ ] Developers page: create and revoke API keys, webhook endpoints
+- [x] Payroll screens: payees, amounts, preview with quote timers, one signature per 50 payees, payslips (16 Dec)
+- [x] Payee app: split, bank account, payslips; agent payees under their owner (16 Dec)
+- [x] Developers page: create and revoke API keys, webhook endpoints (16 Dec)
+- [x] Landing page with Personal, Business, Agents and Developers sections, and a sample-data mode for the whole dashboard (16 Dec)
 
 ### Step 5: Agents, Must (x402) · Should (MCP). Moved up to 16-18 Dec: agent payments are the centre of the pitch (see MEMORY.md, Hackathon themes), and they reuse the payout API from Step 3. Webhooks follow straight after.
 - [x] `POST /v1/x402/payouts` with `@x402/core` and `@x402/stellar`, limits in code (16 Dec)

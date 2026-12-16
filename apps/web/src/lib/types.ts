@@ -1,0 +1,30 @@
+import type { components } from "@payline/sdk";
+
+type Schemas = components["schemas"];
+type Responses = components["responses"];
+
+export type Bank = Schemas["Bank"];
+export type Quote = Schemas["Quote"];
+export type Payout = Schemas["Payout"];
+export type PayoutStatus = Schemas["PayoutStatus"];
+export type Receipt = Schemas["Receipt"];
+export type Payee = Schemas["Payee"];
+export type PayrollRun = Schemas["PayrollRun"];
+export type PayrollLeg = PayrollRun["legs"][number];
+export type PayrollLegStatus = Schemas["PayrollLegStatus"];
+export type Payslip = Schemas["Payslip"];
+export type PayslipDetail = Payslip & { on_chain: Schemas["PayslipProof"] };
+export type Treasury = Schemas["Treasury"];
+export type ApiKey = Schemas["ApiKey"];
+export type NewApiKey = ApiKey & { secret: string };
+export type WebhookEndpoint = Schemas["WebhookEndpoint"];
+export type NewWebhookEndpoint = WebhookEndpoint & { secret: string };
+export type WebhookDelivery = Schemas["WebhookDelivery"];
+export type WebhookEvent = Schemas["WebhookEvent"];
+export type PreparedTransaction = Schemas["PreparedTransaction"];
+export type RegisteredBankAccount = Schemas["RegisteredBankAccount"];
+export type DestinationInput = Schemas["DestinationInput"];
+export type Me = Schemas["Me"];
+export type ResolvedAccount = Responses["ResolvedAccount"]["content"]["application/json"];
+
+export const SETTLEMENT_LABEL = "Live Stellar Testnet settlement · sandbox bank payout";

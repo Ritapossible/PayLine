@@ -33,7 +33,7 @@ The employer and agents never touch bank rails directly. USDC settles on-chain f
 | Component | Path | Job |
 |---|---|---|
 | Contract | `contracts/payline_registry` | Payees, owner-only destinations, the payroll run, append-only receipts |
-| Web app | `apps/web` | Employer dashboard, payee app, public receipt pages |
+| Web app | `apps/web` | Next.js landing page, employer dashboard, payee app, developer settings and public receipt pages. Signs in with a Stellar wallet (Freighter, SEP-10) and signs prepared transactions in the wallet; a sample mode shows clearly labelled in-memory data with nothing on-chain |
 | Payout API | `services/api` | Sign-in (Privy email/Google or Stellar SEP-10, one account), organizations, API keys, banks and name checks, quotes and payouts through the anchor (SEP-10 + SEP-38 client), status sync, event outbox, x402 for agents with limits in code, keyless agent routes with per-caller rate limits, signed webhooks with retries, receipts checked against the contract, `openapi.yaml` held against the routes in CI |
 | MCP server | `services/mcp` | Six tools over the API's keyless routes, streamable HTTP or stdio; holds no wallet and signs nothing |
 | Payroll engine | `services/engine` | Split, quote, reference rate, preview, build the `run_payroll` call |

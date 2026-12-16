@@ -38,7 +38,7 @@ migrations at start, one process at a time behind an advisory lock.
    `API_BASE_URL` to the API's own public https URL: its host is the sign-in
    home domain and the base of every link the API returns.
 4. **mcp.** Set `PAYLINE_API_URL` to the API's public URL.
-5. **web** (later, on Vercel). Add its origin to the API's `API_CORS_ORIGINS`.
+5. **web** (`apps/web`, a Next.js app, for example on Vercel with root directory `apps/web`). Set `NEXT_PUBLIC_PAYLINE_API_URL` to the API's public URL and add the site's origin to the API's `API_CORS_ORIGINS`.
 
 When the contract is redeployed (the review fixes need a new contract ID), put
 the new ID in `PAYLINE_CONTRACT_ID` on both the anchor and the API.
