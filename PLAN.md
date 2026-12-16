@@ -76,6 +76,7 @@ No new features after this point. Only the items in this plan and fixes.
 - [ ] Single payout: bank, amount, name check, quote, sign, receipt
 - [x] Payroll back end, no screens (16 Dec): payees from the contract, owner-only destinations, bank accounts with the anchor's name check, run preview with firm quotes, prepared `run_payroll` per 50 payees for the treasury to sign, the anchor paying banks only after reading each receipt, refunds to the payee's wallet (23 new tests)
 - [x] Review fixes (16 Dec): treasury check and bounds in the contract, x402 hold released on expiry, sandbox-only "assume paid" setting, deposit cursor set before serving, per-organization limits on quotes and name checks; archival and webhook key rotation planned in ARCHITECTURE.md
+- [x] Payslips and treasury back end, no screens (16 Dec): `GET /v1/payslips` for the employer and each payee's owner (agent payees under their owner), one payslip with its receipt read back from the contract and compared, `GET /v1/treasury` for the employer's USDC balance
 - [ ] Redeploy `payline_registry` for the review fixes (`stellar contract build`, then `pnpm deploy:registry`; new contract id) from a machine that reaches Soroban RPC
 - [ ] Live payroll smoke test on testnet through the API: `pnpm smoke:payroll` is written (invite, bank account, accept, refused redirect, run, USDC leg, naira leg to the bank) and still to be run from a machine that reaches Soroban RPC
 - [ ] Payroll screens: payees, amounts, preview with quote timers, one signature per 50 payees, payslips

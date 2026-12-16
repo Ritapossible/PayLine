@@ -13,7 +13,7 @@ import { feeFor, newId, splitGross } from "@payline/shared";
 import { RegistryError, destination as destinationScVal, optionAddress, payeeKind, payrollLeg, scv } from "@payline/stellar";
 import type { Session } from "./accounts.js";
 import { AnchorError, type AnchorClient, type AnchorLegStatus, type AnchorPayrollLeg, type AnchorPayrollQuote } from "./anchor.js";
-import { ChainUnavailable } from "./chain-receipts.js";
+import { ChainUnavailable, type ChainReceipt, type ReceiptReader } from "./chain-receipts.js";
 import { big, withTransaction, type Db, type Queryable } from "./db.js";
 import { ApiError } from "./errors.js";
 import { fromAnchor } from "./payouts.js";
@@ -130,9 +130,58 @@ export interface PayrollServiceOptions {
   readonly anchor: AnchorClient;
   /** The CBN rate, used only when a run has no naira legs (otherwise the anchor's quotes carry it). */
   readonly referenceRate: ReferenceRateSource;
+  /** Reads payslips' receipts back from the contract; without it a payslip's proof is `unavailable`. */
+  readonly receipts?: ReceiptReader;
   readonly networkPassphrase?: string;
   readonly now?: () => Date;
   readonly log?: (message: string) => void;
+}
+
+/** One payee's pay from one run that landed on Stellar, as the payee (or the employer) sees it. */
+export interface Payslip {
+  readonly runId: string;
+  readonly chainRunId: bigint;
+  readonly referenceRate: bigint;
+  readonly referenceDate: string;
+  readonly leg: RunLeg;
+  /** The run_payroll transaction that paid this leg and wrote its receipt. */
+  readonly tx: PreparedTx;
+  readonly createdAt: Date;
+}
+
+export type PayslipProofState = "verified" | "mismatch" | "not_written" | "unavailable";
+
+export interface PayslipProof {
+  readonly state: PayslipProofState;
+  readonly receipt: ChainReceipt | null;
+  readonly mismatches: readonly string[];
+  readonly message: string | null;
+}
+
+export interface Treasury {
+  readonly account: string;
+  readonly usdcBalance: bigint;
+  readonly feeBps: number;
+}
+
+export const PAYSLIPS_PAGE_MAX = 100;
+
+/** Which of a payslip's fields the contract's receipt must equal. The bank account is an HMAC on-chain, so it is not compared. */
+export function comparePayslip(p: Payslip, c: ChainReceipt): string[] {
+  const l = p.leg;
+  const checks: [string, boolean][] = [
+    ["gross_usdc", c.grossUsdc === l.grossUsdc],
+    ["usdc_leg_usdc", c.usdcLeg === l.usdcLeg],
+    ["naira_leg_usdc", c.nairaLegUsdc === l.nairaLegUsdc],
+    ["amount_ngn", c.ngnOut === l.ngnOut],
+    ["fee_usdc", c.feeUsdc === l.feeUsdc],
+    ["reference_rate", c.referenceRate === p.referenceRate],
+    ["reference_date", c.referenceDate === Number(p.referenceDate.replaceAll("-", ""))],
+    ["quote_id", c.quoteId === (l.quoteId ?? "")],
+  ];
+  // A USDC-only leg has no executed rate; the contract stores 0 for both.
+  if (l.quoteId) checks.push(["executed_rate", c.executedRate === l.executedRate], ["gap_bps", c.gapBps === l.gapBps]);
+  return checks.filter(([, ok]) => !ok).map(([field]) => field);
 }
 
 // ---------------------------------------------------------------- helpers
@@ -276,6 +325,7 @@ export class PayrollService {
   readonly #registry: Registry;
   readonly #anchor: AnchorClient;
   readonly #referenceRate: ReferenceRateSource;
+  readonly #receipts: ReceiptReader | undefined;
   readonly #passphrase: string;
   readonly #now: () => Date;
   readonly #log: (message: string) => void;
@@ -285,6 +335,7 @@ export class PayrollService {
     this.#registry = o.registry;
     this.#anchor = o.anchor;
     this.#referenceRate = o.referenceRate;
+    this.#receipts = o.receipts;
     this.#passphrase = o.networkPassphrase ?? Networks.TESTNET;
     this.#now = o.now ?? (() => new Date());
     this.#log = o.log ?? (() => undefined);
@@ -689,6 +740,110 @@ export class PayrollService {
     return this.#run(session.organizationId, id);
   }
 
+  // ------------------------------------------------------------ payslips
+
+  /**
+   * Payslips: legs of runs that landed on Stellar. The employer sees every
+   * payee's; anyone else sees only legs paid to payees they own (a Stellar
+   * sign-in with the payee's owner account), agent payees included.
+   * Newest first. The cursor is the last payslip's id.
+   */
+  async listPayslips(session: Session, q: { payeeId?: number; cursor?: string; limit?: number } = {}): Promise<{ data: Payslip[]; nextCursor: string | null }> {
+    const limit = Math.min(Math.max(q.limit ?? 25, 1), PAYSLIPS_PAGE_MAX);
+    const scope = await this.#payslipScope(session);
+    if (!scope) return { data: [], nextCursor: null };
+    let after: { runId: string; position: number } | null = null;
+    if (q.cursor !== undefined) {
+      const bad = new ApiError("invalid_request", "cursor is not a payslip id from this list");
+      let key: [string, number];
+      try {
+        key = splitPayslipId(q.cursor);
+      } catch {
+        throw bad;
+      }
+      const found = await this.#db.query<{ position: number }>("select position from payroll_legs where run_id = $1 and payee_id = $2", key);
+      const position = found.rows[0]?.position;
+      if (position === undefined) throw bad;
+      after = { runId: key[0], position };
+    }
+    const { rows } = await this.#db.query<{ run_id: string; payee_id: string; organization_id: string }>(
+      `select l.run_id, l.payee_id, r.organization_id
+       from payroll_legs l
+       join payroll_runs r on r.id = l.run_id
+       join prepared_txs t on t.payroll_run_id = l.run_id and t.chunk = l.chunk and t.status = 'succeeded'
+       where ${scope.employer ? "r.organization_id = $1" : "l.owner = $1"}
+         and ($2::bigint is null or l.payee_id = $2)
+         and ($3::text is null or (l.run_id, l.position) < ($3, $4))
+       order by l.run_id desc, l.position desc
+       limit $5`,
+      [scope.employer ? session.organizationId : scope.owner, q.payeeId ?? null, after?.runId ?? null, after?.position ?? 0, limit + 1],
+    );
+    const page = rows.slice(0, limit);
+    const runs = new Map<string, PayrollRun>();
+    const wanted = [...new Map(page.map((r) => [r.run_id, r.organization_id])).entries()];
+    await mapLimit(wanted, 4, async ([runId, org]) => runs.set(runId, await this.#run(org, runId)));
+    const data = page.flatMap((r) => {
+      const run = runs.get(r.run_id);
+      const slip = run ? toPayslip(run, Number(r.payee_id)) : null;
+      return slip ? [slip] : [];
+    });
+    const last = page.at(-1);
+    return { data, nextCursor: rows.length > limit && last ? payslipId(last.run_id, Number(last.payee_id)) : null };
+  }
+
+  /** One payslip with its receipt read back from the contract. */
+  async getPayslip(session: Session, id: string): Promise<{ payslip: Payslip; proof: PayslipProof }> {
+    const [runId, payeeId] = splitPayslipId(id);
+    const scope = await this.#payslipScope(session);
+    const notFound = new ApiError("not_found", "no such payslip");
+    if (!scope) throw notFound;
+    const { rows } = await this.#db.query<{ organization_id: string }>(
+      `select r.organization_id
+       from payroll_legs l
+       join payroll_runs r on r.id = l.run_id
+       join prepared_txs t on t.payroll_run_id = l.run_id and t.chunk = l.chunk and t.status = 'succeeded'
+       where l.run_id = $1 and l.payee_id = $2 and ${scope.employer ? "r.organization_id = $3" : "l.owner = $3"}`,
+      [runId, payeeId, scope.employer ? session.organizationId : scope.owner],
+    );
+    const org = rows[0]?.organization_id;
+    if (!org) throw notFound;
+    const payslip = toPayslip(await this.#run(org, runId), payeeId);
+    if (!payslip) throw notFound;
+    return { payslip, proof: await this.#proof(payslip) };
+  }
+
+  async #payslipScope(session: Session): Promise<{ employer: true } | { employer: false; owner: string } | null> {
+    if (await this.isEmployer(session)) return { employer: true };
+    const owner = await this.#stellarAccount(session);
+    return owner ? { employer: false, owner } : null;
+  }
+
+  async #proof(p: Payslip): Promise<PayslipProof> {
+    const none = (state: PayslipProofState, message: string): PayslipProof => ({ state, receipt: null, mismatches: [], message });
+    if (!this.#receipts) return none("unavailable", "this server does not read receipts from Stellar");
+    let chain: ChainReceipt | null;
+    try {
+      chain = await this.#receipts.payrollReceipt(p.chainRunId, p.leg.payeeId);
+    } catch (error) {
+      if (error instanceof ChainUnavailable) return none("unavailable", "Stellar RPC could not be read just now; try again shortly");
+      throw error;
+    }
+    // The run's transaction landed, so its receipt must be there; a missing one means a wrong contract or RPC.
+    if (!chain) return none("not_written", "the contract has no receipt for this payee in this run");
+    const mismatches = comparePayslip(p, chain);
+    return { state: mismatches.length ? "mismatch" : "verified", receipt: chain, mismatches, message: null };
+  }
+
+  /** The employer's treasury: the account that signs payroll and its USDC. */
+  async treasury(session: Session): Promise<Treasury> {
+    const config = await this.employer(session);
+    try {
+      return { account: config.treasury, usdcBalance: await this.#registry.balance(config.treasury), feeBps: config.feeBps };
+    } catch (error) {
+      throw chainError(error);
+    }
+  }
+
   async #run(organizationId: string, id: string): Promise<PayrollRun> {
     await this.#expirePrepared(organizationId);
     const runs = await this.#db.query("select *, to_char(reference_date, 'YYYY-MM-DD') as reference_day from payroll_runs where id = $1 and organization_id = $2", [
@@ -968,3 +1123,24 @@ export class PayrollService {
   }
 }
 
+
+// ------------------------------------------------------------ payslips
+
+/** A payslip's id: the run's id and the payee id, e.g. `pr_01JF...-3`. */
+export function payslipId(runId: string, payeeId: number): string {
+  return `${runId}-${payeeId}`;
+}
+
+export function splitPayslipId(id: string): [string, number] {
+  const m = /^(pr_[0-9A-HJKMNP-TV-Z]{26})-([1-9][0-9]{0,9})$/.exec(id);
+  const payee = m ? Number(m[2]) : 0;
+  if (!m?.[1] || payee > 4_294_967_295) throw new ApiError("not_found", "no such payslip");
+  return [m[1], payee];
+}
+
+function toPayslip(run: PayrollRun, payeeId: number): Payslip | null {
+  const leg = run.legs.find((l) => l.payeeId === payeeId);
+  const tx = leg ? run.transactions.find((t) => t.chunk === leg.chunk) : undefined;
+  if (!leg || !tx || tx.status !== "succeeded") return null;
+  return { runId: run.id, chainRunId: run.runId, referenceRate: run.referenceRate, referenceDate: run.referenceDate, leg, tx, createdAt: run.createdAt };
+}

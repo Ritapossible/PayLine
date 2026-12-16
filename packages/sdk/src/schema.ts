@@ -465,6 +465,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/payslips": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Payslips, newest first
+         * @description A payslip is one payee's leg of a payroll run that landed on Stellar.
+         *     The employer sees every payee's; anyone else (signed in with Stellar)
+         *     sees only payslips of payees they own, agent payees included. Previews
+         *     nobody signed are not payslips.
+         */
+        get: operations["listPayslips"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payslips/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One payslip with its receipt read back from the contract
+         * @description `on_chain` is the contract's own receipt for this leg, read live with
+         *     `receipt(Payroll(run_id, payee_id))` and compared field by field.
+         */
+        get: operations["getPayslip"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/treasury": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The employer's treasury account and its USDC */
+        get: operations["getTreasury"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/transactions/{id}": {
         parameters: {
             query?: never;
@@ -1060,6 +1121,89 @@ export interface components {
             settlement: components["schemas"]["Settlement"];
             /** Format: date-time */
             created_at: string;
+            network?: components["schemas"]["Network"];
+        };
+        Payslip: {
+            /**
+             * @description The payroll run's id and the payee id
+             * @example pr_01JF6Z3K8M4R5T6V7W8X9Y0Z1A-3
+             */
+            id: string;
+            payroll_run_id: string;
+            /** @description The contract's u64 run id */
+            run_id: string;
+            payee_id: number;
+            owner: components["schemas"]["StellarAddress"];
+            /** @enum {string} */
+            kind: "human" | "agent";
+            status: components["schemas"]["PayrollLegStatus"];
+            gross_usdc: components["schemas"]["Usdc"];
+            usdc_leg_usdc: components["schemas"]["Usdc"];
+            usdc_wallet: components["schemas"]["StellarAddress"];
+            naira_bps: number;
+            naira_leg_usdc: components["schemas"]["Usdc"];
+            amount_ngn: components["schemas"]["Ngn"];
+            executed_rate: components["schemas"]["Rate"] | null;
+            reference_rate: components["schemas"]["Rate"];
+            /** Format: date */
+            reference_date: string;
+            /** Format: uri */
+            reference_source: string;
+            gap_bps: number | null;
+            /** @example You received 0.80% fewer naira than the CBN rate. */
+            gap: string | null;
+            /** @description Paid by the employer on top of the gross */
+            fee_usdc: components["schemas"]["Usdc"];
+            bank: components["schemas"]["RegisteredBankAccount"] | null;
+            bank_reference: string | null;
+            refund_tx: string | null;
+            failure: string | null;
+            transaction: {
+                hash: string;
+                ledger: number | null;
+                /** Format: uri */
+                url: string;
+            };
+            settlement: components["schemas"]["Settlement"];
+            /** Format: date-time */
+            created_at: string;
+            network?: components["schemas"]["Network"];
+        };
+        PayslipProof: {
+            contract_id: string | null;
+            /** @example receipt(Payroll(4100938465, 3)) */
+            call: string;
+            /**
+             * @description verified: every compared field equals the contract's; mismatch: see `mismatches`; not_written: the contract has no receipt for this leg; unavailable: Stellar RPC could not be read
+             * @enum {string}
+             */
+            state: "verified" | "mismatch" | "not_written" | "unavailable";
+            receipt: {
+                gross_usdc: components["schemas"]["Usdc"];
+                usdc_leg_usdc: components["schemas"]["Usdc"];
+                naira_leg_usdc: components["schemas"]["Usdc"];
+                amount_ngn: components["schemas"]["Ngn"];
+                executed_rate: components["schemas"]["Rate"];
+                reference_rate: components["schemas"]["Rate"];
+                /** Format: date */
+                reference_date: string;
+                gap_bps: number;
+                fee_usdc: components["schemas"]["Usdc"];
+                /** @enum {string} */
+                status: "settled" | "paid" | "refunded";
+                bank_reference: string | null;
+                refund_tx: string | null;
+                ledger: number;
+            } | null;
+            mismatches: ("gross_usdc" | "usdc_leg_usdc" | "naira_leg_usdc" | "amount_ngn" | "fee_usdc" | "reference_rate" | "reference_date" | "quote_id" | "executed_rate" | "gap_bps")[];
+            message?: string;
+        };
+        Treasury: {
+            account: components["schemas"]["StellarAddress"];
+            usdc_balance: components["schemas"]["Usdc"];
+            fee_bps: number;
+            /** Format: uri */
+            url: string;
             network?: components["schemas"]["Network"];
         };
         /** @enum {string} */
@@ -1914,6 +2058,88 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    listPayslips: {
+        parameters: {
+            query?: {
+                payee_id?: number;
+                /** @description The `next_cursor` of the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Payslip"][];
+                        next_cursor: string | null;
+                        network?: components["schemas"]["Network"];
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    getPayslip: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The payslip. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Payslip"] & {
+                        on_chain: components["schemas"]["PayslipProof"];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    getTreasury: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The treasury. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Treasury"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
             503: components["responses"]["Error"];
         };
     };

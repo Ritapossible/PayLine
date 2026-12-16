@@ -3,7 +3,7 @@
 // with the right keypair, and refused unless the source account signed them.
 import { Account, Asset, BASE_FEE, Contract, Keypair, Networks, TransactionBuilder, scValToNative, type Transaction, type xdr } from "@stellar/stellar-sdk";
 import { RegistryError } from "@payline/stellar";
-import { feeFor, splitGross } from "@payline/shared";
+import { executedRate, feeFor, gapBps, splitGross } from "@payline/shared";
 import { ChainUnavailable } from "../src/chain-receipts.js";
 import { ContractRefused, type ChainDestination, type ChainPayee, type PrepareInput, type PreparedTransaction, type Registry, type RegistryConfig, type SubmitResult } from "../src/registry.js";
 import { USDC_ISSUER } from "./fake-anchor.js";
@@ -20,6 +20,12 @@ export interface FakeReceipt {
   feeUsdc: bigint;
   ngnOut: bigint;
   quoteId: string;
+  executedRate: bigint;
+  referenceRate: bigint;
+  /** YYYYMMDD, as the contract keeps it. */
+  referenceDate: number;
+  gapBps: number;
+  ledger: number;
 }
 
 interface LegArg {
@@ -179,7 +185,7 @@ export class FakeRegistry implements Registry {
       }
       case "run_payroll": {
         if (source !== t) throw new Error("run_payroll must come from the treasury");
-        const [runId, chunk, legs, rate] = args as [bigint, number, LegArg[], bigint, number];
+        const [runId, chunk, legs, rate, referenceDate] = args as [bigint, number, LegArg[], bigint, number];
         if (legs.length === 0) this.#refuse(RegistryError.EmptyRun);
         if (legs.length > 50) this.#refuse(RegistryError.TooManyLegs);
         if (rate <= 0n) this.#refuse(RegistryError.InvalidRate);
@@ -205,7 +211,22 @@ export class FakeRegistry implements Registry {
           fees += fee;
           naira += nairaLegUsdc;
           if (usdcLeg > 0n) wallets.push([d.usdcWallet, usdcLeg]);
-          writes.push({ runId, payeeId: leg.payee_id, status: nairaLegUsdc > 0n ? "Settled" : "Paid", nairaLeg: nairaLegUsdc, usdcLeg, feeUsdc: fee, ngnOut: leg.ngn_out, quoteId: leg.quote_id });
+          const executed = nairaLegUsdc > 0n ? executedRate(nairaLegUsdc, leg.ngn_out) : 0n;
+          writes.push({
+            runId,
+            payeeId: leg.payee_id,
+            status: nairaLegUsdc > 0n ? "Settled" : "Paid",
+            nairaLeg: nairaLegUsdc,
+            usdcLeg,
+            feeUsdc: fee,
+            ngnOut: leg.ngn_out,
+            quoteId: leg.quote_id,
+            executedRate: executed,
+            referenceRate: rate,
+            referenceDate,
+            gapBps: nairaLegUsdc > 0n ? gapBps(rate, executed) : 0,
+            ledger: 1_000 + this.runs.size,
+          });
         }
         if ((this.balances.get(t) ?? 0n) < gross + fees) throw new ContractRefused("HostError: Error(Contract, #19)", 19);
         if (dryRun) return gross + fees;

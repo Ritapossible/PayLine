@@ -100,6 +100,7 @@ export async function createRuntime(config: ApiConfig): Promise<Runtime> {
   const payroll = new PayrollService({
     db,
     registry: new RpcRegistry({ rpcUrl: config.rpcUrl, contractId: config.contractId }),
+    receipts,
     anchor,
     referenceRate: cachedRate(() => fetchCbnUsdRate(), 10 * 60_000),
     log: (message) => console.log(`${new Date().toISOString()} ${message}`),

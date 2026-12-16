@@ -159,6 +159,12 @@ Full Orbit asks for something built with what Stellar shipped in 2026: post-quan
 - **run_id** is a random 63-bit number, so two databases on one contract never collide. The same call prepared twice from the same sequence number has the same hash and is kept as one transaction.
 - **Tested with fakes:** the sandbox cannot reach Soroban RPC, so an in-memory registry that checks signatures and the contract's rules stands in. A live run on testnet is still to do.
 
+### Payslips (decided 16 Dec)
+- A payslip is one leg of a run whose `run_payroll` landed; previews are not payslips. Id is `<payroll run id>-<payee id>`.
+- The employer sees all payslips; anyone else sees only those of payees whose owner is their Stellar sign-in, so an owner sees their agent payees' too. Not found, never forbidden, for anyone else.
+- `GET /v1/payslips/{id}` reads `receipt(Payroll(run, payee))` from the contract and compares gross, both legs, naira, fee, rates, date and quote id (executed rate and gap only for naira legs; the contract stores 0 for USDC-only legs).
+- `GET /v1/treasury` is employer-only: treasury account, USDC balance, fee bps.
+
 ### Review fixes (decided 16 Dec, from a code review Rita forwarded)
 - **Contract:** `run_payroll` checks the treasury balance before moving anything (`InsufficientBalance` = 19, API `treasury_short`); rates, USDC and kobo are bounded at 10^15 with checked math. Soroban is atomic, so there was never a partial run; this is for clear errors. Needs a redeploy (new contract id) to take effect on testnet.
 - **x402 hold:** a payment stuck in `settling` or `unknown` is released when its payout expires, so it stops counting against the caps and the reference can be reused. Settled payments keep counting.

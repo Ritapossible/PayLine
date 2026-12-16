@@ -309,6 +309,97 @@ describe.skipIf(!url)("payroll: payees, bank accounts, runs", () => {
     expect((await call<RunBody>("GET", `/v1/payroll-runs/${run.id}`, employer)).body.status).toBe("completed");
   });
 
+  it("gives each payee their payslips with the receipt read back from the contract", async () => {
+    const ada = await onboard(owner, ownerToken, 6000);
+    // Ada also owns an agent payee: its payslips show under her too.
+    const agentId = h.registry.seedPayee(owner.publicKey(), { nairaBps: 0, usdcWallet: owner.publicKey(), bankRef: "0".repeat(64) }, "agent");
+    const bayo = Keypair.random();
+    const bayoToken = await h.stellarToken(bayo);
+    const bayoId = h.registry.seedPayee(bayo.publicKey(), { nairaBps: 0, usdcWallet: bayo.publicKey(), bankRef: "0".repeat(64) });
+    h.registry.balances.set(h.registry.treasury.publicKey(), 1_000n * USDC);
+    const lines = { lines: [ada.id, agentId, bayoId].map((payee_id) => ({ payee_id, gross_usdc: "100" })) };
+
+    // A preview nobody signed is not a payslip.
+    const unsigned = (await call<RunBody>("POST", "/v1/payroll-runs", employer, lines)).body;
+    expect((await call<{ data: unknown[] }>("GET", "/v1/payslips", ownerToken)).body.data).toEqual([]);
+    expect((await call("GET", `/v1/payslips/${unsigned.id}-${ada.id}`, ownerToken)).status).toBe(404);
+
+    const run = (await call<RunBody>("POST", "/v1/payroll-runs", employer, lines)).body;
+    expect((await submit(run.transactions[0] as TxBody, employer, h.registry.treasury)).body.status).toBe("succeeded");
+    await h.payroll.syncDue();
+
+    interface SlipBody {
+      id: string;
+      payee_id: number;
+      kind: string;
+      status: string;
+      amount_ngn: string;
+      gap: string | null;
+      fee_usdc: string;
+      transaction: { hash: string; url: string };
+      settlement: string;
+      on_chain?: { state: string; call: string; contract_id: string | null; mismatches: string[]; receipt: { amount_ngn: string; status: string } | null };
+    }
+    const mine = (await call<{ data: SlipBody[]; next_cursor: string | null }>("GET", "/v1/payslips", ownerToken)).body;
+    expect(mine.data.map((p) => [p.payee_id, p.kind])).toEqual([
+      [agentId, "agent"],
+      [ada.id, "human"],
+    ]);
+    expect(mine.next_cursor).toBeNull();
+    const adaSlip = mine.data[1] as SlipBody;
+    expect(adaSlip).toMatchObject({
+      id: `${run.id}-${ada.id}`,
+      status: "settling",
+      amount_ngn: run.legs[0]?.amount_ngn,
+      fee_usdc: "0.5000000",
+      settlement: "Live Stellar Testnet settlement · sandbox bank payout",
+    });
+    expect(adaSlip.gap).toMatch(/CBN rate/);
+    expect(adaSlip.transaction.url).toBe(`https://stellar.expert/explorer/testnet/tx/${run.transactions[0]?.hash}`);
+
+    // One payslip carries its on-chain proof.
+    const one = (await call<SlipBody>("GET", `/v1/payslips/${adaSlip.id}`, ownerToken)).body;
+    expect(one.on_chain).toMatchObject({ state: "verified", call: `receipt(Payroll(${run.run_id}, ${ada.id}))`, mismatches: [], receipt: { amount_ngn: adaSlip.amount_ngn, status: "settled" } });
+    expect(one.on_chain?.contract_id).toMatch(/^C[A-Z2-7]{55}$/);
+    // The bank paid: the payslip follows the anchor.
+    h.anchor.moveLeg(BigInt(run.run_id), ada.id, { status: "paid", bank_reference: "NMB-7" });
+    expect((await call<SlipBody>("GET", `/v1/payslips/${adaSlip.id}`, ownerToken)).body).toMatchObject({ status: "paid", bank_reference: "NMB-7" });
+
+    // A receipt that disagrees with our record is called out, field by field.
+    const chain = await h.receipts.payrollReceipt(BigInt(run.run_id), ada.id);
+    h.receipts.payroll.set(`${run.run_id}:${ada.id}`, { ...(chain as NonNullable<typeof chain>), ngnOut: 1n });
+    expect((await call<SlipBody>("GET", `/v1/payslips/${adaSlip.id}`, ownerToken)).body.on_chain).toMatchObject({ state: "mismatch", mismatches: ["amount_ngn"] });
+    h.receipts.failing = true;
+    expect((await call<SlipBody>("GET", `/v1/payslips/${adaSlip.id}`, ownerToken)).body.on_chain?.state).toBe("unavailable");
+    h.receipts.failing = false;
+
+    // Nobody sees another payee's payslip; the employer sees all, and can filter by payee and page.
+    expect((await call<{ data: SlipBody[] }>("GET", "/v1/payslips", bayoToken)).body.data.map((p) => p.payee_id)).toEqual([bayoId]);
+    expect((await call("GET", `/v1/payslips/${adaSlip.id}`, bayoToken)).status).toBe(404);
+    expect((await call("GET", `/v1/payslips/${adaSlip.id}`, await h.privyToken("did:privy:stranger"))).status).toBe(404);
+    expect((await call<{ data: SlipBody[] }>("GET", "/v1/payslips", employer)).body.data.map((p) => p.payee_id)).toEqual([bayoId, agentId, ada.id]);
+    expect((await call<{ data: SlipBody[] }>("GET", `/v1/payslips?payee_id=${bayoId}`, employer)).body.data.map((p) => p.payee_id)).toEqual([bayoId]);
+    const first = (await call<{ data: SlipBody[]; next_cursor: string }>("GET", "/v1/payslips?limit=2", employer)).body;
+    expect(first.data.map((p) => p.payee_id)).toEqual([bayoId, agentId]);
+    const second = (await call<{ data: SlipBody[]; next_cursor: string | null }>("GET", `/v1/payslips?limit=2&cursor=${first.next_cursor}`, employer)).body;
+    expect(second).toMatchObject({ next_cursor: null });
+    expect(second.data.map((p) => p.payee_id)).toEqual([ada.id]);
+    expect((await call("GET", "/v1/payslips?cursor=nonsense", employer)).body.code).toBe("invalid_request");
+    expect((await call("GET", "/v1/payslips/nonsense", employer)).status).toBe(404);
+  });
+
+  it("shows the employer its treasury balance, and nobody else", async () => {
+    h.registry.balances.set(h.registry.treasury.publicKey(), 1_234n * USDC + 5n);
+    const t = await call<{ account: string; usdc_balance: string; fee_bps: number; url: string }>("GET", "/v1/treasury", employer);
+    expect(t.body).toMatchObject({
+      account: h.registry.treasury.publicKey(),
+      usdc_balance: "1234.0000005",
+      fee_bps: 50,
+      url: `https://stellar.expert/explorer/testnet/account/${h.registry.treasury.publicKey()}`,
+    });
+    expect((await call("GET", "/v1/treasury", ownerToken)).status).toBe(403);
+  });
+
   it("answers 503 when Stellar RPC is down", async () => {
     h.registry.failing = true;
     expect((await call("GET", "/v1/payees", employer)).body.code).toBe("chain_unavailable");

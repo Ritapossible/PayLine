@@ -2,7 +2,7 @@
 // receipt can show its on-chain proof next to our own record. A read is a
 // simulation: nothing is signed or submitted, and no account is needed.
 import { Account, BASE_FEE, Contract, MuxedAccount, Networks, TransactionBuilder, rpc, scValToNative, type xdr } from "@stellar/stellar-sdk";
-import { payoutSource, RegistryError, registryErrorCode } from "@payline/stellar";
+import { payoutSource, payrollSource, RegistryError, registryErrorCode } from "@payline/stellar";
 
 /** The all-zero account the Stellar SDK uses for read-only simulations. It never signs. */
 const NULL_ACCOUNT = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
@@ -11,6 +11,8 @@ export type ChainReceiptStatus = "settled" | "paid" | "refunded";
 
 /** A receipt as the contract stores it. Amounts and rates are 7-decimal units, `ngnOut` is kobo. */
 export interface ChainReceipt {
+  readonly grossUsdc: bigint;
+  readonly usdcLeg: bigint;
   readonly nairaLegUsdc: bigint;
   readonly ngnOut: bigint;
   readonly executedRate: bigint;
@@ -29,6 +31,8 @@ export interface ChainReceipt {
 export interface ReceiptReader {
   /** The receipt for a single payout by its on-chain id, or null if the settler has not written one. */
   payoutReceipt(payoutId: bigint): Promise<ChainReceipt | null>;
+  /** The receipt for one payee's leg of a payroll run, or null if that leg never landed. */
+  payrollReceipt(runId: bigint, payeeId: number): Promise<ChainReceipt | null>;
 }
 
 const STATUSES: readonly ChainReceiptStatus[] = ["settled", "paid", "refunded"];
@@ -63,6 +67,8 @@ export function decodeReceipt(native: unknown): ChainReceipt {
   const status = STATUSES[statusIndex];
   if (!status) throw new Error(`unknown receipt status ${statusIndex}`);
   return {
+    grossUsdc: big(r["gross_usdc"], "gross_usdc"),
+    usdcLeg: big(r["usdc_leg"], "usdc_leg"),
     nairaLegUsdc: big(r["naira_leg_usdc"], "naira_leg_usdc"),
     ngnOut: big(r["ngn_out"], "ngn_out"),
     executedRate: big(r["executed_rate"], "executed_rate"),
@@ -91,7 +97,7 @@ export class ChainUnavailable extends Error {
   override readonly name = "ChainUnavailable";
 }
 
-/** Reads receipts over Soroban RPC by simulating `receipt(Payout(id))`. */
+/** Reads receipts over Soroban RPC by simulating `receipt(Payout(id))` or `receipt(Payroll(run, payee))`. */
 export class RpcReceiptReader implements ReceiptReader {
   readonly #server: rpc.Server;
   readonly #contractId: string;
@@ -105,6 +111,11 @@ export class RpcReceiptReader implements ReceiptReader {
 
   async payoutReceipt(payoutId: bigint): Promise<ChainReceipt | null> {
     const value = await this.#simulate("receipt", payoutSource(payoutId));
+    return value === "not_found" ? null : decodeReceipt(scValToNative(value));
+  }
+
+  async payrollReceipt(runId: bigint, payeeId: number): Promise<ChainReceipt | null> {
+    const value = await this.#simulate("receipt", payrollSource(runId, payeeId));
     return value === "not_found" ? null : decodeReceipt(scValToNative(value));
   }
 
@@ -146,7 +157,7 @@ function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
 export class CachedReceiptReader implements ReceiptReader {
   readonly #inner: ReceiptReader;
   readonly #now: () => number;
-  readonly #cache = new Map<bigint, { value: ChainReceipt | null; until: number }>();
+  readonly #cache = new Map<string, { value: ChainReceipt | null; until: number }>();
   static readonly MAX_ENTRIES = 5_000;
   static readonly FINAL_MS = 6 * 60 * 60_000;
   static readonly OPEN_MS = 15_000;
@@ -156,18 +167,26 @@ export class CachedReceiptReader implements ReceiptReader {
     this.#now = now;
   }
 
-  async payoutReceipt(payoutId: bigint): Promise<ChainReceipt | null> {
+  payoutReceipt(payoutId: bigint): Promise<ChainReceipt | null> {
+    return this.#cached(`payout:${payoutId}`, () => this.#inner.payoutReceipt(payoutId));
+  }
+
+  payrollReceipt(runId: bigint, payeeId: number): Promise<ChainReceipt | null> {
+    return this.#cached(`payroll:${runId}:${payeeId}`, () => this.#inner.payrollReceipt(runId, payeeId));
+  }
+
+  async #cached(key: string, read: () => Promise<ChainReceipt | null>): Promise<ChainReceipt | null> {
     const now = this.#now();
-    const hit = this.#cache.get(payoutId);
+    const hit = this.#cache.get(key);
     if (hit && hit.until > now) return hit.value;
-    const value = await this.#inner.payoutReceipt(payoutId);
+    const value = await read();
     const final = value !== null && value.status !== "settled";
     if (this.#cache.size >= CachedReceiptReader.MAX_ENTRIES) {
       const oldest = this.#cache.keys().next();
       if (!oldest.done) this.#cache.delete(oldest.value);
     }
-    this.#cache.delete(payoutId);
-    this.#cache.set(payoutId, { value, until: now + (final ? CachedReceiptReader.FINAL_MS : CachedReceiptReader.OPEN_MS) });
+    this.#cache.delete(key);
+    this.#cache.set(key, { value, until: now + (final ? CachedReceiptReader.FINAL_MS : CachedReceiptReader.OPEN_MS) });
     return value;
   }
 }

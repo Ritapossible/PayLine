@@ -2,16 +2,18 @@
 // API prepares for people to sign in their own wallets. A signed-in person
 // only (no API keys): every change here is signed by a human's Stellar key.
 import type { FastifyInstance } from "fastify";
-import { NGN_DECIMALS, USDC_DECIMALS, formatUnits, parseUsdc } from "@payline/shared";
+import { NGN_DECIMALS, USDC_DECIMALS, describeGap, formatUnits, parseUsdc } from "@payline/shared";
 import type { Authenticator } from "./auth.js";
 import { ApiError } from "./errors.js";
-import type { BankAccount, PayeeView, PayrollRun, PayrollService, PreparedTx } from "./payroll.js";
+import { payslipId, type BankAccount, type PayeeView, type PayrollRun, type PayrollService, type Payslip, type PayslipProof, type PreparedTx } from "./payroll.js";
 import type { RateLimiter } from "./rate-limit.js";
 
 export interface PayrollRoutesOptions {
   readonly auth: Authenticator;
   readonly payroll: PayrollService;
   readonly limiter: RateLimiter;
+  /** The payline_registry contract id, shown with each payslip's proof. */
+  readonly contractId?: string;
 }
 
 const usdc = (units: bigint) => formatUnits(units, USDC_DECIMALS, USDC_DECIMALS);
@@ -116,6 +118,73 @@ export function runBody(r: PayrollRun, networkPassphrase: string) {
     transactions: r.transactions.map((t) => transactionBody(t, networkPassphrase)),
     settlement: "Live Stellar Testnet settlement · sandbox bank payout",
     created_at: r.createdAt.toISOString(),
+  };
+}
+
+const dateOf = (yyyymmdd: number) => {
+  const d = String(yyyymmdd);
+  return d.length === 8 ? `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6)}` : d;
+};
+
+export function payslipBody(p: Payslip) {
+  const l = p.leg;
+  return {
+    id: payslipId(p.runId, l.payeeId),
+    payroll_run_id: p.runId,
+    run_id: p.chainRunId.toString(),
+    payee_id: l.payeeId,
+    owner: l.owner,
+    kind: l.kind,
+    status: l.status,
+    gross_usdc: usdc(l.grossUsdc),
+    usdc_leg_usdc: usdc(l.usdcLeg),
+    usdc_wallet: l.usdcWallet,
+    naira_bps: l.nairaBps,
+    naira_leg_usdc: usdc(l.nairaLegUsdc),
+    amount_ngn: ngn(l.ngnOut),
+    executed_rate: l.executedRate === null ? null : rate(l.executedRate),
+    reference_rate: rate(p.referenceRate),
+    reference_date: p.referenceDate,
+    reference_source: "https://www.cbn.gov.ng/api/GetAllExchangeRates",
+    gap_bps: l.gapBps,
+    gap: l.gapBps === null ? null : describeGap(l.gapBps),
+    // Paid by the employer on top of the gross, never taken from the payee's pay or hidden in the rate.
+    fee_usdc: usdc(l.feeUsdc),
+    bank: l.bank ? bankAccountBody(l.bank) : null,
+    bank_reference: l.bankReference,
+    refund_tx: l.refundTx,
+    failure: l.failure,
+    transaction: { hash: p.tx.hash, ledger: p.tx.ledger, url: txUrl(p.tx.hash) },
+    settlement: "Live Stellar Testnet settlement · sandbox bank payout",
+    created_at: p.createdAt.toISOString(),
+  };
+}
+
+function proofBody(p: Payslip, proof: PayslipProof, contractId: string | null) {
+  const c = proof.receipt;
+  return {
+    contract_id: contractId,
+    call: `receipt(Payroll(${p.chainRunId.toString()}, ${p.leg.payeeId}))`,
+    state: proof.state,
+    receipt: c
+      ? {
+          gross_usdc: usdc(c.grossUsdc),
+          usdc_leg_usdc: usdc(c.usdcLeg),
+          naira_leg_usdc: usdc(c.nairaLegUsdc),
+          amount_ngn: ngn(c.ngnOut),
+          executed_rate: rate(c.executedRate),
+          reference_rate: rate(c.referenceRate),
+          reference_date: dateOf(c.referenceDate),
+          gap_bps: c.gapBps,
+          fee_usdc: usdc(c.feeUsdc),
+          status: c.status,
+          bank_reference: c.bankReference,
+          refund_tx: c.refundTx,
+          ledger: c.ledger,
+        }
+      : null,
+    mismatches: proof.mismatches,
+    ...(proof.message ? { message: proof.message } : {}),
   };
 }
 
@@ -250,6 +319,47 @@ export function registerPayrollRoutes(app: FastifyInstance, o: PayrollRoutesOpti
   app.get<{ Params: { id: string } }>("/v1/payroll-runs/:id", async (request) =>
     runBody(await o.payroll.getRun(await session(request.headers.authorization), request.params.id), passphrase),
   );
+
+  app.get<{ Querystring: { payee_id?: number; cursor?: string; limit?: number } }>(
+    "/v1/payslips",
+    {
+      schema: {
+        querystring: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            payee_id: { type: "integer", minimum: 1, maximum: 4_294_967_295 },
+            cursor: { type: "string", maxLength: 64 },
+            limit: { type: "integer", minimum: 1, maximum: 100 },
+          },
+        },
+      },
+    },
+    async (request) => {
+      const q = request.query;
+      const page = await o.payroll.listPayslips(await session(request.headers.authorization), {
+        ...(q.payee_id === undefined ? {} : { payeeId: q.payee_id }),
+        ...(q.cursor === undefined ? {} : { cursor: q.cursor }),
+        ...(q.limit === undefined ? {} : { limit: q.limit }),
+      });
+      return { data: page.data.map(payslipBody), next_cursor: page.nextCursor };
+    },
+  );
+
+  app.get<{ Params: { id: string } }>("/v1/payslips/:id", async (request) => {
+    const { payslip, proof } = await o.payroll.getPayslip(await session(request.headers.authorization), request.params.id);
+    return { ...payslipBody(payslip), on_chain: proofBody(payslip, proof, o.contractId ?? null) };
+  });
+
+  app.get("/v1/treasury", async (request) => {
+    const t = await o.payroll.treasury(await session(request.headers.authorization));
+    return {
+      account: t.account,
+      usdc_balance: usdc(t.usdcBalance),
+      fee_bps: t.feeBps,
+      url: `https://stellar.expert/explorer/testnet/account/${t.account}`,
+    };
+  });
 
   app.get<{ Params: { id: string } }>("/v1/transactions/:id", async (request) =>
     tx(await o.payroll.getTransaction(await session(request.headers.authorization), request.params.id)),

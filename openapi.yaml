@@ -690,6 +690,84 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 
+  /v1/payslips:
+    get:
+      tags: [Payroll]
+      operationId: listPayslips
+      summary: Payslips, newest first
+      description: |
+        A payslip is one payee's leg of a payroll run that landed on Stellar.
+        The employer sees every payee's; anyone else (signed in with Stellar)
+        sees only payslips of payees they own, agent payees included. Previews
+        nobody signed are not payslips.
+      parameters:
+        - name: payee_id
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 4294967295 }
+        - name: cursor
+          in: query
+          description: The `next_cursor` of the previous page.
+          schema: { type: string, maxLength: 64 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+      responses:
+        "200":
+          description: One page.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, next_cursor]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Payslip" } }
+                  next_cursor: { type: [string, "null"] }
+                  network: { $ref: "#/components/schemas/Network" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /v1/payslips/{id}:
+    get:
+      tags: [Payroll]
+      operationId: getPayslip
+      summary: One payslip with its receipt read back from the contract
+      description: |
+        `on_chain` is the contract's own receipt for this leg, read live with
+        `receipt(Payroll(run_id, payee_id))` and compared field by field.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The payslip.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Payslip"
+                  - type: object
+                    required: [on_chain]
+                    properties:
+                      on_chain: { $ref: "#/components/schemas/PayslipProof" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /v1/treasury:
+    get:
+      tags: [Payroll]
+      operationId: getTreasury
+      summary: The employer's treasury account and its USDC
+      responses:
+        "200":
+          description: The treasury.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Treasury" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
   /v1/transactions/{id}:
     get:
       tags: [Payroll]
@@ -1449,6 +1527,89 @@ components:
         transactions: { type: array, items: { $ref: "#/components/schemas/PreparedTransaction" } }
         settlement: { $ref: "#/components/schemas/Settlement" }
         created_at: { type: string, format: date-time }
+        network: { $ref: "#/components/schemas/Network" }
+
+    Payslip:
+      type: object
+      required: [id, payroll_run_id, run_id, payee_id, owner, kind, status, gross_usdc, usdc_leg_usdc, usdc_wallet, naira_bps, naira_leg_usdc, amount_ngn, executed_rate, reference_rate, reference_date, reference_source, gap_bps, gap, fee_usdc, bank, bank_reference, refund_tx, failure, transaction, settlement, created_at]
+      properties:
+        id: { type: string, examples: ["pr_01JF6Z3K8M4R5T6V7W8X9Y0Z1A-3"], description: The payroll run's id and the payee id }
+        payroll_run_id: { type: string }
+        run_id: { type: string, description: The contract's u64 run id }
+        payee_id: { type: integer }
+        owner: { $ref: "#/components/schemas/StellarAddress" }
+        kind: { type: string, enum: [human, agent] }
+        status: { $ref: "#/components/schemas/PayrollLegStatus" }
+        gross_usdc: { $ref: "#/components/schemas/Usdc" }
+        usdc_leg_usdc: { $ref: "#/components/schemas/Usdc" }
+        usdc_wallet: { $ref: "#/components/schemas/StellarAddress" }
+        naira_bps: { type: integer }
+        naira_leg_usdc: { $ref: "#/components/schemas/Usdc" }
+        amount_ngn: { $ref: "#/components/schemas/Ngn" }
+        executed_rate: { oneOf: [{ $ref: "#/components/schemas/Rate" }, { type: "null" }] }
+        reference_rate: { $ref: "#/components/schemas/Rate" }
+        reference_date: { type: string, format: date }
+        reference_source: { type: string, format: uri }
+        gap_bps: { type: [integer, "null"] }
+        gap: { type: [string, "null"], examples: ["You received 0.80% fewer naira than the CBN rate."] }
+        fee_usdc: { $ref: "#/components/schemas/Usdc", description: Paid by the employer on top of the gross, never taken from the pay }
+        bank: { oneOf: [{ $ref: "#/components/schemas/RegisteredBankAccount" }, { type: "null" }] }
+        bank_reference: { type: [string, "null"] }
+        refund_tx: { type: [string, "null"] }
+        failure: { type: [string, "null"] }
+        transaction:
+          type: object
+          required: [hash, ledger, url]
+          properties:
+            hash: { type: string }
+            ledger: { type: [integer, "null"] }
+            url: { type: string, format: uri }
+        settlement: { $ref: "#/components/schemas/Settlement" }
+        created_at: { type: string, format: date-time }
+        network: { $ref: "#/components/schemas/Network" }
+
+    PayslipProof:
+      type: object
+      required: [contract_id, call, state, receipt, mismatches]
+      properties:
+        contract_id: { type: [string, "null"] }
+        call: { type: string, examples: ["receipt(Payroll(4100938465, 3))"] }
+        state:
+          type: string
+          enum: [verified, mismatch, not_written, unavailable]
+          description: "verified: every compared field equals the contract's; mismatch: see `mismatches`; not_written: the contract has no receipt for this leg; unavailable: Stellar RPC could not be read"
+        receipt:
+          oneOf:
+            - type: object
+              required: [gross_usdc, usdc_leg_usdc, naira_leg_usdc, amount_ngn, executed_rate, reference_rate, reference_date, gap_bps, fee_usdc, status, bank_reference, refund_tx, ledger]
+              properties:
+                gross_usdc: { $ref: "#/components/schemas/Usdc" }
+                usdc_leg_usdc: { $ref: "#/components/schemas/Usdc" }
+                naira_leg_usdc: { $ref: "#/components/schemas/Usdc" }
+                amount_ngn: { $ref: "#/components/schemas/Ngn" }
+                executed_rate: { $ref: "#/components/schemas/Rate" }
+                reference_rate: { $ref: "#/components/schemas/Rate" }
+                reference_date: { type: string, format: date }
+                gap_bps: { type: integer }
+                fee_usdc: { $ref: "#/components/schemas/Usdc" }
+                status: { type: string, enum: [settled, paid, refunded] }
+                bank_reference: { type: [string, "null"] }
+                refund_tx: { type: [string, "null"] }
+                ledger: { type: integer }
+            - type: "null"
+        mismatches:
+          type: array
+          items: { type: string, enum: [gross_usdc, usdc_leg_usdc, naira_leg_usdc, amount_ngn, fee_usdc, reference_rate, reference_date, quote_id, executed_rate, gap_bps] }
+        message: { type: string }
+
+    Treasury:
+      type: object
+      required: [account, usdc_balance, fee_bps, url]
+      properties:
+        account: { $ref: "#/components/schemas/StellarAddress" }
+        usdc_balance: { $ref: "#/components/schemas/Usdc" }
+        fee_bps: { type: integer }
+        url: { type: string, format: uri }
         network: { $ref: "#/components/schemas/Network" }
 
     WebhookEvent:

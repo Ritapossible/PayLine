@@ -35,6 +35,8 @@ describe("reading receipts from the contract", () => {
   it("decodes the contract's Receipt", () => {
     const paid = decodeReceipt(scValToNative(contractReceipt({ status: 1, bankReference: "API-TRANSFER-1", refundTx: null })));
     expect(paid).toEqual({
+      grossUsdc: 363_324_439n,
+      usdcLeg: 0n,
       nairaLegUsdc: 361_516_854n,
       ngnOut: 5_000_000n,
       executedRate: 13_830_613_830n,
@@ -71,6 +73,10 @@ describe("reading receipts from the contract", () => {
         reads += 1;
         return Promise.resolve(answers.get(id) ?? null);
       },
+      payrollReceipt: (runId, payeeId) => {
+        reads += 1;
+        return Promise.resolve(answers.get(runId * 1000n + BigInt(payeeId)) ?? null);
+      },
     };
     const cached = new CachedReceiptReader(inner, () => clock);
     const base = decodeReceipt(scValToNative(contractReceipt({ status: 0, bankReference: null, refundTx: null })));
@@ -89,6 +95,13 @@ describe("reading receipts from the contract", () => {
     clock += CachedReceiptReader.OPEN_MS * 10;
     expect((await cached.payoutReceipt(1n))?.status).toBe("paid");
     expect(reads).toBe(3);
+
+    // A payroll leg is cached under its own key, never mixed up with a payout of the same number.
+    answers.set(1_002n, { ...base, status: "paid", bankReference: "B-2" });
+    expect((await cached.payrollReceipt(1n, 2))?.bankReference).toBe("B-2");
+    expect((await cached.payrollReceipt(1n, 2))?.bankReference).toBe("B-2");
+    expect((await cached.payoutReceipt(1n))?.bankReference).toBe("B-1");
+    expect(reads).toBe(4);
   });
 });
 
@@ -124,6 +137,8 @@ describe.skipIf(!url)("receipts with on-chain proof", () => {
     const quote = await h.payouts.getQuote(stored?.organizationId ?? "", q.json<{ id: string }>().id);
     const chainId = payoutIdOf(payout.funding.deposit_address) ?? -1n;
     const matching: ChainReceipt = {
+      grossUsdc: quote.payUsdc,
+      usdcLeg: 0n,
       nairaLegUsdc: quote.payUsdc,
       ngnOut: quote.amountKobo,
       executedRate: quote.executedRate,
@@ -207,6 +222,8 @@ describe.skipIf(!url)("receipts with on-chain proof", () => {
     const quote = await h.payouts.getQuote(stored?.organizationId ?? "", (await h.payouts.getPayout(stored?.organizationId ?? "", payout.id)).quoteId);
     settle();
     h.receipts.receipts.set(payoutIdOf(payout.funding.deposit_address) ?? -1n, {
+      grossUsdc: quote.payUsdc,
+      usdcLeg: 0n,
       nairaLegUsdc: quote.payUsdc,
       ngnOut: quote.amountKobo,
       executedRate: quote.executedRate,

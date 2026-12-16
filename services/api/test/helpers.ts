@@ -97,15 +97,46 @@ export class FixedRail implements BankRail {
 loadEnvFile(resolve(dirname(fileURLToPath(import.meta.url)), "../../.."));
 export const url = process.env["TEST_DATABASE_URL"];
 
-/** Receipts "on-chain" for tests: set one per payout id, or make the RPC fail. */
+/**
+ * Receipts "on-chain" for tests: set one per payout id, or make the RPC fail.
+ * Payroll receipts are whatever the fake registry wrote when a run landed,
+ * unless a test overrides one in `payroll` (key "run:payee").
+ */
 export class FakeReceipts implements ReceiptReader {
   readonly receipts = new Map<bigint, ChainReceipt>();
+  readonly payroll = new Map<string, ChainReceipt>();
+  registry: FakeRegistry | undefined;
   reads = 0;
   failing = false;
   payoutReceipt(payoutId: bigint): Promise<ChainReceipt | null> {
     this.reads += 1;
     if (this.failing) return Promise.reject(new ChainUnavailable("rpc down"));
     return Promise.resolve(this.receipts.get(payoutId) ?? null);
+  }
+  payrollReceipt(runId: bigint, payeeId: number): Promise<ChainReceipt | null> {
+    this.reads += 1;
+    if (this.failing) return Promise.reject(new ChainUnavailable("rpc down"));
+    const key = `${runId}:${payeeId}`;
+    const set = this.payroll.get(key);
+    if (set) return Promise.resolve(set);
+    const r = this.registry?.receipts.get(key);
+    if (!r) return Promise.resolve(null);
+    return Promise.resolve({
+      grossUsdc: r.nairaLeg + r.usdcLeg,
+      usdcLeg: r.usdcLeg,
+      nairaLegUsdc: r.nairaLeg,
+      ngnOut: r.ngnOut,
+      executedRate: r.executedRate,
+      referenceRate: r.referenceRate,
+      referenceDate: r.referenceDate,
+      gapBps: r.gapBps,
+      feeUsdc: r.feeUsdc,
+      quoteId: r.quoteId,
+      status: r.status === "Paid" ? "paid" : "settled",
+      bankReference: null,
+      refundTx: null,
+      ledger: r.ledger,
+    });
   }
 }
 
@@ -186,9 +217,11 @@ export async function harness(options: { privy?: boolean; limits?: Partial<Recor
   const now = () => new Date(Date.now() + clock.offsetMs);
   const registry = new FakeRegistry();
   registry.now = now;
+  receipts.registry = registry;
   const payroll = new PayrollService({
     db,
     registry,
+    receipts,
     anchor: client,
     referenceRate: () => Promise.resolve({ rate: 13_970_317_000n, rateDate: "2026-12-14" }),
     now,

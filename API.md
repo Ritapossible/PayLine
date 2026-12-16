@@ -94,6 +94,7 @@ The API never signs. Each change comes back as a **prepared transaction**: `sour
 3. **Preview.** `POST /v1/payroll-runs` with gross amounts. Payline reads each destination from the contract, splits it, adds the 0.5% fee on top, gets a firm quote for each naira share, checks the treasury balance and prepares one `run_payroll` per 50 payees. A payee who has not accepted is refused (`payee_not_ready`), and so is a treasury that is short (`treasury_short`).
 4. **Sign and send.** Sign every chunk with the treasury and send them in order before `max_time`, which is 15 seconds before the first quote expires. A chunk is refused on-chain if a payee changed their destination since the preview; preview again.
 5. **Follow.** `GET /v1/payroll-runs/{id}`. Run status: `awaiting_signature`, `in_progress`, `settling`, `completed`, `partial`, `needs_support`, `failed` or `expired`. Leg status: USDC-only legs are `paid` once their chunk lands; naira legs go `settling`, `paying_bank`, `paid`, or `refunding` and `refunded` (the naira share returns to the payee's own wallet if the bank fails).
+6. **Payslips.** `GET /v1/payslips` lists each payee's pay from runs that landed: gross, the USDC sent to their wallet, the naira received, the executed rate next to the CBN rate with `gap_bps` and a plain sentence, the fee (paid by the employer on top, never taken from the pay), the bank account and reference, and the transaction. The employer sees every payslip and can filter with `payee_id`; a payee signed in with their own Stellar account sees only theirs, and an owner also sees their agent payees'. `GET /v1/payslips/{id}` adds `on_chain`: the contract's own receipt read with `receipt(Payroll(run_id, payee_id))`, compared field by field (`verified`, `mismatch`, `not_written`, `unavailable`, as for payout receipts below).
 
 ## Funding modes
 
@@ -118,6 +119,8 @@ The API never signs. Each change comes back as a **prepared transaction**: `sour
 | `POST /v1/bank-accounts` | `{ bank_code, account_number }` to `{ bank_ref, bank_name, account_number, account_name }`: the account checked by the anchor, under its on-chain `bank_ref` |
 | `POST /v1/payroll-runs` | `{ lines: [{ payee_id, gross_usdc }] }` to a previewed run with firm quotes and one prepared `run_payroll` per 50 payees |
 | `GET /v1/payroll-runs`, `GET /v1/payroll-runs/{id}` | Runs with each leg's status, from Stellar and the anchor |
+| `GET /v1/payslips?payee_id=&cursor=&limit=`, `GET /v1/payslips/{id}` | Payslips (legs of runs that landed), newest first: every payee's for the employer, only their own payees' for anyone else; one payslip carries its on-chain proof (Payroll below) |
+| `GET /v1/treasury` | The employer's treasury account, its USDC balance and the fee in bps |
 | `GET /v1/transactions/{id}`, `POST /v1/transactions/{id}/submit` | A prepared transaction; send it signed (`{ envelope }`) |
 | `GET /v1/receipts/{id}` | A payout's rate receipt with its on-chain proof (`id` is the payout id; see Receipts below) |
 | `POST /v1/webhook-endpoints` | `{ url, events? }` to an endpoint and its signing secret, shown once (dashboard sign-in only) |

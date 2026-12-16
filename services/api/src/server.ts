@@ -193,7 +193,7 @@ export function buildServer(o: ServerOptions): FastifyInstance {
     registerPayoutRoutes(app, { ...o.payouts, auth: o.auth, limiter });
     registerPublicRoutes(app, { banks: o.payouts.banks, payouts: o.payouts.payouts, limiter });
   }
-  if (o.payroll) registerPayrollRoutes(app, { auth: o.auth, payroll: o.payroll, limiter });
+  if (o.payroll) registerPayrollRoutes(app, { auth: o.auth, payroll: o.payroll, limiter, ...(o.payouts ? { contractId: o.payouts.contractId } : {}) });
   if (o.webhooks) registerWebhookRoutes(app, { auth: o.auth, webhooks: o.webhooks });
   if (o.payouts && o.x402) registerX402Routes(app, { x402: o.x402, payouts: o.payouts.payouts, contractId: o.payouts.contractId, receipts: o.payouts.receipts, limiter });
 
