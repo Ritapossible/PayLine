@@ -43,7 +43,7 @@ export function signatureHeader(secret: string, timestamp: number, body: string)
 
 /**
  * What a receiver does with a delivery: checks the signature over the raw body
- * and refuses old timestamps. The SDK's verifyWebhook() will do the same.
+ * and refuses old timestamps. The SDK's verifyWebhook() does the same.
  */
 export function verifySignature(secret: string, header: string, body: string, nowSeconds = Math.floor(Date.now() / 1000)): boolean {
   const parts = new Map(header.split(",").map((p) => p.split("=", 2) as [string, string]));

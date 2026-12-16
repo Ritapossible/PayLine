@@ -75,7 +75,7 @@ No new features after this point. Only the items in this plan and fixes.
 - [ ] Privy sign-in page (email or Google, Payline's own Privy app) and "Sign in with a Stellar wallet"; passkey smart wallet (smart-account-kit) to approve money; treasury balance
 - [ ] Single payout: bank, amount, name check, quote, sign, receipt
 - [x] Payroll back end, no screens (16 Dec): payees from the contract, owner-only destinations, bank accounts with the anchor's name check, run preview with firm quotes, prepared `run_payroll` per 50 payees for the treasury to sign, the anchor paying banks only after reading each receipt, refunds to the payee's wallet (23 new tests)
-- [ ] Live payroll smoke test on testnet through the API (the sandbox cannot reach Soroban RPC)
+- [ ] Live payroll smoke test on testnet through the API: `pnpm smoke:payroll` is written (invite, bank account, accept, refused redirect, run, USDC leg, naira leg to the bank) and still to be run from a machine that reaches Soroban RPC
 - [ ] Payroll screens: payees, amounts, preview with quote timers, one signature per 50 payees, payslips
 - [ ] Payee app: split, bank account, payslips; agent payees under their owner
 - [ ] Developers page: create and revoke API keys, webhook endpoints
@@ -86,7 +86,7 @@ No new features after this point. Only the items in this plan and fixes.
 - [x] MCP server with the six tools in `API.md` (16 Dec): `services/mcp`, streamable HTTP and stdio, over new keyless routes (name check, indicative price, x402 receipt) with per-caller rate limits
 
 ### Step 6: SDK, docs, deploy, video (27-28 Dec)
-- [ ] `@payline/sdk` generated types + client + `verifyWebhook()`
+- [x] `@payline/sdk` generated types + client + `verifyWebhook()` (16 Dec, done early): types from `openapi.yaml` with a drift test, payout methods with `PaylineError`, `raw` for every route, Web Crypto `verifyWebhook()` checked against real deliveries; private until we publish
 - [ ] Docs page; README in the judges' order; AGENTS.md
 - [ ] Web on Vercel, API and anchor on Railway or Pxxl
 - [ ] Demo video under 3 minutes; check git history for secrets

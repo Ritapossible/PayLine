@@ -231,4 +231,13 @@ API errors come back as tool errors with the same `{ code, message }`. Limits ar
 
 ## TypeScript SDK
 
-`@payline/sdk`: typed client for the REST API and a `verifyWebhook()` helper. Types come from the OpenAPI document ([`openapi.yaml`](openapi.yaml)), which is the source of truth for the API. A test in `services/api` checks in CI that every route the server registers is in `openapi.yaml` and the other way round, that the keyless routes are the ones marked `security: []`, and that error codes, payout statuses and webhook events match the code.
+`@payline/sdk` (`packages/sdk`): a typed client for the REST API and `verifyWebhook()`. Types are generated from [`openapi.yaml`](openapi.yaml), the source of truth for the API, and a test fails if they drift. Another test in `services/api` checks that every route the server registers is in `openapi.yaml` and the other way round, that the keyless routes are the ones marked `security: []`, and that error codes, statuses and webhook events match the code.
+
+```ts
+const payline = new Payline({ apiKey: "pl_test_..." });
+const quote = await payline.quotes.create({ amount_ngn: "1500", bank_code: "058", account_number: "0554772814" });
+const payout = await payline.payouts.create({ quote_id: quote.id, reference: "invoice-1042", refund_to: "G..." });
+const event = await verifyWebhook({ secret, signature: req.headers["payline-signature"], body: rawBody });
+```
+
+Methods: `banks.list`, `bankAccounts.resolve`, `quotes.create` and `get`, `payouts.create`, `get`, `list`, `all` (every page) and `csv`, `receipts.get`. Errors throw `PaylineError` with `status` and the API's `code`. `raw` reaches every route in `openapi.yaml` with full types, including the session routes (payroll, webhook endpoints, API keys). `verifyWebhook()` uses Web Crypto, compares in constant time and refuses deliveries signed more than 5 minutes from now. The API's own webhook test checks real deliveries with it.

@@ -21,6 +21,7 @@
     "api": "pnpm -F @payline/api start",
     "smoke:api": "pnpm -F @payline/api smoke",
     "smoke:payouts": "pnpm -F @payline/api smoke:payouts",
+    "smoke:payroll": "pnpm -F @payline/api smoke:payroll",
     "demo:agent": "tsx scripts/agent-pays-bank.ts",
     "mcp": "pnpm -F @payline/mcp start",
     "mcp:stdio": "pnpm --silent -F @payline/mcp stdio"

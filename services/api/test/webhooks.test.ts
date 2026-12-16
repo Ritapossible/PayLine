@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { verifyWebhook } from "@payline/sdk";
 import { WebhookService, backoffMs, isPrivateAddress, postJson, signatureHeader, verifySignature } from "../src/webhooks.js";
 import { bearer, harness, truncate, url, type Harness } from "./helpers.js";
 
@@ -166,6 +167,9 @@ describe.skipIf(!url)("signed webhooks", () => {
     expect(receiver.received.map((r) => r.headers["payline-event-type"])).toEqual(["payout.settled", "payout.paid"]);
     for (const r of receiver.received) {
       expect(verifySignature(endpoint.secret ?? "", String(r.headers["payline-signature"]), r.body)).toBe(true);
+      // What a developer's receiver does with the SDK.
+      const verified = await verifyWebhook({ secret: endpoint.secret ?? "", signature: String(r.headers["payline-signature"]), body: r.body });
+      expect(verified.id).toBe(r.headers["payline-event-id"]);
       const event = JSON.parse(r.body) as { id: string; type: string; sequence: number; network: string; data: { payout: { id: string; status: string } } };
       expect(r.headers["payline-event-id"]).toBe(event.id);
       expect(event.network).toBe("stellar:testnet");

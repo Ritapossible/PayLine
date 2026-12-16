@@ -8,7 +8,8 @@
     "test": "vitest run",
     "start": "tsx src/main.ts",
     "smoke": "tsx smoke/accounts.ts",
-    "smoke:payouts": "tsx smoke/payouts.ts"
+    "smoke:payouts": "tsx smoke/payouts.ts",
+    "smoke:payroll": "tsx smoke/payroll.ts"
   },
   "dependencies": {
     "@payline/bank-rail": "workspace:*",
@@ -22,6 +23,7 @@
     "jose": "6.3.1"
   },
   "devDependencies": {
+    "@payline/sdk": "workspace:*",
     "tsx": "^4.23.16",
     "yaml": "2.9.1"
   }

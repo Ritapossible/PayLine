@@ -144,6 +144,11 @@ Full Orbit asks for something built with what Stellar shipped in 2026: post-quan
 - **openapi.yaml is checked in CI (16 Dec):** a test holds it against the routes the server registers (both ways), checks that GET routes marked `security: []` are exactly the ones that answer without sign-in, and that error codes, payout statuses and webhook events match the code. The sandbox cannot reach Soroban RPC, so the live read is untested here; unit tests decode a real `Receipt` ScVal.
 - **Race fixed 16 Dec:** two identical `POST /v1/payouts` at once could answer `quote_used` to the second; it now gets the same payout.
 
+### SDK (decided 16 Dec)
+- `@payline/sdk` uses `openapi-typescript` for types (committed `src/schema.ts`, a test fails on drift) and `openapi-fetch` for requests. Friendly methods cover the API-key routes; `raw` covers the rest.
+- `verifyWebhook()` uses Web Crypto so it runs outside Node too, and must be given the raw body.
+- The package is marked private. Publishing it to npm is a public step and waits for Rita's yes.
+
 ### Payroll back end (decided 16 Dec)
 - **One employer per contract.** Payroll serves the organization whose member signs in (Stellar sign-in) with the contract's treasury account; invites also need the admin account. Anyone else gets 403. API keys never reach payroll routes.
 - **The API holds no signing key.** It prepares unsigned transactions (invites for the admin, destinations for the payee's owner, `run_payroll` chunks for the treasury) and submits only an envelope whose hash is exactly the one it built. Only the signed-in owner gets a destination transaction, and only the owner's signature makes it valid on-chain.
