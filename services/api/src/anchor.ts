@@ -173,6 +173,88 @@ export function parsePayout(body: unknown): AnchorPayout {
   };
 }
 
+/** A bank account the anchor checked and stored under its on-chain bank_ref. */
+export interface AnchorBankAccount {
+  /** 64 lowercase hex characters: HMAC-SHA256 of bank code and account number, as on-chain. */
+  readonly bankRef: string;
+  readonly bankCode: string;
+  readonly bankName: string;
+  readonly accountMasked: string;
+  readonly accountName: string;
+}
+
+/** A firm quote for one payroll naira leg: exactly `sellUsdc` for `amountKobo`. No fee inside. */
+export interface AnchorPayrollQuote {
+  readonly id: string;
+  readonly expiresAt: Date;
+  readonly sellUsdc: bigint;
+  readonly amountKobo: bigint;
+  readonly bankRef: string;
+  readonly executedRate: bigint;
+  readonly referenceRate: bigint;
+  readonly referenceDate: string;
+  readonly gapBps: number;
+}
+
+export type AnchorLegStatus = "awaiting_receipt" | "settled" | "paying_bank" | "paid" | "refunding" | "refunded" | "abandoned" | "needs_support";
+const LEG_STATUSES = new Set<string>(["awaiting_receipt", "settled", "paying_bank", "paid", "refunding", "refunded", "abandoned", "needs_support"]);
+
+export interface AnchorPayrollLeg {
+  readonly payeeId: number;
+  readonly quoteId: string;
+  readonly status: AnchorLegStatus;
+  readonly bankReference: string | null;
+  readonly refundTx: string | null;
+  readonly failure: string | null;
+}
+
+const HEX32 = /^[0-9a-f]{64}$/;
+
+export function parseBankAccount(body: unknown): AnchorBankAccount {
+  const b = obj(body, "bank account");
+  const bankRef = str(b, "bank_ref");
+  if (!HEX32.test(bankRef)) throw new AnchorError(502, "unexpected_response", "anchor response: bank_ref is not 32 bytes of hex");
+  return { bankRef, bankCode: str(b, "bank_code"), bankName: str(b, "bank_name"), accountMasked: str(b, "account_number"), accountName: str(b, "account_name") };
+}
+
+export function parsePayrollQuote(body: unknown): AnchorPayrollQuote {
+  const q = obj(body, "payroll quote");
+  const rates = obj(q["payline_rates"], "payline_rates");
+  if (q["kind"] !== "payroll") throw new AnchorError(502, "unexpected_response", "anchor response: not a payroll quote");
+  const bankRef = str(q, "bank_ref");
+  if (!HEX32.test(bankRef)) throw new AnchorError(502, "unexpected_response", "anchor response: bank_ref is not 32 bytes of hex");
+  return {
+    id: str(q, "id"),
+    expiresAt: date(q, "expires_at"),
+    sellUsdc: amount(q, "sell_amount", USDC_DECIMALS),
+    amountKobo: amount(q, "buy_amount", NGN_DECIMALS),
+    bankRef,
+    executedRate: amount(rates, "executed_rate", 7),
+    referenceRate: amount(rates, "reference_rate", 7),
+    referenceDate: str(rates, "reference_date"),
+    gapBps: int(rates, "gap_bps"),
+  };
+}
+
+export function parsePayrollLegs(body: unknown): AnchorPayrollLeg[] {
+  const legs = obj(body, "payroll legs")["legs"];
+  if (!Array.isArray(legs)) throw new AnchorError(502, "unexpected_response", "anchor response: legs is not a list");
+  return legs.map((raw, i) => {
+    const l = obj(raw, `legs[${i}]`);
+    const status = str(l, "status");
+    if (!LEG_STATUSES.has(status)) throw new AnchorError(502, "unexpected_response", `anchor response: unknown leg status ${status}`);
+    const bank = obj(l["bank"], "bank");
+    return {
+      payeeId: int(l, "payee_id"),
+      quoteId: str(l, "quote_id"),
+      status: status as AnchorLegStatus,
+      bankReference: optStr(bank, "reference"),
+      refundTx: optStr(l, "refund_tx"),
+      failure: optStr(l, "failure"),
+    };
+  });
+}
+
 export class AnchorClient {
   readonly #o: AnchorClientOptions;
   readonly #fetch: typeof fetch;
@@ -231,6 +313,42 @@ export class AnchorClient {
 
   getPayout(id: string): Promise<AnchorPayout> {
     return this.#authed("GET", `/payouts/${encodeURIComponent(id)}`).then(parsePayout);
+  }
+
+  /** Checks the account with the bank and returns its on-chain bank_ref. Idempotent. */
+  registerBankAccount(input: { bankCode: string; accountNumber: string }): Promise<AnchorBankAccount> {
+    return this.#authed("POST", "/bank-accounts", { bank_code: input.bankCode, account_number: input.accountNumber }).then(parseBankAccount);
+  }
+
+  /** A bank account we registered earlier, by its bank_ref; null when the anchor does not know it for us. */
+  async getBankAccount(bankRef: string): Promise<AnchorBankAccount | null> {
+    try {
+      return parseBankAccount(await this.#authed("GET", `/bank-accounts/${encodeURIComponent(bankRef)}`));
+    } catch (error) {
+      if (error instanceof AnchorError && error.status === 404) return null;
+      throw error;
+    }
+  }
+
+  createPayrollQuote(input: { sellUsdc: bigint; bankRef: string }): Promise<AnchorPayrollQuote> {
+    return this.#authed("POST", "/payroll/quotes", {
+      sell_asset: this.#o.usdcAsset,
+      sell_amount: formatUnits(input.sellUsdc, USDC_DECIMALS, USDC_DECIMALS),
+      bank_ref: input.bankRef,
+    }).then(parsePayrollQuote);
+  }
+
+  /** Tells the anchor which legs of a landed run_payroll chunk to pay. Idempotent. */
+  registerPayrollLegs(input: { runId: bigint; chunk: number; legs: readonly { payeeId: number; quoteId: string }[] }): Promise<AnchorPayrollLeg[]> {
+    return this.#authed("POST", "/payroll/legs", {
+      run_id: input.runId.toString(),
+      chunk: input.chunk,
+      legs: input.legs.map((l) => ({ payee_id: l.payeeId, quote_id: l.quoteId })),
+    }).then(parsePayrollLegs);
+  }
+
+  getPayrollRun(runId: bigint): Promise<AnchorPayrollLeg[]> {
+    return this.#authed("GET", `/payroll/runs/${runId.toString()}`).then(parsePayrollLegs);
   }
 
   async #authed(method: string, path: string, body?: unknown): Promise<unknown> {

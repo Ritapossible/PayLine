@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { ERROR_STATUS } from "../src/errors.js";
 import { PAYOUT_STATUSES } from "../src/payouts.js";
+import { LEG_STATUSES, RUN_STATUSES, TX_KINDS, TX_STATUSES } from "../src/payroll.js";
 import { registeredRoutes } from "../src/server.js";
 import { WEBHOOK_EVENTS } from "../src/webhooks.js";
 import { harness, url, type Harness } from "./helpers.js";
@@ -70,11 +71,15 @@ describe("openapi.yaml", () => {
     }
   });
 
-  it("lists the same error codes, payout statuses and webhook events as the code", () => {
+  it("lists the same error codes, statuses and webhook events as the code", () => {
     const s = spec.components.schemas;
     expect(new Set(s["Error"]?.properties?.["code"]?.enum)).toEqual(new Set([...Object.keys(ERROR_STATUS), "internal"]));
     expect(new Set(s["PayoutStatus"]?.enum)).toEqual(new Set(PAYOUT_STATUSES));
     expect(new Set(s["WebhookEvent"]?.enum)).toEqual(new Set(WEBHOOK_EVENTS));
+    expect(new Set(s["PayrollRunStatus"]?.enum)).toEqual(new Set(RUN_STATUSES));
+    expect(new Set(s["PayrollLegStatus"]?.enum)).toEqual(new Set(LEG_STATUSES));
+    expect(new Set(s["PreparedTransaction"]?.properties?.["status"]?.enum)).toEqual(new Set(TX_STATUSES));
+    expect(new Set(s["PreparedTransaction"]?.properties?.["kind"]?.enum)).toEqual(new Set(TX_KINDS));
   });
 });
 

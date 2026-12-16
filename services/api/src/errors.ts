@@ -15,6 +15,12 @@ export const ERROR_STATUS = {
   over_payment_limit: 422,
   over_daily_limit: 422,
   payer_busy: 409,
+  destination_changed: 409,
+  transaction_expired: 410,
+  transaction_mismatch: 422,
+  payee_not_ready: 422,
+  treasury_short: 422,
+  bank_account_unknown: 422,
   too_many_keys: 422,
   too_many_endpoints: 422,
   rate_limited: 429,
@@ -22,6 +28,7 @@ export const ERROR_STATUS = {
   bank_unavailable: 503,
   anchor_unavailable: 503,
   sign_in_unavailable: 503,
+  chain_unavailable: 503,
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_STATUS;

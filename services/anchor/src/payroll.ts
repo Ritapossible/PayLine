@@ -1,0 +1,428 @@
+// Payroll legs at the anchor. run_payroll moves every naira leg's USDC to the
+// anchor and writes a receipt per payee in one transaction. The API tells the
+// anchor which legs it should pay (run, payee, quote); the anchor pays a bank
+// only after reading that leg's receipt on-chain and finding it matches the
+// quote exactly. Registration alone never moves money.
+import { Address, Asset, Keypair, Networks, StrKey, scValToNative, type Transaction, type xdr } from "@stellar/stellar-sdk";
+import { BankRailError, type BankRail, type TransferResult } from "@payline/bank-rail";
+import { newId } from "@payline/shared";
+import { RegistryError, ReceiptStatus, payrollSource, registryErrorCode, scv } from "@payline/stellar";
+import { big, withTransaction, type Db, type Queryable } from "./db/index.js";
+import { ChainBusy, SimulationRefused } from "./chain.js";
+import { getQuote, type QuoteRow } from "./store.js";
+
+export type PayrollLegStatus =
+  | "awaiting_receipt"
+  | "settled"
+  | "paying_bank"
+  | "paid"
+  | "refunding"
+  | "refunded"
+  | "abandoned"
+  | "needs_support";
+
+/** The only moves a payroll leg may make. */
+export const LEG_TRANSITIONS: Readonly<Record<PayrollLegStatus, readonly PayrollLegStatus[]>> = {
+  awaiting_receipt: ["settled", "abandoned", "needs_support"],
+  settled: ["paying_bank", "refunding", "needs_support"],
+  paying_bank: ["paid", "refunding", "needs_support"],
+  refunding: ["refunded", "needs_support"],
+  paid: [],
+  refunded: [],
+  abandoned: [],
+  needs_support: [],
+};
+
+export interface PayrollLegRow {
+  readonly id: string;
+  readonly runId: bigint;
+  readonly chunk: number;
+  readonly payeeId: number;
+  readonly quoteId: string;
+  readonly account: string;
+  readonly status: PayrollLegStatus;
+  readonly usdcWallet: string | null;
+  readonly receiptLedger: number | null;
+  readonly bankProvider: string | null;
+  readonly bankTransferId: string | null;
+  readonly bankStatus: string | null;
+  readonly bankReference: string | null;
+  readonly refundTx: string | null;
+  readonly failure: string | null;
+  readonly createdAt: Date;
+  readonly updatedAt: Date;
+}
+
+type Row = Record<string, unknown>;
+const optStr = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));
+
+export function toLeg(r: Row): PayrollLegRow {
+  return {
+    id: String(r["id"]),
+    runId: big(r["run_id"]),
+    chunk: Number(r["chunk"]),
+    payeeId: Number(r["payee_id"]),
+    quoteId: String(r["quote_id"]),
+    account: String(r["account"]),
+    status: String(r["status"]) as PayrollLegStatus,
+    usdcWallet: optStr(r["usdc_wallet"]),
+    receiptLedger: r["receipt_ledger"] === null || r["receipt_ledger"] === undefined ? null : Number(r["receipt_ledger"]),
+    bankProvider: optStr(r["bank_provider"]),
+    bankTransferId: optStr(r["bank_transfer_id"]),
+    bankStatus: optStr(r["bank_status"]),
+    bankReference: optStr(r["bank_reference"]),
+    refundTx: optStr(r["refund_tx"]),
+    failure: optStr(r["failure"]),
+    createdAt: r["created_at"] as Date,
+    updatedAt: r["updated_at"] as Date,
+  };
+}
+
+export class PayrollLegError extends Error {
+  override readonly name = "PayrollLegError";
+  constructor(
+    readonly code: "quote_not_found" | "leg_conflict" | "quote_used" | "invalid_leg",
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+const U64_MAX = 2n ** 64n - 1n;
+
+/**
+ * Records the naira legs of one run_payroll chunk for `account`. Idempotent:
+ * the same (run, payee, quote) again returns the existing leg. Each quote must
+ * be a payroll quote of this account and can belong to one leg only.
+ */
+export function registerPayrollLegs(
+  db: Db,
+  input: { runId: bigint; chunk: number; account: string; legs: readonly { payeeId: number; quoteId: string }[] },
+): Promise<PayrollLegRow[]> {
+  if (input.runId < 0n || input.runId > U64_MAX) throw new PayrollLegError("invalid_leg", "run_id must be an unsigned 64-bit number");
+  if (!Number.isInteger(input.chunk) || input.chunk < 0) throw new PayrollLegError("invalid_leg", "chunk must be a non-negative integer");
+  const payees = new Set<number>();
+  for (const leg of input.legs) {
+    if (!Number.isInteger(leg.payeeId) || leg.payeeId <= 0 || leg.payeeId > 0xffff_ffff) throw new PayrollLegError("invalid_leg", "payee_id must be a u32 above 0");
+    if (payees.has(leg.payeeId)) throw new PayrollLegError("invalid_leg", `payee ${leg.payeeId} appears twice`);
+    payees.add(leg.payeeId);
+  }
+  return withTransaction(db, async (client) => {
+    const out: PayrollLegRow[] = [];
+    for (const leg of input.legs) {
+      const quote = await getQuote(client, leg.quoteId);
+      if (!quote || quote.kind !== "payroll" || quote.account !== input.account) {
+        throw new PayrollLegError("quote_not_found", `payroll quote ${leg.quoteId} does not exist`);
+      }
+      const inserted = await client.query(
+        `insert into payroll_legs (id, run_id, chunk, payee_id, quote_id, account)
+         values ($1, $2, $3, $4, $5, $6) on conflict do nothing returning *`,
+        [newId("pl"), input.runId.toString(), input.chunk, leg.payeeId, leg.quoteId, input.account],
+      );
+      if (inserted.rows[0]) {
+        out.push(toLeg(inserted.rows[0] as Row));
+        continue;
+      }
+      const existing = await legOf(client, input.runId, leg.payeeId);
+      if (existing && existing.quoteId === leg.quoteId && existing.account === input.account && existing.chunk === input.chunk) {
+        out.push(existing);
+        continue;
+      }
+      if (existing) throw new PayrollLegError("leg_conflict", `payee ${leg.payeeId} in run ${input.runId} is already registered with another quote`);
+      throw new PayrollLegError("quote_used", `quote ${leg.quoteId} already belongs to another payroll leg`);
+    }
+    return out;
+  });
+}
+
+async function legOf(q: Queryable, runId: bigint, payeeId: number): Promise<PayrollLegRow | null> {
+  const { rows } = await q.query("select * from payroll_legs where run_id = $1 and payee_id = $2", [runId.toString(), payeeId]);
+  return rows[0] ? toLeg(rows[0] as Row) : null;
+}
+
+export async function legsOfRun(q: Queryable, account: string, runId: bigint): Promise<PayrollLegRow[]> {
+  const { rows } = await q.query("select * from payroll_legs where account = $1 and run_id = $2 order by chunk, payee_id", [account, runId.toString()]);
+  return rows.map((r) => toLeg(r as Row));
+}
+
+export async function legsIn(q: Queryable, status: PayrollLegStatus, limit = 20): Promise<PayrollLegRow[]> {
+  const { rows } = await q.query("select * from payroll_legs where status = $1 order by updated_at limit $2", [status, limit]);
+  return rows.map((r) => toLeg(r as Row));
+}
+
+export interface LegChanges {
+  usdcWallet?: string;
+  receiptLedger?: number;
+  bankProvider?: string;
+  bankTransferId?: string | null;
+  bankStatus?: string;
+  bankReference?: string;
+  refundTx?: string;
+  failure?: string;
+}
+
+const LEG_COLUMN: Record<keyof LegChanges, string> = {
+  usdcWallet: "usdc_wallet",
+  receiptLedger: "receipt_ledger",
+  bankProvider: "bank_provider",
+  bankTransferId: "bank_transfer_id",
+  bankStatus: "bank_status",
+  bankReference: "bank_reference",
+  refundTx: "refund_tx",
+  failure: "failure",
+};
+
+/** Compare-and-set, as for payouts: only succeeds while the leg is still in `from`. */
+export async function transitionLeg(q: Queryable, id: string, from: PayrollLegStatus, to: PayrollLegStatus, changes: LegChanges = {}): Promise<PayrollLegRow> {
+  if (!LEG_TRANSITIONS[from].includes(to)) throw new Error(`payroll leg ${id}: ${from} -> ${to} is not allowed`);
+  const sets = ["status = $3", "updated_at = now()"];
+  const values: unknown[] = [id, from, to];
+  for (const [key, value] of Object.entries(changes) as [keyof LegChanges, unknown][]) {
+    if (value === undefined) continue;
+    values.push(value);
+    sets.push(`${LEG_COLUMN[key]} = $${values.length}`);
+  }
+  const { rows } = await q.query(`update payroll_legs set ${sets.join(", ")} where id = $1 and status = $2 returning *`, values);
+  if (!rows[0]) throw new Error(`payroll leg ${id} is no longer ${from}`);
+  return toLeg(rows[0] as Row);
+}
+
+async function setBankStatus(q: Queryable, id: string, status: PayrollLegStatus, bankStatus: string): Promise<void> {
+  await q.query("update payroll_legs set bank_status = $3, updated_at = now() where id = $1 and status = $2", [id, status, bankStatus]);
+}
+
+/** A payroll receipt as the contract stores it, decoded. */
+export interface PayrollReceipt {
+  readonly usdcWallet: string | null;
+  readonly bankRef: Buffer | null;
+  readonly nairaLegUsdc: bigint;
+  readonly ngnOut: bigint;
+  readonly quoteId: string;
+  readonly status: number;
+  readonly ledger: number;
+}
+
+export function decodePayrollReceipt(value: xdr.ScVal): PayrollReceipt {
+  const r = scValToNative(value) as Record<string, unknown>;
+  const bankRefValue = r["bank_ref"];
+  return {
+    usdcWallet: typeof r["usdc_wallet"] === "string" ? r["usdc_wallet"] : null,
+    bankRef: Buffer.isBuffer(bankRefValue) ? bankRefValue : bankRefValue instanceof Uint8Array ? Buffer.from(bankRefValue) : null,
+    nairaLegUsdc: BigInt(r["naira_leg_usdc"] as bigint),
+    ngnOut: BigInt(r["ngn_out"] as bigint),
+    quoteId: String(r["quote_id"]),
+    status: Number(r["status"]),
+    ledger: Number(r["ledger"]),
+  };
+}
+
+/** What a receipt must say before the anchor pays the bank. Returns the problems, empty when it matches. */
+export function receiptProblems(receipt: PayrollReceipt, quote: QuoteRow, closedAt: Date, graceMs: number): string[] {
+  const problems: string[] = [];
+  if (receipt.quoteId !== quote.id) problems.push(`receipt names quote ${receipt.quoteId}`);
+  if (receipt.nairaLegUsdc !== quote.payUsdc) problems.push(`receipt naira leg is ${receipt.nairaLegUsdc}, quote sold ${quote.payUsdc}`);
+  if (receipt.ngnOut !== quote.amountKobo) problems.push(`receipt promises ${receipt.ngnOut} kobo, quote was for ${quote.amountKobo}`);
+  if (!receipt.bankRef || !receipt.bankRef.equals(quote.bankRef)) problems.push("receipt bank_ref is not the quote's bank account");
+  if (!receipt.usdcWallet) problems.push("receipt has no USDC wallet to refund to");
+  // The API builds run_payroll to expire with its quotes, so a late receipt means someone else built the call.
+  if (closedAt.getTime() > quote.expiresAt.getTime() + graceMs) problems.push(`receipt landed at ${closedAt.toISOString()}, after the quote expired`);
+  return problems;
+}
+
+/** The chain operations the payroll settler needs. `Chain` provides them. */
+export interface PayrollChain {
+  once(subject: string, kind: string, prepare: () => Promise<Transaction>): Promise<string>;
+  prepareContractCall(signer: Keypair, contractId: string, method: string, args: xdr.ScVal[]): Promise<Transaction>;
+  preparePayment(signer: Keypair, destination: string, asset: Asset, amountUnits: bigint): Promise<Transaction>;
+  read(source: string, contractId: string, method: string, args: xdr.ScVal[]): Promise<xdr.ScVal | undefined>;
+  ledgerCloseTime(sequence: number): Promise<Date>;
+}
+
+export interface PayrollSettlerOptions {
+  readonly db: Db;
+  readonly chain: PayrollChain;
+  readonly rail: BankRail;
+  readonly contractId: string;
+  readonly settler: Keypair;
+  readonly anchor: Keypair;
+  readonly usdc: Asset;
+  readonly senderName: string;
+  /** How long after a quote expires a missing receipt means the run never landed. */
+  readonly abandonAfterMs?: number;
+  /** Slack allowed between a quote's expiry and the ledger that wrote its receipt. */
+  readonly receiptGraceMs?: number;
+  readonly now?: () => Date;
+  readonly log?: (message: string) => void;
+}
+
+const SENDING = "sending";
+const UNKNOWN = "unknown";
+
+export class PayrollSettler {
+  readonly #o: PayrollSettlerOptions;
+
+  constructor(options: PayrollSettlerOptions) {
+    this.#o = options;
+  }
+
+  async tick(): Promise<void> {
+    for (const leg of await legsIn(this.#o.db, "awaiting_receipt")) await this.#guard(leg, () => this.#checkReceipt(leg));
+    for (const leg of await legsIn(this.#o.db, "settled")) await this.#guard(leg, () => this.#sendToBank(leg));
+    for (const leg of await legsIn(this.#o.db, "paying_bank")) await this.#guard(leg, () => this.#checkBank(leg));
+    for (const leg of await legsIn(this.#o.db, "refunding")) await this.#guard(leg, () => this.#refund(leg));
+  }
+
+  async #guard(leg: PayrollLegRow, step: () => Promise<void>): Promise<void> {
+    try {
+      await step();
+    } catch (error) {
+      const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+      const transient = error instanceof ChainBusy || (error instanceof BankRailError && error.retryable);
+      this.#o.log?.(`payroll ${leg.id} (${leg.status}): ${transient ? "will retry" : "needs support"}: ${message}`);
+      if (transient) return;
+      await transitionLeg(this.#o.db, leg.id, leg.status, "needs_support", { failure: message }).catch(() => undefined);
+    }
+  }
+
+  async #quote(leg: PayrollLegRow): Promise<QuoteRow> {
+    const quote = await getQuote(this.#o.db, leg.quoteId);
+    if (!quote) throw new Error(`payroll leg ${leg.id} has no quote`);
+    return quote;
+  }
+
+  #source(leg: PayrollLegRow): xdr.ScVal {
+    return payrollSource(leg.runId, leg.payeeId);
+  }
+
+  async #receipt(leg: PayrollLegRow): Promise<PayrollReceipt | null> {
+    try {
+      const value = await this.#o.chain.read(this.#o.settler.publicKey(), this.#o.contractId, "receipt", [this.#source(leg)]);
+      if (!value) throw new Error("receipt read returned nothing");
+      return decodePayrollReceipt(value);
+    } catch (error) {
+      if (error instanceof SimulationRefused && registryErrorCode(error.message) === RegistryError.ReceiptNotFound) return null;
+      throw error;
+    }
+  }
+
+  /** awaiting_receipt -> settled once the receipt on-chain matches the quote. */
+  async #checkReceipt(leg: PayrollLegRow): Promise<void> {
+    const quote = await this.#quote(leg);
+    const receipt = await this.#receipt(leg);
+    const now = this.#o.now?.() ?? new Date();
+    if (!receipt) {
+      if (now.getTime() > quote.expiresAt.getTime() + (this.#o.abandonAfterMs ?? 15 * 60_000)) {
+        await transitionLeg(this.#o.db, leg.id, "awaiting_receipt", "abandoned", { failure: "no receipt on-chain: the run never landed, so no money reached the anchor" });
+        this.#o.log?.(`payroll ${leg.id}: abandoned, no receipt`);
+      }
+      return;
+    }
+    if (receipt.status !== ReceiptStatus.Settled) {
+      throw new Error(`receipt is already ${receipt.status === ReceiptStatus.Paid ? "paid" : "refunded"}; check what happened before acting`);
+    }
+    const closedAt = await this.#o.chain.ledgerCloseTime(receipt.ledger);
+    const problems = receiptProblems(receipt, quote, closedAt, this.#o.receiptGraceMs ?? 60_000);
+    if (problems.length) throw new Error(`receipt does not match the quote: ${problems.join("; ")}`);
+    await transitionLeg(this.#o.db, leg.id, "awaiting_receipt", "settled", { usdcWallet: receipt.usdcWallet ?? "", receiptLedger: receipt.ledger });
+    this.#o.log?.(`payroll ${leg.id}: receipt matches quote ${quote.id}`);
+  }
+
+  /** settled -> paying_bank, status first so a crash mid-call never sends twice. */
+  async #sendToBank(leg: PayrollLegRow): Promise<void> {
+    const quote = await this.#quote(leg);
+    const sending = await transitionLeg(this.#o.db, leg.id, "settled", "paying_bank", { bankProvider: this.#o.rail.provider, bankStatus: SENDING });
+    let result: TransferResult;
+    try {
+      result = await this.#o.rail.sendTransfer({
+        reference: leg.id,
+        amountKobo: quote.amountKobo,
+        bankCode: quote.bankCode,
+        accountNumber: quote.accountNumber,
+        accountName: quote.accountName,
+        narration: `Payline payroll ${leg.runId.toString()}`.slice(0, 100),
+        senderName: this.#o.senderName,
+      });
+    } catch (error) {
+      if (error instanceof BankRailError && error.code !== "outcome_unknown") {
+        await transitionLeg(this.#o.db, leg.id, "paying_bank", "refunding", { bankStatus: error.code, failure: error.message });
+        this.#o.log?.(`payroll ${leg.id}: bank refused (${error.code}); refunding the payee's wallet`);
+        return;
+      }
+      await setBankStatus(this.#o.db, leg.id, "paying_bank", UNKNOWN);
+      throw error;
+    }
+    await this.#o.db.query("update payroll_legs set bank_transfer_id = $2, bank_status = $3, updated_at = now() where id = $1", [
+      leg.id,
+      result.providerId,
+      result.providerStatus,
+    ]);
+    await this.#onBankResult({ ...sending, bankTransferId: result.providerId, bankStatus: result.providerStatus }, result);
+  }
+
+  async #checkBank(leg: PayrollLegRow): Promise<void> {
+    const unsure = leg.bankStatus === SENDING || leg.bankStatus === UNKNOWN;
+    if (!this.#o.rail.canQueryStatus) {
+      if (unsure) throw new Error("the transfer call got no answer and this bank rail cannot check status; do not resend");
+      return;
+    }
+    await this.#onBankResult(leg, await this.#o.rail.getTransfer(leg.id));
+  }
+
+  async #onBankResult(leg: PayrollLegRow, result: TransferResult): Promise<void> {
+    if (result.amountKobo !== (await this.#quote(leg)).amountKobo) throw new Error(`provider reports ${result.amountKobo} kobo, quote was for a different amount`);
+    switch (result.state) {
+      case "pending":
+        if (result.providerStatus !== leg.bankStatus) await setBankStatus(this.#o.db, leg.id, "paying_bank", result.providerStatus);
+        return;
+      case "succeeded": {
+        const bankReference = result.providerId ?? leg.id;
+        await this.#o.chain.once(leg.id, "mark_bank_paid", () =>
+          this.#o.chain.prepareContractCall(this.#o.settler, this.#o.contractId, "mark_bank_paid", [this.#source(leg), scv.string(bankReference)]),
+        );
+        await transitionLeg(this.#o.db, leg.id, "paying_bank", "paid", { bankStatus: result.providerStatus, bankReference });
+        this.#o.log?.(`payroll ${leg.id}: paid, bank reference ${bankReference}`);
+        return;
+      }
+      case "failed":
+      case "refunded":
+        await transitionLeg(this.#o.db, leg.id, "paying_bank", "refunding", { bankStatus: result.providerStatus, failure: `bank transfer ${result.state}` });
+        this.#o.log?.(`payroll ${leg.id}: bank transfer ${result.state}; refunding the payee's wallet`);
+        return;
+    }
+  }
+
+  /**
+   * refunding -> refunded. The naira leg's USDC goes to the payee's own wallet
+   * from the receipt, never back to the employer. The fee already went to
+   * Payline inside run_payroll and is not part of the leg.
+   */
+  async #refund(leg: PayrollLegRow): Promise<void> {
+    const quote = await this.#quote(leg);
+    const to = leg.usdcWallet;
+    if (!to) throw new Error("no USDC wallet on record for this payee");
+    const refundTx = await this.#o.chain.once(leg.id, "refund", () => this.#preparePayTo(to, quote.payUsdc));
+    try {
+      await this.#o.chain.once(leg.id, "mark_refunded", () =>
+        this.#o.chain.prepareContractCall(this.#o.settler, this.#o.contractId, "mark_refunded", [this.#source(leg), scv.bytes(Buffer.from(refundTx, "hex"))]),
+      );
+    } catch (error) {
+      // Marked by an earlier transaction whose bookkeeping we lost.
+      if (!(error instanceof SimulationRefused && registryErrorCode(error.message) === RegistryError.ReceiptFinal)) throw error;
+    }
+    await transitionLeg(this.#o.db, leg.id, "refunding", "refunded", { refundTx });
+    this.#o.log?.(`payroll ${leg.id}: refunded ${to} in ${refundTx}`);
+  }
+
+  /** A G wallet takes a classic payment; a contract wallet (C...) takes a SAC transfer. */
+  #preparePayTo(to: string, amount: bigint): Promise<Transaction> {
+    if (StrKey.isValidContract(to)) {
+      const sac = this.#o.usdc.contractId(Networks.TESTNET);
+      return this.#o.chain.prepareContractCall(this.#o.anchor, sac, "transfer", [
+        Address.fromString(this.#o.anchor.publicKey()).toScVal(),
+        Address.fromString(to).toScVal(),
+        scv.i128(amount),
+      ]);
+    }
+    return this.#o.chain.preparePayment(this.#o.anchor, to, this.#o.usdc, amount);
+  }
+}

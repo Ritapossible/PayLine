@@ -1,6 +1,6 @@
 /**
  * The Payline API: sign-in (Privy or Stellar), organizations, API keys, banks,
- * quotes, payouts, x402 and webhooks. The HTTP side can run in many copies; one
+ * quotes, payouts, x402, webhooks and payroll. The HTTP side can run in many copies; one
  * worker at a time (Postgres advisory lock) reads open payouts from the anchor
  * and delivers webhooks.
  */
@@ -28,12 +28,17 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => 
 
 const lock = await runtime.db.connect();
 await lock.query("select pg_advisory_lock($1)", [LOCK_WORKER]);
-log("payout sync and webhook worker running");
+log("payout sync, payroll sync and webhook worker running");
 while (!controller.signal.aborted) {
   try {
     await runtime.payouts.syncDue();
   } catch (error) {
     log(`sync failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  try {
+    await runtime.payroll.syncDue();
+  } catch (error) {
+    log(`payroll sync failed: ${error instanceof Error ? error.message : String(error)}`);
   }
   try {
     await runtime.webhooks.deliverDue();

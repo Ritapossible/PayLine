@@ -83,6 +83,18 @@ A batch of payouts and USDC legs to registered payees, settled by one `run_payro
 
 A person or agent registered to an employer. The payee's owner sets the split and destinations with their own signature; the API can read them but never change them.
 
+## Payroll
+
+Payroll serves the one employer that the `payline_registry` contract was deployed for: the organization whose member signs in with the contract's treasury account (Stellar sign-in). Every payroll route needs a signed-in person, never an API key, because every change is signed by a person's own Stellar key.
+
+The API never signs. Each change comes back as a **prepared transaction**: `source` is the account that must sign, `xdr` the unsigned envelope, `max_time` when the network stops accepting it. Sign the `xdr` unchanged in a wallet and send it with `POST /v1/transactions/{id}/submit`. The API sends it only if its hash is exactly the one it prepared, so nobody can slip a different call through. Sending it again is safe. A transaction that fails on-chain comes back `failed` with an `error_code` (`destination_changed`, `payee_not_ready`, `already_paid`, `rejected`).
+
+1. **Invite.** The employer prepares `POST /v1/payees` and signs it with the admin account. The payee's id is on the transaction once it lands.
+2. **Accept.** The owner signs in with the owner account, registers their bank account (`POST /v1/bank-accounts`, name checked by the anchor), and prepares `POST /v1/payees/{id}/accept` with their split. Only the owner gets this transaction, and only the owner's signature makes it valid. A destination with no naira share needs no bank account.
+3. **Preview.** `POST /v1/payroll-runs` with gross amounts. Payline reads each destination from the contract, splits it, adds the 0.5% fee on top, gets a firm quote for each naira share, checks the treasury balance and prepares one `run_payroll` per 50 payees. A payee who has not accepted is refused (`payee_not_ready`), and so is a treasury that is short (`treasury_short`).
+4. **Sign and send.** Sign every chunk with the treasury and send them in order before `max_time`, which is 15 seconds before the first quote expires. A chunk is refused on-chain if a payee changed their destination since the preview; preview again.
+5. **Follow.** `GET /v1/payroll-runs/{id}`. Run status: `awaiting_signature`, `in_progress`, `settling`, `completed`, `partial`, `needs_support`, `failed` or `expired`. Leg status: USDC-only legs are `paid` once their chunk lands; naira legs go `settling`, `paying_bank`, `paid`, or `refunding` and `refunded` (the naira share returns to the payee's own wallet if the bank fails).
+
 ## Funding modes
 
 - **Balance mode.** The business has a treasury smart account. Creating an API key adds an Ed25519 signer to that account, limited by an on-chain spending-limit policy that the owner approves with their passkey (for example 500 USDC a day). Payline's server signs payouts with that key; the contract-level policy, not our code, stops it at the limit. Revoking the key removes the signer.
@@ -100,10 +112,13 @@ A person or agent registered to an employer. The payee's owner sets the split an
 | `GET /v1/payouts/{id}` | One payout, read fresh from the anchor until it is final |
 | `GET /v1/payouts?status=&cursor=&limit=` | Payouts of the organization, newest first; `next_cursor` for the next page (limit 1 to 100, default 25) |
 | `GET /v1/payouts.csv?from=&to=` | Export for accountants: whole UTC days, `to` inclusive, default the last 31 days, at most 366 days. Fields that a spreadsheet would read as a formula are prefixed with `'` |
-| `POST /v1/payroll-runs` | `{ run_id, lines: [{ payee_id, gross_usdc }] }` to a preview with quotes |
-| `POST /v1/payroll-runs/{id}/submit` | Signs and settles (balance mode) |
-| `GET /v1/payroll-runs/{id}` | Run status with every payout |
-| `GET /v1/payees`, `POST /v1/payees/invite` | Read payees, invite one (the payee accepts in the app) |
+| `GET /v1/payees`, `GET /v1/payees/{id}` | Payees read from the contract: all of them for the employer, only their own for anyone else (Payroll below) |
+| `POST /v1/payees` | `{ owner, kind, agent? }` to an invite for the admin to sign |
+| `POST /v1/payees/{id}/accept`, `PUT /v1/payees/{id}/destination` | `{ naira_bps, usdc_wallet, bank_ref? }` to a destination for the payee's owner to sign. Nobody else gets one |
+| `POST /v1/bank-accounts` | `{ bank_code, account_number }` to `{ bank_ref, bank_name, account_number, account_name }`: the account checked by the anchor, under its on-chain `bank_ref` |
+| `POST /v1/payroll-runs` | `{ lines: [{ payee_id, gross_usdc }] }` to a previewed run with firm quotes and one prepared `run_payroll` per 50 payees |
+| `GET /v1/payroll-runs`, `GET /v1/payroll-runs/{id}` | Runs with each leg's status, from Stellar and the anchor |
+| `GET /v1/transactions/{id}`, `POST /v1/transactions/{id}/submit` | A prepared transaction; send it signed (`{ envelope }`) |
 | `GET /v1/receipts/{id}` | A payout's rate receipt with its on-chain proof (`id` is the payout id; see Receipts below) |
 | `POST /v1/webhook-endpoints` | `{ url, events? }` to an endpoint and its signing secret, shown once (dashboard sign-in only) |
 | `GET /v1/webhook-endpoints`, `DELETE /v1/webhook-endpoints/{id}` | List endpoints; disable one (its pending deliveries are cancelled) |

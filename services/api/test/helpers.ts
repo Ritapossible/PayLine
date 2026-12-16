@@ -26,6 +26,8 @@ import { ExactStellarScheme } from "@x402/stellar/exact/server";
 import { X402Service } from "../src/x402.js";
 import { RateLimiter, type LimitGroup } from "../src/rate-limit.js";
 import { WebhookService } from "../src/webhooks.js";
+import { PayrollService } from "../src/payroll.js";
+import { FakeRegistry } from "./fake-registry.js";
 
 export const USDC_SAC = new Asset("USDC", USDC_ISSUER).contractId(Networks.TESTNET);
 
@@ -123,6 +125,10 @@ export interface Harness {
   readonly facilitator: FakeFacilitator;
   readonly webhooks: WebhookService;
   readonly receipts: FakeReceipts;
+  readonly registry: FakeRegistry;
+  readonly payroll: PayrollService;
+  /** Moves the payroll service's and the fake chain's clock forward. */
+  readonly clock: { offsetMs: number };
   /** Mints a Privy-style access token signed by the test key. */
   privyToken(user: string, overrides?: { audience?: string; issuer?: string; expiresIn?: string; key?: CryptoKey }): Promise<string>;
   stellarToken(who: Keypair): Promise<string>;
@@ -176,6 +182,17 @@ export async function harness(options: { privy?: boolean; limits?: Partial<Recor
   // Test receivers listen on 127.0.0.1, so private addresses are allowed here (and refused in their own test).
   const webhooks = new WebhookService({ db, secretKey: "w".repeat(32), allowPrivate: true, timeoutMs: 2_000 });
   const receipts = new FakeReceipts();
+  const clock = { offsetMs: 0 };
+  const now = () => new Date(Date.now() + clock.offsetMs);
+  const registry = new FakeRegistry();
+  registry.now = now;
+  const payroll = new PayrollService({
+    db,
+    registry,
+    anchor: client,
+    referenceRate: () => Promise.resolve({ rate: 13_970_317_000n, rateDate: "2026-12-14" }),
+    now,
+  });
   const app = buildServer({
     db,
     auth,
@@ -187,6 +204,7 @@ export async function harness(options: { privy?: boolean; limits?: Partial<Recor
     payouts: { banks: new Banks(rail), payouts, contractId: CONTRACT_ID, receipts },
     x402,
     webhooks,
+    payroll,
     // Tests share one app and one caller IP, so keyless limits are generous unless a test sets its own.
     ...(options.trustProxy ? { trustProxy: options.trustProxy } : {}),
     limiter: new RateLimiter({ limits: options.limits ?? { resolve: 10_000, price: 10_000, x402: 10_000, read: 10_000 } }),
@@ -201,6 +219,9 @@ export async function harness(options: { privy?: boolean; limits?: Partial<Recor
     facilitator,
     webhooks,
     receipts,
+    registry,
+    payroll,
+    clock,
     privyToken: (user, o = {}) =>
       new SignJWT({ sid: "session-1" })
         .setProtectedHeader({ alg: "ES256", kid: "test", typ: "JWT" })
@@ -230,5 +251,5 @@ export async function harness(options: { privy?: boolean; limits?: Partial<Recor
 export const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 
 export async function truncate(db: Db): Promise<void> {
-  await db.query("truncate webhook_deliveries, webhook_endpoints, events, payouts, quotes, agents, api_keys, identities, memberships, organizations, users, sep10_challenges cascade");
+  await db.query("truncate prepared_txs, payroll_legs, payroll_runs, bank_accounts, webhook_deliveries, webhook_endpoints, events, payouts, quotes, agents, api_keys, identities, memberships, organizations, users, sep10_challenges cascade");
 }

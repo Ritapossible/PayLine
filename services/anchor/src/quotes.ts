@@ -3,13 +3,16 @@ import type { Bank, BankRail } from "@payline/bank-rail";
 import { bankRef, type ReferenceRate } from "@payline/shared";
 import type { Db } from "./db/index.js";
 import { newId } from "@payline/shared";
-import { priceNairaPayout } from "./pricing.js";
-import { getPayoutByReference, getQuote, toPayout, toQuote, type PayoutRow, type QuoteRow } from "./store.js";
+import { priceNairaPayout, pricePayrollLeg, type Price } from "./pricing.js";
+import { getPayoutByReference, getQuote, toBankAccount, toPayout, toQuote, type BankAccountRow, type PayoutRow, type QuoteRow } from "./store.js";
 
 export class QuoteError extends Error {
   override readonly name = "QuoteError";
   constructor(
-    readonly code: "unknown_bank" | "quote_not_found" | "quote_expired" | "quote_used" | "reference_conflict" | "invalid_refund_address" | "invalid_reference",
+    readonly code:
+      | "unknown_bank"
+      | "unknown_bank_account"
+      | "quote_not_found" | "quote_expired" | "quote_used" | "reference_conflict" | "invalid_refund_address" | "invalid_reference",
     message: string,
   ) {
     super(message);
@@ -76,12 +79,74 @@ export class QuoteService {
       spreadBps: this.#o.spreadBps,
       feeBps: this.#o.feeBps,
     });
+    return this.#insertQuote("payout", price, reference, {
+      bankCode: input.bankCode,
+      bankName: bank.name,
+      accountNumber: input.accountNumber,
+      accountName: account.accountName,
+      bankRef: bankRef(this.#o.bankRefSecret, input.bankCode, input.accountNumber),
+    }, input.account ?? null);
+  }
+
+  /**
+   * Checks a bank account with the bank and stores it under its bank_ref, the
+   * only form in which it appears on-chain. Idempotent: the ref is fixed by the
+   * bank code and account number, so registering twice cannot point a ref at a
+   * different account. `account` (the SEP-10 caller) may then read it back and
+   * quote payroll legs against it.
+   */
+  async registerBankAccount(input: { bankCode: string; accountNumber: string; account: string }): Promise<BankAccountRow> {
+    const bank = await this.bank(input.bankCode);
+    const resolved = await this.#o.rail.resolveAccount(input.bankCode, input.accountNumber);
+    const ref = bankRef(this.#o.bankRefSecret, input.bankCode, input.accountNumber);
+    const { rows } = await this.#o.db.query(
+      `insert into bank_accounts (bank_ref, bank_code, bank_name, account_number, account_name)
+       values ($1, $2, $3, $4, $5)
+       on conflict (bank_ref) do update set bank_name = excluded.bank_name, account_name = excluded.account_name, checked_at = now()
+       returning *`,
+      [ref, input.bankCode, bank.name, input.accountNumber, resolved.accountName],
+    );
+    await this.#o.db.query("insert into bank_account_access (bank_ref, account) values ($1, $2) on conflict do nothing", [ref, input.account]);
+    return toBankAccount(rows[0] as Record<string, unknown>);
+  }
+
+  /** A registered bank account, if `account` registered it; anyone else gets nothing. */
+  async bankAccount(ref: Buffer, account: string): Promise<BankAccountRow | null> {
+    const { rows } = await this.#o.db.query(
+      `select b.* from bank_accounts b join bank_account_access a on a.bank_ref = b.bank_ref
+       where b.bank_ref = $1 and a.account = $2`,
+      [ref, account],
+    );
+    return rows[0] ? toBankAccount(rows[0] as Record<string, unknown>) : null;
+  }
+
+  /**
+   * A firm quote for one payroll naira leg: exactly `sellUsdc` for naira, to a
+   * bank account the caller registered. No fee (the contract charges it on the
+   * gross pay). The run_payroll leg must carry this quote's id and naira
+   * amount, or the anchor will not pay the bank.
+   */
+  async createPayrollQuote(input: { sellUsdc: bigint; bankRef: Buffer; account: string }): Promise<QuoteRow> {
+    const bankAccount = await this.bankAccount(input.bankRef, input.account);
+    if (!bankAccount) throw new QuoteError("unknown_bank_account", "this bank account has not been registered by this account; register it first");
+    const reference = await this.#o.referenceRate();
+    const price = pricePayrollLeg({ sellUsdc: input.sellUsdc, referenceRate: reference.rate, spreadBps: this.#o.spreadBps });
+    return this.#insertQuote("payroll", price, reference, bankAccount, input.account);
+  }
+
+  async #insertQuote(
+    kind: "payout" | "payroll",
+    price: Price,
+    reference: ReferenceRate,
+    bank: { bankCode: string; bankName: string; accountNumber: string; accountName: string; bankRef: Buffer },
+    account: string | null,
+  ): Promise<QuoteRow> {
     const now = this.#now();
     const { rows } = await this.#o.db.query(
       `insert into quotes (id, amount_kobo, pay_usdc, fee_usdc, total_usdc, offered_rate, executed_rate,
          reference_rate, reference_date, reference_sha256, gap_bps, spread_bps, fee_bps,
-         bank_code, bank_name, account_number, account_name, bank_ref, expires_at, created_at, account)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
+         bank_code, bank_name, account_number, account_name, bank_ref, expires_at, created_at, account, kind)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
        returning *`,
       [
         newId("qt", now.getTime()),
@@ -96,15 +161,16 @@ export class QuoteService {
         reference.sourceSha256,
         price.gapBps,
         this.#o.spreadBps,
-        this.#o.feeBps,
-        input.bankCode,
-        bank.name,
-        input.accountNumber,
-        account.accountName,
-        bankRef(this.#o.bankRefSecret, input.bankCode, input.accountNumber),
+        kind === "payroll" ? 0 : this.#o.feeBps,
+        bank.bankCode,
+        bank.bankName,
+        bank.accountNumber,
+        bank.accountName,
+        bank.bankRef,
         new Date(now.getTime() + this.#o.quoteTtlSeconds * 1000),
         now,
-        input.account ?? null,
+        account,
+        kind,
       ],
     );
     return toQuote(rows[0] as Record<string, unknown>);
@@ -128,7 +194,8 @@ export class QuoteService {
 
     const quote = await getQuote(this.#o.db, input.quoteId);
     // Another account's quote is reported as missing, never as someone else's.
-    if (!quote || quote.account !== account) throw new QuoteError("quote_not_found", `quote ${input.quoteId} does not exist`);
+    // A payroll quote carries no fee and is paid by run_payroll, never by a deposit.
+    if (!quote || quote.account !== account || quote.kind !== "payout") throw new QuoteError("quote_not_found", `quote ${input.quoteId} does not exist`);
     if (quote.expiresAt.getTime() <= this.#now().getTime()) throw new QuoteError("quote_expired", `quote ${quote.id} has expired`);
 
     const { rows: seq } = await this.#o.db.query<{ id: string }>("select nextval('payout_mux_id')::text as id");

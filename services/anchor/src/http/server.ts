@@ -1,10 +1,12 @@
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import { BankRailError } from "@payline/bank-rail";
-import { MoneyError, NGN_DECIMALS, USDC_DECIMALS, formatUnits, parseNgn } from "@payline/shared";
+import { MoneyError, NGN_DECIMALS, USDC_DECIMALS, formatUnits, maskAccount, parseNgn, parseUsdc } from "@payline/shared";
 import { priceNairaPayout, PricingError } from "../pricing.js";
 import { QuoteError, type QuoteService } from "../quotes.js";
 import { armPayout, disarmPayout, getPayout, nameTransaction, getQuote, type PayoutRow, type QuoteRow } from "../store.js";
 import type { Db } from "../db/index.js";
+import { PayrollLegError, legsOfRun, registerPayrollLegs, type PayrollLegRow } from "../payroll.js";
+import type { BankAccountRow } from "../store.js";
 import type { ReferenceRate } from "@payline/shared";
 import { Sep10Error, type Sep10 } from "@payline/stellar";
 import { assetIds, priceBody, quoteBody, ratio } from "./sep38.js";
@@ -38,6 +40,7 @@ class HttpError extends Error {
 
 const QUOTE_STATUS: Record<QuoteError["code"], number> = {
   unknown_bank: 400,
+  unknown_bank_account: 404,
   quote_not_found: 404,
   quote_expired: 409,
   quote_used: 409,
@@ -56,6 +59,9 @@ export function buildServer(o: ServerOptions): FastifyInstance {
     if (error instanceof HttpError) return reply.status(error.status).send({ error: error.message, code: error.code });
     if (error instanceof Sep10Error) return reply.status(401).send({ error: error.message, code: "unauthorized" });
     if (error instanceof QuoteError) return reply.status(QUOTE_STATUS[error.code]).send({ error: error.message, code: error.code });
+    if (error instanceof PayrollLegError) {
+      return reply.status(error.code === "quote_not_found" ? 404 : error.code === "invalid_leg" ? 400 : 409).send({ error: error.message, code: error.code });
+    }
     if (error instanceof PricingError || error instanceof MoneyError) return reply.status(400).send({ error: error.message, code: "invalid_amount" });
     if (error instanceof BankRailError) {
       if (error.code === "invalid_request" || error.code === "rejected") return reply.status(400).send({ error: error.message, code: "bank_rejected" });
@@ -299,6 +305,97 @@ export function buildServer(o: ServerOptions): FastifyInstance {
     return payoutBody(now, await ownQuote(now.quoteId, account));
   });
 
+  // Payroll (Payline). Bank accounts appear on-chain only as bank_ref, an HMAC this anchor computes.
+  app.post<{ Body: { bank_code: string; account_number: string } }>(
+    "/bank-accounts",
+    {
+      schema: {
+        body: {
+          type: "object",
+          required: ["bank_code", "account_number"],
+          additionalProperties: false,
+          properties: { bank_code: { type: "string", pattern: "^[0-9]{3,6}$" }, account_number: { type: "string", pattern: "^[0-9]{10}$" } },
+        },
+      },
+    },
+    async (request) => {
+      const account = await authed(request);
+      return bankAccountBody(await o.quotes.registerBankAccount({ bankCode: request.body.bank_code, accountNumber: request.body.account_number, account }));
+    },
+  );
+
+  app.get<{ Params: { ref: string } }>("/bank-accounts/:ref", async (request) => {
+    const account = await authed(request);
+    const found = await o.quotes.bankAccount(bankRefParam(request.params.ref), account);
+    if (!found) throw new HttpError(404, "unknown_bank_account", "bank account not found");
+    return bankAccountBody(found);
+  });
+
+  app.post<{ Body: { sell_asset: string; sell_amount: string; bank_ref: string } }>(
+    "/payroll/quotes",
+    {
+      schema: {
+        body: {
+          type: "object",
+          required: ["sell_asset", "sell_amount", "bank_ref"],
+          additionalProperties: false,
+          properties: { sell_asset: { type: "string" }, sell_amount: { type: "string", maxLength: 40 }, bank_ref: { type: "string", pattern: "^[0-9a-f]{64}$" } },
+        },
+      },
+    },
+    async (request, reply) => {
+      const account = await authed(request);
+      if (request.body.sell_asset !== ids.usdc) throw new HttpError(400, "unsupported_pair", `this anchor sells ${ids.ngn} for ${ids.usdc}`);
+      const quote = await o.quotes.createPayrollQuote({ sellUsdc: parseUsdc(request.body.sell_amount), bankRef: bankRefParam(request.body.bank_ref), account });
+      return reply.status(201).send(payrollQuoteBody(quote, ids));
+    },
+  );
+
+  app.post<{ Body: { run_id: string; chunk: number; legs: { payee_id: number; quote_id: string }[] } }>(
+    "/payroll/legs",
+    {
+      schema: {
+        body: {
+          type: "object",
+          required: ["run_id", "chunk", "legs"],
+          additionalProperties: false,
+          properties: {
+            run_id: { type: "string", pattern: "^[0-9]{1,20}$" },
+            chunk: { type: "integer", minimum: 0 },
+            legs: {
+              type: "array",
+              minItems: 1,
+              maxItems: 50,
+              items: {
+                type: "object",
+                required: ["payee_id", "quote_id"],
+                additionalProperties: false,
+                properties: { payee_id: { type: "integer", minimum: 1 }, quote_id: { type: "string", maxLength: 64 } },
+              },
+            },
+          },
+        },
+      },
+    },
+    async (request) => {
+      const account = await authed(request);
+      const b = request.body;
+      const legs = await registerPayrollLegs(o.db, {
+        runId: BigInt(b.run_id),
+        chunk: b.chunk,
+        account,
+        legs: b.legs.map((l) => ({ payeeId: l.payee_id, quoteId: l.quote_id })),
+      });
+      return { legs: legs.map(legBody) };
+    },
+  );
+
+  app.get<{ Params: { runId: string } }>("/payroll/runs/:runId", async (request) => {
+    const account = await authed(request);
+    if (!/^[0-9]{1,20}$/.test(request.params.runId)) throw new HttpError(400, "invalid_request", "run id must be digits");
+    return { run_id: request.params.runId, legs: (await legsOfRun(o.db, account, BigInt(request.params.runId))).map(legBody) };
+  });
+
   async function ownPayout(id: string, account: string): Promise<PayoutRow> {
     const payout = await getPayout(o.db, id);
     if (!payout || payout.account !== account) throw new HttpError(404, "payout_not_found", "payout not found");
@@ -361,5 +458,63 @@ export function payoutBody(payout: PayoutRow, quote: QuoteRow) {
     failure: payout.failure,
     created_at: payout.createdAt.toISOString(),
     updated_at: payout.updatedAt.toISOString(),
+  };
+}
+
+function bankRefParam(hex: string): Buffer {
+  if (!/^[0-9a-f]{64}$/.test(hex)) throw new HttpError(400, "invalid_request", "bank_ref must be 64 lowercase hex characters");
+  return Buffer.from(hex, "hex");
+}
+
+export function bankAccountBody(b: BankAccountRow) {
+  return {
+    bank_ref: b.bankRef.toString("hex"),
+    bank_code: b.bankCode,
+    bank_name: b.bankName,
+    account_number: maskAccount(b.accountNumber),
+    account_name: b.accountName,
+    checked_at: b.checkedAt.toISOString(),
+  };
+}
+
+/** A payroll quote: an exact USDC naira leg sold for naira. No fee: the contract charges it on gross pay. */
+export function payrollQuoteBody(quote: QuoteRow, ids: { usdc: string; ngn: string }) {
+  return {
+    id: quote.id,
+    kind: quote.kind,
+    expires_at: quote.expiresAt.toISOString(),
+    sell_asset: ids.usdc,
+    sell_amount: formatUnits(quote.payUsdc, USDC_DECIMALS, USDC_DECIMALS),
+    buy_asset: ids.ngn,
+    buy_amount: formatUnits(quote.amountKobo, NGN_DECIMALS, NGN_DECIMALS),
+    bank_ref: quote.bankRef.toString("hex"),
+    payline_bank: { code: quote.bankCode, name: quote.bankName, account_number: maskAccount(quote.accountNumber), account_name: quote.accountName },
+    payline_rates: {
+      executed_rate: formatUnits(quote.executedRate, 7, 7),
+      reference_rate: formatUnits(quote.referenceRate, 7, 7),
+      reference_date: quote.referenceDate,
+      reference_source: "https://www.cbn.gov.ng/api/GetAllExchangeRates",
+      reference_sha256: quote.referenceSha256,
+      gap_bps: quote.gapBps,
+      spread_bps: quote.spreadBps,
+    },
+  };
+}
+
+export function legBody(leg: PayrollLegRow) {
+  return {
+    id: leg.id,
+    run_id: leg.runId.toString(),
+    chunk: leg.chunk,
+    payee_id: leg.payeeId,
+    quote_id: leg.quoteId,
+    status: leg.status,
+    usdc_wallet: leg.usdcWallet,
+    receipt_ledger: leg.receiptLedger,
+    bank: { provider: leg.bankProvider, status: leg.bankStatus, transfer_id: leg.bankTransferId, reference: leg.bankReference },
+    refund_tx: leg.refundTx,
+    failure: leg.failure,
+    created_at: leg.createdAt.toISOString(),
+    updated_at: leg.updatedAt.toISOString(),
   };
 }

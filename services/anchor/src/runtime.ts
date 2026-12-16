@@ -7,6 +7,7 @@ import type { AnchorConfig } from "./config.js";
 import { createDb, type Db } from "./db/index.js";
 import { QuoteService } from "./quotes.js";
 import { Settler } from "./settler.js";
+import { PayrollSettler } from "./payroll.js";
 import { buildServer } from "./http/server.js";
 import { Sep10 } from "@payline/stellar";
 import { claimChallenge } from "./http/challenges.js";
@@ -22,6 +23,7 @@ export interface Runtime {
   readonly feesAccount: string;
   readonly quotes: QuoteService;
   readonly settler: Settler;
+  readonly payroll: PayrollSettler;
   readonly referenceRate: () => Promise<ReferenceRate>;
   /** Builds the HTTP server (SEP-10, SEP-38, payouts). Not listening until the caller says so. */
   readonly http: (logger?: boolean) => FastifyInstance;
@@ -79,6 +81,17 @@ export async function createRuntime(config: AnchorConfig, log: (message: string)
     senderName: "Payline",
     log,
   });
+  const payroll = new PayrollSettler({
+    db,
+    chain,
+    rail,
+    contractId: config.contractId,
+    settler: config.settler,
+    anchor: config.anchor,
+    usdc,
+    senderName: "Payline",
+    log,
+  });
   const horizon = new Horizon.Server(HORIZON_URL);
   const sep10 = new Sep10({
     claim: claimChallenge(db),
@@ -115,6 +128,7 @@ export async function createRuntime(config: AnchorConfig, log: (message: string)
     feesAccount: registry.fee_to,
     quotes,
     settler,
+    payroll,
     referenceRate: rates,
     http,
   };

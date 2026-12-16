@@ -5,6 +5,8 @@ import type { Authenticator } from "./auth.js";
 import type { Db } from "./db.js";
 import { ApiError } from "./errors.js";
 import { createKey, listKeys, revokeKey, type ApiKey } from "./keys.js";
+import { registerPayrollRoutes } from "./routes-payroll.js";
+import type { PayrollService } from "./payroll.js";
 import { registerPayoutRoutes, type PayoutRoutesOptions } from "./routes-payouts.js";
 import { registerPublicRoutes } from "./routes-public.js";
 import { registerX402Routes } from "./routes-x402.js";
@@ -28,6 +30,8 @@ export interface ServerOptions {
   readonly payouts?: Omit<PayoutRoutesOptions, "auth">;
   /** The x402 endpoint for agents; needs `payouts`. */
   readonly x402?: X402Service;
+  /** Payees, bank accounts and payroll runs; their routes are left out when absent. */
+  readonly payroll?: PayrollService;
   /** Signed webhooks; their routes are left out when absent. */
   readonly webhooks?: WebhookService;
   /** Counts keyless requests per caller; one per process unless a test passes its own. */
@@ -89,7 +93,7 @@ export function buildServer(o: ServerOptions): FastifyInstance {
         .header("access-control-expose-headers", "payment-required, payment-response");
       if (request.method === "OPTIONS") {
         return reply
-          .header("access-control-allow-methods", "GET, POST, PATCH, DELETE")
+          .header("access-control-allow-methods", "GET, POST, PUT, PATCH, DELETE")
           .header("access-control-allow-headers", "authorization, content-type, idempotency-key, payment-signature, x-payment")
           .header("access-control-max-age", "600")
           .status(204)
@@ -189,6 +193,7 @@ export function buildServer(o: ServerOptions): FastifyInstance {
     registerPayoutRoutes(app, { ...o.payouts, auth: o.auth });
     registerPublicRoutes(app, { banks: o.payouts.banks, payouts: o.payouts.payouts, limiter });
   }
+  if (o.payroll) registerPayrollRoutes(app, { auth: o.auth, payroll: o.payroll });
   if (o.webhooks) registerWebhookRoutes(app, { auth: o.auth, webhooks: o.webhooks });
   if (o.payouts && o.x402) registerX402Routes(app, { x402: o.x402, payouts: o.payouts.payouts, contractId: o.payouts.contractId, receipts: o.payouts.receipts, limiter });
 

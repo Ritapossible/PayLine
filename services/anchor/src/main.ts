@@ -22,7 +22,7 @@ if (applied.length) log(`applied migrations: ${applied.join(", ")}`);
 
 const app = runtime.http(true);
 await app.listen({ port: config.port, host: "0.0.0.0" });
-log(`HTTP on ${config.baseUrl} (SEP-10 /auth, SEP-38 /sep38, /payouts)`);
+log(`HTTP on ${config.baseUrl} (SEP-10 /auth, SEP-38 /sep38, /payouts, /bank-accounts, /payroll)`);
 
 const lock = await runtime.db.connect();
 log("waiting for the worker lock");
@@ -36,6 +36,7 @@ while (!controller.signal.aborted) {
   try {
     await pollDeposits({ db: runtime.db, horizon: runtime.horizon, anchorAccount: config.anchor.publicKey(), usdcIssuer: config.usdcIssuer, log });
     await runtime.settler.tick();
+    await runtime.payroll.tick();
   } catch (error) {
     log(`tick failed: ${error instanceof Error ? error.message : String(error)}`);
   }

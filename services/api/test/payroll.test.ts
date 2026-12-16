@@ -1,0 +1,337 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { Keypair } from "@stellar/stellar-sdk";
+import { nairaForUsdc } from "@payline/shared";
+import { failureCode, runStatus } from "../src/payroll.js";
+import { PAYROLL_RATE } from "./fake-anchor.js";
+import { sign } from "./fake-registry.js";
+import { bearer, harness, truncate, url, type Harness } from "./helpers.js";
+
+interface TxBody {
+  id: string;
+  kind: string;
+  status: string;
+  source: string;
+  hash: string;
+  xdr: string;
+  network_passphrase: string;
+  max_time: string;
+  error_code: string | null;
+  payee_id: number | null;
+  url: string | null;
+}
+interface LegBody {
+  payee_id: number;
+  chunk: number;
+  status: string;
+  naira_bps: number;
+  gross_usdc: string;
+  naira_leg_usdc: string;
+  usdc_leg_usdc: string;
+  fee_usdc: string;
+  amount_ngn: string;
+  quote_id: string | null;
+  bank: { account_number: string; account_name: string } | null;
+  bank_reference: string | null;
+}
+interface RunBody {
+  id: string;
+  run_id: string;
+  status: string;
+  reference_rate: string;
+  reference_date: string;
+  totals: { gross_usdc: string; fee_usdc: string; total_usdc: string; naira_leg_usdc: string; usdc_leg_usdc: string; amount_ngn: string };
+  legs: LegBody[];
+  transactions: TxBody[];
+  settlement: string;
+}
+interface PayeeBody {
+  id: number;
+  owner: string;
+  status: string;
+  destination: { naira_bps: number; usdc_wallet: string; bank_ref: string; bank: { account_name: string } | null } | null;
+}
+
+const USDC = 10_000_000n;
+
+describe.skipIf(!url)("payroll: payees, bank accounts, runs", () => {
+  let h: Harness;
+  let employer: string;
+  let owner: Keypair;
+  let ownerToken: string;
+  beforeAll(async () => {
+    h = await harness();
+  });
+  afterAll(() => h.close());
+  beforeEach(async () => {
+    await truncate(h.db);
+    h.anchor.reset();
+    h.registry.reset();
+    h.clock.offsetMs = 0;
+    employer = await h.stellarToken(h.registry.treasury);
+    owner = Keypair.random();
+    ownerToken = await h.stellarToken(owner);
+  });
+
+  const call = async <T>(method: "GET" | "POST" | "PUT", path: string, token: string, payload?: object) => {
+    const res = await h.app.inject({ method, url: path, headers: bearer(token), ...(payload === undefined ? {} : { payload }) });
+    return { status: res.statusCode, body: res.json<T & { code?: string; message?: string }>() };
+  };
+  const submit = (t: TxBody, token: string, who: Keypair) => call<TxBody>("POST", `/v1/transactions/${t.id}/submit`, token, { envelope: sign(t.xdr, who) });
+
+  /** Owner registers their bank account and accepts with this split. Returns the payee id. */
+  async function onboard(who: Keypair, token: string, nairaBps: number, accountNumber = "0123456789"): Promise<{ id: number; bankRef: string }> {
+    const invite = await call<TxBody>("POST", "/v1/payees", employer, { owner: who.publicKey(), kind: "human" });
+    expect(invite.status).toBe(201);
+    const landed = await submit(invite.body, employer, h.registry.treasury);
+    expect(landed.body, JSON.stringify(landed.body)).toMatchObject({ status: "succeeded" });
+    const id = landed.body.payee_id as number;
+    const bank = await call<{ bank_ref: string }>("POST", "/v1/bank-accounts", token, { bank_code: "058", account_number: accountNumber });
+    expect(bank.status).toBe(201);
+    const accept = await call<TxBody>("POST", `/v1/payees/${id}/accept`, token, { naira_bps: nairaBps, usdc_wallet: who.publicKey(), bank_ref: bank.body.bank_ref });
+    expect(accept.status).toBe(201);
+    expect((await submit(accept.body, token, who)).body.status).toBe("succeeded");
+    return { id, bankRef: bank.body.bank_ref };
+  }
+
+  it("serves payroll only to the organization that signs in with the treasury", async () => {
+    const stranger = await h.privyToken("did:privy:stranger");
+    expect((await call("GET", "/v1/payroll-runs", stranger)).status).toBe(403);
+    expect((await call("POST", "/v1/payees", stranger, { owner: owner.publicKey(), kind: "human" })).body.code).toBe("forbidden");
+    expect((await call("POST", "/v1/payroll-runs", ownerToken, { lines: [{ payee_id: 1, gross_usdc: "1" }] })).status).toBe(403);
+    // API keys never reach payroll: each step is signed by a person.
+    const key = await h.app.inject({ method: "POST", url: "/v1/api-keys", headers: bearer(employer), payload: { name: "server" } });
+    expect((await call("GET", "/v1/payroll-runs", key.json<{ secret: string }>().secret)).status).toBe(403);
+  });
+
+  it("invites a payee; only the owner can choose where the pay goes", async () => {
+    const invite = await call<TxBody>("POST", "/v1/payees", employer, { owner: owner.publicKey(), kind: "human" });
+    expect(invite.body).toMatchObject({ kind: "invite_payee", status: "prepared", source: h.registry.treasury.publicKey(), network_passphrase: "Test SDF Network ; September 2015" });
+    // A signature from anyone but the admin does not land.
+    expect((await submit(invite.body, employer, Keypair.random())).body).toMatchObject({ status: "failed", error_code: "rejected" });
+
+    const again = await call<TxBody>("POST", "/v1/payees", employer, { owner: owner.publicKey(), kind: "human" });
+    const landed = await submit(again.body, employer, h.registry.treasury);
+    expect(landed.body).toMatchObject({ status: "succeeded", payee_id: 1 });
+    expect(landed.body.url).toContain("stellar.expert/explorer/testnet/tx/");
+    expect((await call<PayeeBody>("GET", "/v1/payees/1", employer)).body).toMatchObject({ id: 1, status: "invited", destination: null });
+
+    const bank = await call<{ bank_ref: string; account_number: string; account_name: string }>("POST", "/v1/bank-accounts", ownerToken, {
+      bank_code: "058",
+      account_number: "0123456789",
+    });
+    expect(bank.body).toMatchObject({ account_number: "******6789", account_name: "ADA OKAFOR" });
+    expect(bank.body.bank_ref).toMatch(/^[0-9a-f]{64}$/);
+    expect((await call("POST", "/v1/bank-accounts", ownerToken, { bank_code: "058", account_number: "9999999999" })).body.code).toBe("account_not_found");
+
+    const destination = { naira_bps: 6000, usdc_wallet: owner.publicKey(), bank_ref: bank.body.bank_ref };
+    // The employer cannot redirect anyone's pay, and neither can another signed-in person.
+    expect((await call("POST", "/v1/payees/1/accept", employer, destination)).body.code).toBe("forbidden");
+    expect((await call("PUT", "/v1/payees/1/destination", employer, destination)).body.code).toBe("forbidden");
+    expect((await call("POST", "/v1/payees/1/accept", ownerToken, { ...destination, bank_ref: "ab".repeat(32) })).body.code).toBe("bank_account_unknown");
+    expect((await call("POST", "/v1/payees/1/accept", ownerToken, { naira_bps: 6000, usdc_wallet: owner.publicKey() })).body.code).toBe("invalid_request");
+
+    const accept = await call<TxBody>("POST", "/v1/payees/1/accept", ownerToken, destination);
+    expect(accept.body).toMatchObject({ kind: "accept_invite", source: owner.publicKey() });
+    // The employer cannot see or send a transaction prepared for the owner.
+    expect((await call("GET", `/v1/transactions/${accept.body.id}`, employer)).status).toBe(404);
+    expect((await submit(accept.body, ownerToken, owner)).body.status).toBe("succeeded");
+
+    const list = await call<{ data: PayeeBody[] }>("GET", "/v1/payees", employer);
+    expect(list.body.data).toHaveLength(1);
+    expect(list.body.data[0]).toMatchObject({ id: 1, status: "active", destination: { naira_bps: 6000, bank: { account_name: "ADA OKAFOR" } } });
+    // The owner sees their own payee; someone else sees none.
+    expect((await call<{ data: PayeeBody[] }>("GET", "/v1/payees", ownerToken)).body.data.map((p) => p.id)).toEqual([1]);
+    const other = await h.stellarToken(Keypair.random());
+    expect((await call<{ data: PayeeBody[] }>("GET", "/v1/payees", other)).body.data).toEqual([]);
+    expect((await call("GET", "/v1/payees/1", other)).status).toBe(404);
+
+    // Accepting twice is refused; changing goes through PUT.
+    expect((await call("POST", "/v1/payees/1/accept", ownerToken, destination)).body.code).toBe("invalid_request");
+    const change = await call<TxBody>("PUT", "/v1/payees/1/destination", ownerToken, { naira_bps: 0, usdc_wallet: owner.publicKey() });
+    expect(change.body.kind).toBe("set_destination");
+    expect((await submit(change.body, ownerToken, owner)).body.status).toBe("succeeded");
+    expect((await call<PayeeBody>("GET", "/v1/payees/1", ownerToken)).body.destination).toMatchObject({ naira_bps: 0, bank_ref: "0".repeat(64), bank: null });
+  });
+
+  it("previews a run, pays it in one signed call, and follows the naira leg to the bank", async () => {
+    const ada = await onboard(owner, ownerToken, 6000);
+    const bayo = Keypair.random();
+    const bayoId = h.registry.seedPayee(bayo.publicKey(), { nairaBps: 0, usdcWallet: bayo.publicKey(), bankRef: "0".repeat(64) });
+    h.registry.balances.set(h.registry.treasury.publicKey(), 1_000n * USDC);
+
+    const preview = await call<RunBody>("POST", "/v1/payroll-runs", employer, {
+      lines: [
+        { payee_id: ada.id, gross_usdc: "100" },
+        { payee_id: bayoId, gross_usdc: "50" },
+      ],
+    });
+    expect(preview.status).toBe(201);
+    const run = preview.body;
+    const kobo = nairaForUsdc(60n * USDC, PAYROLL_RATE);
+    expect(run).toMatchObject({
+      status: "awaiting_signature",
+      reference_rate: "1397.0317000",
+      reference_date: "2026-12-14",
+      settlement: "Live Stellar Testnet settlement · sandbox bank payout",
+      // The fee is its own line on top of gross: ceil(0.5% of each leg).
+      totals: { gross_usdc: "150.0000000", fee_usdc: "0.7500000", total_usdc: "150.7500000", naira_leg_usdc: "60.0000000", usdc_leg_usdc: "90.0000000" },
+    });
+    expect(run.totals.amount_ngn).toBe((Number(kobo) / 100).toFixed(2));
+    expect(run.legs[0]).toMatchObject({ payee_id: ada.id, naira_leg_usdc: "60.0000000", usdc_leg_usdc: "40.0000000", fee_usdc: "0.5000000", bank: { account_name: "ADA OKAFOR" } });
+    expect(run.legs[0]?.quote_id).toMatch(/^pq_fake/);
+    expect(run.legs[1]).toMatchObject({ payee_id: bayoId, quote_id: null, naira_leg_usdc: "0.0000000", bank: null });
+    expect(run.transactions).toHaveLength(1);
+    const tx = run.transactions[0] as TxBody;
+    expect(tx).toMatchObject({ kind: "run_payroll", source: h.registry.treasury.publicKey() });
+    // Signed in time to land before the quote expires.
+    expect(new Date(tx.max_time).getTime()).toBeLessThan(h.anchor.payrollQuotes.values().next().value?.expires.getTime() ?? 0);
+
+    // Only the exact transaction that was prepared is sent.
+    const other = await call<TxBody>("PUT", `/v1/payees/${ada.id}/destination`, ownerToken, { naira_bps: 6000, usdc_wallet: owner.publicKey(), bank_ref: ada.bankRef });
+    expect((await call("POST", `/v1/transactions/${tx.id}/submit`, employer, { envelope: sign(other.body.xdr, owner) })).body.code).toBe("transaction_mismatch");
+    expect((await call("POST", `/v1/transactions/${tx.id}/submit`, employer, { envelope: tx.xdr })).body.code).toBe("invalid_request");
+
+    const landed = await submit(tx, employer, h.registry.treasury);
+    expect(landed.body.status).toBe("succeeded");
+    // Sending it again is harmless.
+    expect((await submit(tx, employer, h.registry.treasury)).body.status).toBe("succeeded");
+    expect(h.registry.submitted).toHaveLength(3);
+
+    // Money moved once: USDC legs to wallets, naira legs to the anchor, the fee to fee_to.
+    expect(h.registry.balances.get(h.registry.treasury.publicKey())).toBe(1_000n * USDC - 150n * USDC - 7_500_000n);
+    expect(h.registry.balances.get(owner.publicKey())).toBe(40n * USDC);
+    expect(h.registry.balances.get(bayo.publicKey())).toBe(50n * USDC);
+    expect(h.registry.balances.get(h.registry.anchorAccount)).toBe(60n * USDC);
+    expect(h.registry.balances.get(h.registry.feeTo)).toBe(7_500_000n);
+    expect(h.registry.receipts.get(`${run.run_id}:${ada.id}`)).toMatchObject({ status: "Settled", ngnOut: kobo });
+    expect(h.registry.receipts.get(`${run.run_id}:${bayoId}`)).toMatchObject({ status: "Paid" });
+
+    // The anchor was told which naira leg to pay.
+    expect(h.anchor.legs).toEqual([expect.objectContaining({ run_id: run.run_id, payee_id: ada.id, status: "awaiting_receipt" })]);
+    let after = (await call<RunBody>("GET", `/v1/payroll-runs/${run.id}`, employer)).body;
+    expect(after.status).toBe("settling");
+    expect(after.legs.map((l) => l.status)).toEqual(["settling", "paid"]);
+
+    h.anchor.moveLeg(BigInt(run.run_id), ada.id, { status: "paid", bank_reference: "NMB-1" });
+    after = (await call<RunBody>("GET", `/v1/payroll-runs/${run.id}`, employer)).body;
+    expect(after.status).toBe("completed");
+    expect(after.legs[0]).toMatchObject({ status: "paid", bank_reference: "NMB-1" });
+    expect((await call<{ data: RunBody[] }>("GET", "/v1/payroll-runs", employer)).body.data.map((r) => r.id)).toEqual([run.id]);
+  });
+
+  it("refuses a run the contract would refuse, before anything is signed", async () => {
+    const ada = await onboard(owner, ownerToken, 5000);
+    const invited = h.registry.seedPayee(Keypair.random().publicKey(), null);
+    const lines = (ids: number[]) => ({ lines: ids.map((payee_id) => ({ payee_id, gross_usdc: "10" })) });
+
+    expect((await call("POST", "/v1/payroll-runs", employer, lines([ada.id]))).body.code).toBe("treasury_short");
+    h.registry.balances.set(h.registry.treasury.publicKey(), 1_000n * USDC);
+    const notReady = await call("POST", "/v1/payroll-runs", employer, lines([ada.id, invited, 99]));
+    expect(notReady.body.code).toBe("payee_not_ready");
+    expect(notReady.body.message).toContain(`${invited} (invite not accepted)`);
+    expect(notReady.body.message).toContain("99 (no such payee)");
+    expect((await call("POST", "/v1/payroll-runs", employer, lines([ada.id, ada.id]))).body.code).toBe("invalid_request");
+    expect((await call("POST", "/v1/payroll-runs", employer, { lines: [{ payee_id: ada.id, gross_usdc: "0" }] })).body.code).toBe("invalid_amount");
+    // Under ₦100 for the naira share: the anchor will not quote it.
+    expect((await call("POST", "/v1/payroll-runs", employer, { lines: [{ payee_id: ada.id, gross_usdc: "0.1" }] })).body.code).toBe("invalid_amount");
+    // The reference rate must be the same for every leg of a run.
+    const bayo = Keypair.random();
+    const bayoId = (await onboard(bayo, await h.stellarToken(bayo), 5000, "0123456780")).id;
+    h.anchor.referenceDates = ["2026-12-14", "2026-12-15"];
+    expect((await call("POST", "/v1/payroll-runs", employer, lines([ada.id, bayoId]))).body.code).toBe("anchor_unavailable");
+    expect(h.registry.submitted).toHaveLength(4);
+  });
+
+  it("fails cleanly when an owner changes their destination after the preview", async () => {
+    const ada = await onboard(owner, ownerToken, 6000);
+    h.registry.balances.set(h.registry.treasury.publicKey(), 1_000n * USDC);
+    const run = (await call<RunBody>("POST", "/v1/payroll-runs", employer, { lines: [{ payee_id: ada.id, gross_usdc: "100" }] })).body;
+
+    const change = await call<TxBody>("PUT", `/v1/payees/${ada.id}/destination`, ownerToken, { naira_bps: 0, usdc_wallet: owner.publicKey() });
+    expect((await submit(change.body, ownerToken, owner)).body.status).toBe("succeeded");
+
+    const landed = await submit(run.transactions[0] as TxBody, employer, h.registry.treasury);
+    expect(landed.body).toMatchObject({ status: "failed", error_code: "destination_changed" });
+    const after = (await call<RunBody>("GET", `/v1/payroll-runs/${run.id}`, employer)).body;
+    expect(after.status).toBe("failed");
+    expect(after.legs[0]?.status).toBe("failed");
+    expect(h.registry.balances.get(h.registry.treasury.publicKey())).toBe(1_000n * USDC);
+    expect(h.anchor.legs).toEqual([]);
+  });
+
+  it("expires a run nobody signed in time", async () => {
+    const ada = await onboard(owner, ownerToken, 6000);
+    h.registry.balances.set(h.registry.treasury.publicKey(), 1_000n * USDC);
+    const run = (await call<RunBody>("POST", "/v1/payroll-runs", employer, { lines: [{ payee_id: ada.id, gross_usdc: "100" }] })).body;
+    h.clock.offsetMs = 10 * 60_000;
+    expect((await call<RunBody>("GET", `/v1/payroll-runs/${run.id}`, employer)).body.status).toBe("expired");
+    expect((await submit(run.transactions[0] as TxBody, employer, h.registry.treasury)).body.code).toBe("transaction_expired");
+  });
+
+  it("follows a slow transaction with the worker and hands the chunk to the anchor", async () => {
+    const ada = await onboard(owner, ownerToken, 6000);
+    h.registry.balances.set(h.registry.treasury.publicKey(), 1_000n * USDC);
+    const run = (await call<RunBody>("POST", "/v1/payroll-runs", employer, { lines: [{ payee_id: ada.id, gross_usdc: "100" }] })).body;
+
+    h.registry.slowNext = true;
+    expect((await submit(run.transactions[0] as TxBody, employer, h.registry.treasury)).body.status).toBe("pending");
+    expect((await call<RunBody>("GET", `/v1/payroll-runs/${run.id}`, employer)).body.status).toBe("in_progress");
+    expect(h.anchor.legs).toEqual([]);
+
+    // The anchor is down when the worker first sees it land; registration waits for the next tick.
+    h.anchor.failWith = { status: 503, code: "internal" };
+    await h.payroll.syncDue();
+    expect((await call<RunBody>("GET", `/v1/payroll-runs/${run.id}`, employer)).body.transactions[0]?.status).toBe("succeeded");
+    expect(h.anchor.legs).toEqual([]);
+    h.anchor.failWith = null;
+    await h.payroll.syncDue();
+    expect(h.anchor.legs).toHaveLength(1);
+    expect((await call<RunBody>("GET", `/v1/payroll-runs/${run.id}`, employer)).body.status).toBe("settling");
+  });
+
+  it("splits more than 50 payees into chunks of 50", async () => {
+    h.registry.balances.set(h.registry.treasury.publicKey(), 1_000_000n * USDC);
+    const ids = Array.from({ length: 51 }, () => {
+      const k = Keypair.random().publicKey();
+      return h.registry.seedPayee(k, { nairaBps: 0, usdcWallet: k, bankRef: "0".repeat(64) });
+    });
+    const run = (await call<RunBody>("POST", "/v1/payroll-runs", employer, { lines: ids.map((payee_id) => ({ payee_id, gross_usdc: "1.5" })) })).body;
+    expect(run.transactions.map((t) => t.kind)).toEqual(["run_payroll", "run_payroll"]);
+    // Built one after the other from the treasury, so both can be signed now and sent in order.
+    expect(h.registry.prepared.map((p) => p.sequenceOffset)).toEqual([0, 1]);
+    expect(run.legs.filter((l) => l.chunk === 1).map((l) => l.payee_id)).toEqual([ids[50]]);
+    // No naira legs: the CBN rate comes from the reference source, not a quote.
+    expect(run.reference_rate).toBe("1397.0317000");
+
+    expect((await submit(run.transactions[0] as TxBody, employer, h.registry.treasury)).body.status).toBe("succeeded");
+    expect((await call<RunBody>("GET", `/v1/payroll-runs/${run.id}`, employer)).body.status).toBe("awaiting_signature");
+    expect((await submit(run.transactions[1] as TxBody, employer, h.registry.treasury)).body.status).toBe("succeeded");
+    expect((await call<RunBody>("GET", `/v1/payroll-runs/${run.id}`, employer)).body.status).toBe("completed");
+  });
+
+  it("answers 503 when Stellar RPC is down", async () => {
+    h.registry.failing = true;
+    expect((await call("GET", "/v1/payees", employer)).body.code).toBe("chain_unavailable");
+  });
+});
+
+describe("payroll status rules", () => {
+  it("derives a run's status from its transactions and legs", () => {
+    expect(runStatus(["prepared", "prepared"], ["awaiting_signature"])).toBe("awaiting_signature");
+    expect(runStatus(["succeeded", "prepared"], ["paid", "awaiting_signature"])).toBe("awaiting_signature");
+    expect(runStatus(["succeeded", "pending"], ["paid", "in_progress"])).toBe("in_progress");
+    expect(runStatus(["succeeded", "expired"], ["paid", "expired"])).toBe("partial");
+    expect(runStatus(["failed", "expired"], ["failed", "expired"])).toBe("failed");
+    expect(runStatus(["expired"], ["expired"])).toBe("expired");
+    expect(runStatus(["succeeded"], ["paid", "refunded"])).toBe("completed");
+    expect(runStatus(["succeeded"], ["paid", "needs_support"])).toBe("needs_support");
+    expect(runStatus(["pending"], ["in_progress"])).toBe("in_progress");
+  });
+
+  it("names on-chain failures", () => {
+    expect(failureCode(7)).toBe("destination_changed");
+    expect(failureCode(11)).toBe("already_paid");
+    expect(failureCode(null)).toBe("rejected");
+    expect(failureCode(2)).toBe("contract_error_2");
+  });
+});

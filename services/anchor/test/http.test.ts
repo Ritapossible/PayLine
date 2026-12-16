@@ -101,7 +101,7 @@ describe.skipIf(!url)("anchor HTTP", () => {
     await db.end();
   });
   beforeEach(async () => {
-    await db.query("truncate deposits, payouts, quotes, chain_ops, cursors, sep10_challenges restart identity cascade");
+    await db.query("truncate payroll_legs, bank_account_access, bank_accounts, deposits, payouts, quotes, chain_ops, cursors, sep10_challenges restart identity cascade");
   });
 
   async function signedChallenge(who: Keypair, signer: Keypair = who): Promise<string> {
@@ -279,5 +279,46 @@ describe.skipIf(!url)("anchor HTTP", () => {
       const cleared = await app.inject({ method: "DELETE", url, headers: auth });
       expect(cleared.json<{ funding: { expected_payer: string | null } }>().funding.expected_payer).toBeNull();
     });
+  });
+  it("registers bank accounts, quotes payroll legs and records legs, each only for its own account", async () => {
+    const token = await login(alice);
+    const other = await login(bob);
+    const auth = { authorization: `Bearer ${token}` };
+    const registered = await app.inject({ method: "POST", url: "/bank-accounts", headers: auth, payload: { bank_code: "058", account_number: "0123456789" } });
+    expect(registered.statusCode).toBe(200);
+    const account = registered.json<{ bank_ref: string; account_number: string; account_name: string }>();
+    expect(account.bank_ref).toMatch(/^[0-9a-f]{64}$/);
+    expect(account.account_number).not.toContain("0123456789");
+    expect(account.account_name).toBe("ADA OKAFOR");
+
+    expect((await app.inject({ method: "GET", url: `/bank-accounts/${account.bank_ref}`, headers: auth })).statusCode).toBe(200);
+    expect((await app.inject({ method: "GET", url: `/bank-accounts/${account.bank_ref}`, headers: { authorization: `Bearer ${other}` } })).statusCode).toBe(404);
+
+    const quote = await app.inject({ method: "POST", url: "/payroll/quotes", headers: auth, payload: { sell_asset: USDC, sell_amount: "70", bank_ref: account.bank_ref } });
+    expect(quote.statusCode).toBe(201);
+    const q = quote.json<{ id: string; kind: string; sell_amount: string; buy_amount: string }>();
+    expect(q).toMatchObject({ kind: "payroll", sell_amount: "70.0000000", buy_amount: "96814.29" });
+    const strangerQuote = await app.inject({
+      method: "POST",
+      url: "/payroll/quotes",
+      headers: { authorization: `Bearer ${other}` },
+      payload: { sell_asset: USDC, sell_amount: "70", bank_ref: account.bank_ref },
+    });
+    expect(strangerQuote.json()).toMatchObject({ code: "unknown_bank_account" });
+
+    const legs = await app.inject({ method: "POST", url: "/payroll/legs", headers: auth, payload: { run_id: "18446744073709551615", chunk: 0, legs: [{ payee_id: 3, quote_id: q.id }] } });
+    expect(legs.statusCode).toBe(200);
+    expect(legs.json()).toMatchObject({ legs: [{ run_id: "18446744073709551615", payee_id: 3, status: "awaiting_receipt" }] });
+    const run = await app.inject({ method: "GET", url: "/payroll/runs/18446744073709551615", headers: auth });
+    expect(run.json<{ legs: unknown[] }>().legs).toHaveLength(1);
+    const theirs = await app.inject({ method: "GET", url: "/payroll/runs/18446744073709551615", headers: { authorization: `Bearer ${other}` } });
+    expect(theirs.json<{ legs: unknown[] }>().legs).toHaveLength(0);
+    const stolen = await app.inject({
+      method: "POST",
+      url: "/payroll/legs",
+      headers: { authorization: `Bearer ${other}` },
+      payload: { run_id: "7", chunk: 0, legs: [{ payee_id: 3, quote_id: q.id }] },
+    });
+    expect(stolen.statusCode).toBe(404);
   });
 });

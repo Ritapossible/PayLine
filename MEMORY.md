@@ -144,6 +144,16 @@ Full Orbit asks for something built with what Stellar shipped in 2026: post-quan
 - **openapi.yaml is checked in CI (16 Dec):** a test holds it against the routes the server registers (both ways), checks that GET routes marked `security: []` are exactly the ones that answer without sign-in, and that error codes, payout statuses and webhook events match the code. The sandbox cannot reach Soroban RPC, so the live read is untested here; unit tests decode a real `Receipt` ScVal.
 - **Race fixed 16 Dec:** two identical `POST /v1/payouts` at once could answer `quote_used` to the second; it now gets the same payout.
 
+### Payroll back end (decided 16 Dec)
+- **One employer per contract.** Payroll serves the organization whose member signs in (Stellar sign-in) with the contract's treasury account; invites also need the admin account. Anyone else gets 403. API keys never reach payroll routes.
+- **The API holds no signing key.** It prepares unsigned transactions (invites for the admin, destinations for the payee's owner, `run_payroll` chunks for the treasury) and submits only an envelope whose hash is exactly the one it built. Only the signed-in owner gets a destination transaction, and only the owner's signature makes it valid on-chain.
+- **Payroll quotes** sell exactly the naira leg's USDC, with no fee inside; the contract charges the fee on top. All quotes in a run must share one CBN rate and date, or the preview is refused and tried again.
+- **Timing:** each chunk's `max_time` is 15 seconds before the earliest quote expires; a preview with under 60 seconds to sign is refused. The anchor refuses (needs support) a receipt that closed more than 60 seconds after its quote expired.
+- **Chunks** of 50 are built from consecutive treasury sequence numbers, so they can be signed together and must be sent in order. Another treasury transaction in between (an invite, say, since admin and treasury are one account on testnet) makes the later chunks fail before running; preview again.
+- **The anchor pays a bank only after reading the on-chain receipt** and finding it matches the quote. A failed bank refunds the naira leg's USDC to the payee's own wallet from the receipt (contract wallets by token transfer, G accounts by payment), then `mark_refunded`. The fee is not refunded.
+- **run_id** is a random 63-bit number, so two databases on one contract never collide. The same call prepared twice from the same sequence number has the same hash and is kept as one transaction.
+- **Tested with fakes:** the sandbox cannot reach Soroban RPC, so an in-memory registry that checks signatures and the contract's rules stands in. A live run on testnet is still to do.
+
 ### Sign-in (decided 15 Dec)
 - **Two ways in, one account.** People new to crypto sign in with **Privy** (email or Google, no seed phrase), the same pattern as CarePurse. People with a Stellar wallet sign in with **SEP-10** (sign a challenge). The passkey smart-wallet plan (`smart-account-kit`) stays: it is how a signed-in employer approves money, not how they log in.
 - Each sign-in method is an **identity** (`privy` + `did:privy:...`, or `stellar` + `G...`). A user can link one of each: send the other method's token while signed in (`POST /v1/me/sign-in-methods`). An identity that already belongs to another account is refused (409), never moved or merged.

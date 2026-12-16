@@ -90,6 +90,14 @@ export class Chain {
     return simulation.result?.retval;
   }
 
+  /** When a ledger closed. Payroll legs use it to check a receipt landed before its quote expired. */
+  async ledgerCloseTime(sequence: number): Promise<Date> {
+    const { ledgers } = await this.#o.server.getLedgers({ startLedger: sequence, pagination: { limit: 1 } });
+    const ledger = ledgers[0];
+    if (ledger?.sequence !== sequence) throw new ChainBusy(`ledger ${sequence} is not available from RPC yet`);
+    return new Date(Number(ledger.ledgerCloseTime) * 1000);
+  }
+
   /**
    * Runs one on-chain step for `subject` exactly once.
    *

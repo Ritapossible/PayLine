@@ -55,7 +55,10 @@ export function payrollSource(runId: bigint, payeeId: number): xdr.ScVal {
   return xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Payroll"), u64(runId), u32(payeeId)]);
 }
 
-export const scv = { address, u32, u64, i128 };
+const string = (v: string) => xdr.ScVal.scvString(v);
+const bytes = (b: Buffer) => xdr.ScVal.scvBytes(b);
+
+export const scv = { address, u32, u64, i128, string, bytes };
 
 export interface PayoutRecord {
   payoutId: bigint;

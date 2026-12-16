@@ -26,6 +26,8 @@ export const TRANSITIONS: Readonly<Record<PayoutStatus, readonly PayoutStatus[]>
 
 export interface QuoteRow {
   readonly id: string;
+  /** payout: a fixed naira amount plus fee; payroll: an exact USDC naira leg, no fee. */
+  readonly kind: "payout" | "payroll";
   readonly amountKobo: bigint;
   readonly payUsdc: bigint;
   readonly feeUsdc: bigint;
@@ -76,6 +78,16 @@ export interface PayoutRow {
   readonly updatedAt: Date;
 }
 
+/** A bank account checked with the bank, known on-chain only by its bank_ref. */
+export interface BankAccountRow {
+  readonly bankRef: Buffer;
+  readonly bankCode: string;
+  readonly bankName: string;
+  readonly accountNumber: string;
+  readonly accountName: string;
+  readonly checkedAt: Date;
+}
+
 type Row = Record<string, unknown>;
 
 const str = (v: unknown): string => String(v);
@@ -86,6 +98,7 @@ const isoDate = (v: unknown): string => (v instanceof Date ? v.toISOString().sli
 export function toQuote(r: Row): QuoteRow {
   return {
     id: str(r["id"]),
+    kind: r["kind"] === "payroll" ? "payroll" : "payout",
     amountKobo: big(r["amount_kobo"]),
     payUsdc: big(r["pay_usdc"]),
     feeUsdc: big(r["fee_usdc"]),
@@ -106,6 +119,17 @@ export function toQuote(r: Row): QuoteRow {
     expiresAt: date(r["expires_at"]),
     account: optStr(r["account"]),
     createdAt: date(r["created_at"]),
+  };
+}
+
+export function toBankAccount(r: Row): BankAccountRow {
+  return {
+    bankRef: r["bank_ref"] as Buffer,
+    bankCode: str(r["bank_code"]),
+    bankName: str(r["bank_name"]),
+    accountNumber: str(r["account_number"]),
+    accountName: str(r["account_name"]),
+    checkedAt: date(r["checked_at"]),
   };
 }
 

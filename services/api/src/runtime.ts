@@ -4,6 +4,7 @@ import { x402ResourceServer } from "@x402/core/server";
 import { ExactStellarScheme } from "@x402/stellar/exact/server";
 import { NombaRail } from "@payline/bank-rail";
 import { HORIZON_URL, Sep10, type ClaimChallenge } from "@payline/stellar";
+import { fetchCbnUsdRate, type ReferenceRate } from "@payline/shared";
 import type { FastifyInstance } from "fastify";
 import { AnchorClient } from "./anchor.js";
 import { CachedReceiptReader, RpcReceiptReader } from "./chain-receipts.js";
@@ -12,6 +13,8 @@ import { Banks } from "./banks.js";
 import type { ApiConfig } from "./config.js";
 import { createDb, type Db } from "./db.js";
 import { PayoutService } from "./payouts.js";
+import { PayrollService } from "./payroll.js";
+import { RpcRegistry } from "./registry.js";
 import { PrivyVerifier } from "./privy.js";
 import { buildServer } from "./server.js";
 import { WebhookService } from "./webhooks.js";
@@ -49,6 +52,7 @@ export interface Runtime {
   readonly db: Db;
   readonly payouts: PayoutService;
   readonly webhooks: WebhookService;
+  readonly payroll: PayrollService;
   http(logger: boolean): FastifyInstance;
 }
 
@@ -93,12 +97,21 @@ export async function createRuntime(config: ApiConfig): Promise<Runtime> {
     resourceUrl: `${config.baseUrl}/v1/x402/payouts`,
   });
 
+  const payroll = new PayrollService({
+    db,
+    registry: new RpcRegistry({ rpcUrl: config.rpcUrl, contractId: config.contractId }),
+    anchor,
+    referenceRate: cachedRate(() => fetchCbnUsdRate(), 10 * 60_000),
+    log: (message) => console.log(`${new Date().toISOString()} ${message}`),
+  });
+
   const webhooks = new WebhookService({ db, secretKey: config.webhookSecret, allowPrivate: config.webhookAllowPrivate });
 
   return {
     db,
     payouts,
     webhooks,
+    payroll,
     http: (logger) =>
       buildServer({
         db,
@@ -111,8 +124,25 @@ export async function createRuntime(config: ApiConfig): Promise<Runtime> {
         trustProxy: config.trustProxy,
         payouts: { banks, payouts, contractId: config.contractId, receipts },
         x402,
+        payroll,
         webhooks,
         logger,
       }),
+  };
+}
+
+/** Caches the CBN rate; concurrent callers share one fetch, and a failed fetch is not cached. */
+export function cachedRate(fetchRate: () => Promise<ReferenceRate>, ttlMs: number): () => Promise<ReferenceRate> {
+  let cached: { at: number; value: Promise<ReferenceRate> } | undefined;
+  return () => {
+    const now = Date.now();
+    if (!cached || now - cached.at > ttlMs) {
+      const value = fetchRate();
+      cached = { at: now, value };
+      value.catch(() => {
+        if (cached?.value === value) cached = undefined;
+      });
+    }
+    return cached.value;
   };
 }

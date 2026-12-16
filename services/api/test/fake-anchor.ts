@@ -4,6 +4,23 @@
 import { Account, Horizon, Keypair, MuxedAccount, Networks, NotFoundError } from "@stellar/stellar-sdk";
 import Fastify, { type FastifyInstance } from "fastify";
 import { Sep10, Sep10Error } from "@payline/stellar";
+import { createHash } from "node:crypto";
+import { NGN_DECIMALS, USDC_DECIMALS, executedRate, formatUnits, gapBps, nairaForUsdc, parseUsdc } from "@payline/shared";
+
+/** The anchor's offered rate in these tests (1% under the reference). */
+export const PAYROLL_RATE = 13_830_613_830n;
+export const REFERENCE_RATE = 13_970_317_000n;
+
+export interface FakeLeg {
+  run_id: string;
+  chunk: number;
+  payee_id: number;
+  quote_id: string;
+  status: string;
+  bank_reference: string | null;
+  refund_tx: string | null;
+  failure: string | null;
+}
 
 export const ANCHOR_HOME = "anchor.test";
 export const ANCHOR_URL = `http://${ANCHOR_HOME}`;
@@ -41,6 +58,12 @@ export class FakeAnchor {
   /** When set, every non-auth request fails this way. */
   failWith: { status: number; code: string } | null = null;
   quoteTtlMs = 300_000;
+  /** Bank accounts registered with the anchor, by bank_ref. */
+  readonly bankAccounts = new Map<string, { bank_code: string; account_number: string; account_name: string }>();
+  readonly payrollQuotes = new Map<string, { account: string; bank_ref: string; sell: string; expires: Date }>();
+  readonly legs: FakeLeg[] = [];
+  /** Reference date on payroll quotes; a test can change it to mimic the CBN publishing mid-preview. */
+  referenceDates: string[] = [];
   #seq = 0;
   #used = new Set<string>();
   #revoked = false;
@@ -126,6 +149,74 @@ export class FakeAnchor {
       });
     });
 
+    app.post<{ Body: { bank_code: string; account_number: string } }>("/bank-accounts", async (req, reply) => {
+      await authed(req.headers.authorization);
+      const name = this.accountNames.get(req.body.account_number);
+      if (!name) return reply.status(400).send({ error: "Nomba: account not found", code: "bank_rejected" });
+      const ref = createHash("sha256").update(`${req.body.bank_code}:${req.body.account_number}`).digest("hex");
+      this.bankAccounts.set(ref, { bank_code: req.body.bank_code, account_number: req.body.account_number, account_name: name });
+      return reply.status(201).send(this.bankBody(ref));
+    });
+
+    app.get<{ Params: { ref: string } }>("/bank-accounts/:ref", async (req, reply) => {
+      await authed(req.headers.authorization);
+      if (!this.bankAccounts.has(req.params.ref)) return reply.status(404).send({ error: "unknown", code: "unknown_bank_account" });
+      return this.bankBody(req.params.ref);
+    });
+
+    app.post<{ Body: { sell_asset: string; sell_amount: string; bank_ref: string } }>("/payroll/quotes", async (req, reply) => {
+      const account = await authed(req.headers.authorization);
+      const b = req.body;
+      if (b.sell_asset !== USDC_ASSET) return reply.status(400).send({ error: "bad asset", code: "unsupported_pair" });
+      if (!this.bankAccounts.has(b.bank_ref)) return reply.status(404).send({ error: "unknown bank account", code: "unknown_bank_account" });
+      const sell = parseUsdc(b.sell_amount);
+      const kobo = nairaForUsdc(sell, PAYROLL_RATE);
+      if (kobo < 10_000n) return reply.status(400).send({ error: "the smallest payout is ₦100.00", code: "invalid_amount" });
+      const id = `pq_fake${++this.#seq}`;
+      const expires = new Date(Date.now() + this.quoteTtlMs);
+      this.payrollQuotes.set(id, { account, bank_ref: b.bank_ref, sell: b.sell_amount, expires });
+      const executed = executedRate(sell, kobo);
+      const bank = this.bankAccounts.get(b.bank_ref);
+      return reply.status(201).send({
+        id,
+        kind: "payroll",
+        expires_at: expires.toISOString(),
+        sell_asset: USDC_ASSET,
+        sell_amount: formatUnits(sell, USDC_DECIMALS, USDC_DECIMALS),
+        buy_asset: "iso4217:NGN",
+        buy_amount: formatUnits(kobo, NGN_DECIMALS, NGN_DECIMALS),
+        bank_ref: b.bank_ref,
+        payline_bank: { code: bank?.bank_code, name: "Guaranty Trust Bank", account_number: "******6789", account_name: bank?.account_name },
+        payline_rates: {
+          executed_rate: formatUnits(executed, 7, 7),
+          reference_rate: formatUnits(REFERENCE_RATE, 7, 7),
+          reference_date: this.referenceDates.shift() ?? "2026-12-14",
+          reference_sha256: "ab".repeat(32),
+          gap_bps: gapBps(REFERENCE_RATE, executed),
+          spread_bps: 100,
+        },
+      });
+    });
+
+    app.post<{ Body: { run_id: string; chunk: number; legs: { payee_id: number; quote_id: string }[] } }>("/payroll/legs", async (req, reply) => {
+      const account = await authed(req.headers.authorization);
+      const b = req.body;
+      for (const l of b.legs) {
+        const q = this.payrollQuotes.get(l.quote_id);
+        if (!q || q.account !== account) return reply.status(404).send({ error: "quote not found", code: "quote_not_found" });
+      }
+      for (const l of b.legs) {
+        if (this.legs.some((x) => x.run_id === b.run_id && x.payee_id === l.payee_id)) continue;
+        this.legs.push({ run_id: b.run_id, chunk: b.chunk, payee_id: l.payee_id, quote_id: l.quote_id, status: "awaiting_receipt", bank_reference: null, refund_tx: null, failure: null });
+      }
+      return { legs: this.legs.filter((x) => x.run_id === b.run_id && x.chunk === b.chunk).map((x) => this.legBody(x)) };
+    });
+
+    app.get<{ Params: { runId: string } }>("/payroll/runs/:runId", async (req) => {
+      await authed(req.headers.authorization);
+      return { legs: this.legs.filter((x) => x.run_id === req.params.runId).map((x) => this.legBody(x)) };
+    });
+
     app.post<{ Body: { quote_id: string; reference: string; refund_to?: string } }>("/payouts", async (req, reply) => {
       const account = await authed(req.headers.authorization);
       const b = req.body;
@@ -202,6 +293,10 @@ export class FakeAnchor {
   reset(): void {
     this.payouts.clear();
     this.quotes.clear();
+    this.payrollQuotes.clear();
+    this.bankAccounts.clear();
+    this.legs.length = 0;
+    this.referenceDates = [];
     this.calls.length = 0;
     this.failWith = null;
     this.quoteTtlMs = 300_000;
@@ -229,6 +324,30 @@ export class FakeAnchor {
     });
     return new Response(res.body, { status: res.statusCode, headers: { "content-type": "application/json" } });
   };
+
+  moveLeg(runId: bigint, payeeId: number, change: Partial<FakeLeg>): void {
+    const leg = this.legs.find((l) => l.run_id === runId.toString() && l.payee_id === payeeId);
+    if (!leg) throw new Error(`no fake leg ${runId}/${payeeId}`);
+    Object.assign(leg, change);
+  }
+
+  bankBody(ref: string) {
+    const b = this.bankAccounts.get(ref);
+    return { bank_ref: ref, bank_code: b?.bank_code, bank_name: "Guaranty Trust Bank", account_number: `******${b?.account_number.slice(-4)}`, account_name: b?.account_name };
+  }
+
+  legBody(l: FakeLeg) {
+    return {
+      run_id: l.run_id,
+      chunk: l.chunk,
+      payee_id: l.payee_id,
+      quote_id: l.quote_id,
+      status: l.status,
+      bank: { provider: "nomba", status: null, transfer_id: null, reference: l.bank_reference },
+      refund_tx: l.refund_tx,
+      failure: l.failure,
+    };
+  }
 
   body(p: FakePayout) {
     const quote = this.quotes.get(p.quote_id);

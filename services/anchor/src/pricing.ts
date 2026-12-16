@@ -1,4 +1,4 @@
-import { BPS_DENOMINATOR, assertBps, executedRate, feeFor, gapBps, usdcForNaira } from "@payline/shared";
+import { BPS_DENOMINATOR, assertBps, executedRate, feeFor, gapBps, nairaForUsdc, usdcForNaira } from "@payline/shared";
 
 /** Smallest and largest single payout the sandbox anchor quotes, in kobo. */
 export const MIN_PAYOUT_KOBO = 100_00n; // ₦100
@@ -66,6 +66,37 @@ export function priceNairaPayout(input: PriceInput): Price {
     payUsdc,
     feeUsdc,
     totalUsdc: payUsdc + feeUsdc,
+    offeredRate,
+    executedRate: delivered,
+    referenceRate,
+    gapBps: gapBps(referenceRate, delivered),
+  };
+}
+
+/**
+ * Prices one payroll naira leg: an exact USDC amount (the payee's naira share
+ * of their gross pay) sold for naira. The naira are rounded down from the
+ * offered rate, so the anchor never promises more than the USDC buys. There is
+ * no fee here: the contract charges Payline's fee on the gross amount.
+ */
+export function pricePayrollLeg(input: { readonly sellUsdc: bigint; readonly referenceRate: bigint; readonly spreadBps: number }): Price {
+  const { sellUsdc, referenceRate } = input;
+  if (sellUsdc <= 0n) throw new PricingError("the naira leg must be a positive USDC amount");
+  if (referenceRate <= 0n) throw new PricingError("reference rate must be positive");
+  const spread = assertBps(input.spreadBps, "spreadBps");
+  if (spread >= BPS_DENOMINATOR) throw new PricingError("spread must be below 100%");
+
+  const offeredRate = (referenceRate * (BPS_DENOMINATOR - spread)) / BPS_DENOMINATOR;
+  if (offeredRate <= 0n) throw new PricingError("offered rate rounds to zero");
+  const amountKobo = nairaForUsdc(sellUsdc, offeredRate);
+  if (amountKobo < MIN_PAYOUT_KOBO) throw new PricingError("the naira leg is below the ₦100 minimum");
+  if (amountKobo > MAX_PAYOUT_KOBO) throw new PricingError("the naira leg is above the ₦5,000,000 sandbox maximum");
+  const delivered = executedRate(sellUsdc, amountKobo);
+  return {
+    amountKobo,
+    payUsdc: sellUsdc,
+    feeUsdc: 0n,
+    totalUsdc: sellUsdc,
     offeredRate,
     executedRate: delivered,
     referenceRate,

@@ -84,12 +84,12 @@ Deployed on testnet: [`CBNM2GO7XL2QZQUQRPIXTKCWBGCJO2O7G45O4EGGU76Q2TFDXFN5HUDP`
 
 1. **Read** active payees and their destinations from the contract.
 2. **Split** each gross amount into a naira leg and a USDC leg using `naira_bps`. Integer math only; rounding dust goes to the USDC leg.
-3. **Quote** one firm SEP-38 quote per naira leg (`sell_asset` USDC, `buy_asset` NGN, exact `buy_amount`). Keep each `quote_id` and expiry.
-4. **Reference** the day's CBN rate and compute `gap_bps` per leg.
-5. **Preview** every leg, the total USDC, the fee and the gaps, with the time left on each quote. Refuse if any quote expires within 60 seconds or the treasury is short.
-6. **Sign** one `run_payroll` call with a passkey. Inside it, the contract pulls the total from the treasury, pays USDC legs to wallets, pays naira legs' USDC to the anchor with the quote id, and writes one receipt per payee.
-7. **Settle off-chain.** The anchor sees each deposit, pays the bank, and calls `mark_bank_paid`. The payslip moves from "Settled on Stellar" to "Paid to bank".
-8. **Fail safe.** A failed bank payout returns the USDC to the payee's own wallet, never to the employer.
+3. **Quote** one firm payroll quote per naira leg: the anchor sells exactly the naira leg's USDC (`sell_amount`) for a fixed number of kobo, with no fee inside (the contract charges the fee). Keep each `quote_id` and expiry.
+4. **Reference** the day's CBN rate (from the quotes, or the CBN feed when no leg has naira) and compute `gap_bps` per leg.
+5. **Preview** every leg, the total USDC, the fee and the gaps. Refuse if the treasury is short or the quotes leave less than 60 seconds to sign.
+6. **Sign** one `run_payroll` call per 50 payees. The API prepares them unsigned, built one after the other from the treasury's sequence number, with `max_time` 15 seconds before the first quote expires. The treasury signs them in its own wallet and the API sends each one only if its hash matches what it prepared. Inside each call, the contract checks every destination against the preview, pays USDC legs to wallets, sends the naira legs' USDC to the anchor in one transfer, the fee to `fee_to`, and writes one receipt per payee.
+7. **Settle off-chain.** The API tells the anchor which legs landed. The anchor reads each receipt on-chain and pays the bank only if it matches the quote (amount, kobo, bank_ref, quote id) and closed before the quote expired (60 seconds grace). It then calls `mark_bank_paid`. The payslip moves from "Settled on Stellar" to "Paid to bank".
+8. **Fail safe.** A failed bank payout returns the naira leg's USDC to the payee's own wallet from the receipt, never to the employer, then `mark_refunded`. The fee is not refunded. A leg with no receipt 15 minutes after its quote expired is marked abandoned.
 
 ## Single payouts (API, dashboard, x402)
 
