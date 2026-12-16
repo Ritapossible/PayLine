@@ -19,12 +19,12 @@ With Payline, the employer signs **one** Stellar transaction that pays everyone 
 
 Four ways in, one payout engine:
 
-| Surface | For |
-|---|---|
-| Dashboard | Businesses and individuals: single payouts and payroll |
-| REST API, webhooks, TypeScript SDK | Developers adding naira payouts to their own apps ([`API.md`](API.md), [`openapi.yaml`](openapi.yaml)) |
-| x402 endpoint | AI agents paying with their own USDC, no account needed |
-| MCP server | AI assistants such as Claude and ChatGPT |
+| Surface | For | Status |
+|---|---|---|
+| Dashboard and payee app | Businesses and individuals: single payouts, payroll, payslips | Back end built; screens not built yet |
+| REST API, webhooks, TypeScript SDK | Developers adding naira payouts to their own apps ([`API.md`](API.md), [`openapi.yaml`](openapi.yaml)) | Payouts live on testnet; SDK private until we publish it |
+| x402 endpoint | AI agents paying with their own USDC, no account needed | Live on testnet |
+| MCP server | AI assistants that speak MCP, such as Claude Desktop | Built and tested locally; not hosted yet |
 
 ## Who it's for
 
@@ -39,7 +39,20 @@ Four ways in, one payout engine:
 
 ## How to run
 
-Requirements: Node 22+, pnpm 10, Rust with the `wasm32v1-none` target, Stellar CLI 30+, and Postgres 16 for the anchor.
+Requirements: Node 22+, pnpm 10, Postgres 16 (for the anchor and the API), and for the contract Rust with the `wasm32v1-none` target and Stellar CLI 30+.
+
+The quickest live check is an AI agent paying a Nigerian bank account over x402, on testnet with the Nomba sandbox:
+
+```bash
+pnpm install
+cp .env.example .env   # then set DATABASE_URL
+pnpm setup:testnet     # testnet accounts, funded, with testnet USDC; secrets stay in .env
+pnpm anchor            # terminal 1
+pnpm api               # terminal 2
+pnpm demo:agent        # terminal 3: quote with the account name, 402, the agent pays, receipt
+```
+
+Everything else:
 
 ```bash
 pnpm install
@@ -52,7 +65,8 @@ pnpm anchor            # run the sandbox anchor worker
 pnpm api               # run the Payline API (sign-in, API keys, banks, quotes, payouts)
 pnpm smoke:api         # live: Stellar sign-in with the treasury, create, use and revoke an API key (API running)
 pnpm smoke:payouts     # live through the API with a key: quote, payout, deposit, receipt, Nomba transfer, refund (anchor and API running)
-pnpm seed:demo         # live: the demo team (Ada 70% naira, Tunde 100% naira, Ada's Support Agent) through the payroll API, safe to re-run (anchor and API running)
+pnpm smoke:payroll     # live payroll through the API: invite, bank account, accept, refused redirect, run, both legs (anchor and API running; not yet run on testnet)
+pnpm seed:demo         # live: the demo team (Ada 70% naira, Tunde 100% naira, Ada's Support Agent) through the payroll API, safe to re-run (anchor and API running; not yet run on testnet)
 pnpm demo:agent        # live: an agent wallet pays a bank account through x402 (402, sign, retry, settle) (anchor and API running)
 pnpm mcp               # MCP server over HTTP at http://localhost:8789/mcp (API running)
 cd contracts && cargo test
@@ -64,7 +78,7 @@ cd contracts && cargo test
 { "mcpServers": { "payline": { "command": "pnpm", "args": ["--silent", "--dir", "/path/to/payline", "mcp:stdio"], "env": { "PAYLINE_API_URL": "http://localhost:8788" } } } }
 ```
 
-`pnpm setup:testnet` is safe to re-run. Secrets stay in `.env`; public keys go to `deploy/testnet.json`. To host the API, anchor and MCP server (one Docker image, testnet only), see [DEPLOY.md](DEPLOY.md). The full `pnpm demo` command arrives with the app.
+`pnpm setup:testnet` is safe to re-run. Secrets stay in `.env`; public keys go to `deploy/testnet.json`. To host the API, anchor and MCP server (one Docker image, testnet only), see [`DEPLOY.md`](DEPLOY.md). A single `pnpm demo` command arrives with the app.
 
 ## Contract and transactions
 
@@ -81,14 +95,23 @@ cd contracts && cargo test
 | Same API, bank refused, USDC returned | [`a890ead90d8c...`](https://stellar.expert/explorer/testnet/tx/a890ead90d8cfd1b5af46c545dbfc597ade26f2631be9b7a2b2a7b75ea7f2dd8) |
 | Payees per payroll call (measured 14 Dec 2026) | 66 on testnet; we cap production calls at 50 ([details](deploy/bench-run-limit.json)) |
 
+This contract was deployed on 15 December. The review fixes since then (a treasury balance check before any transfer, and bounds on rates and amounts) are in the code and its tests, and take effect on testnet once the contract is redeployed with a new ID. The payroll run above was made straight on the contract by `pnpm smoke:registry`; a payroll run through the API is still to come.
+
 ## What's finished and what's sandbox
 
 | Part | Status |
 |---|---|
 | Stellar settlement and receipts | Live on Stellar testnet |
+| Single payouts through the REST API with a key | Live on testnet: deposit, on-chain receipt, bank transfer, refund |
+| Agent payouts over x402 | Live on testnet, settled by the x402.org facilitator |
 | Naira quotes | Our sandbox anchor, built to the SEP-38 spec |
-| Bank payouts and name check | Nomba sandbox: real API calls with Nomba transaction ids, no real money moves |
+| Bank payouts and name check | Nomba sandbox: real API calls with Nomba transaction ids, no real money moves. Without Nomba account credentials a transfer's final status stays `pending` |
 | CBN reference rate | Read live from the CBN's public rates API (`/api/GetAllExchangeRates`, US dollar central rate) |
+| Payroll through the API, payslips, demo team | Built and tested against an in-memory copy of the contract's rules; not yet run on testnet (this build's sandbox cannot reach Soroban RPC) |
+| Signed webhooks, MCP server, TypeScript SDK | Built and tested; the MCP server runs locally, the SDK is not published |
+| Contract review fixes | In the code and tests; need a redeploy to take effect on testnet |
+| Hosting | Docker image and steps ready ([`DEPLOY.md`](DEPLOY.md)); not deployed yet |
+| Dashboard and payee app screens | Not built yet |
 
 **About the reference rate:** the contract records the CBN rate that Payline supplies and its date, and Payline keeps a SHA-256 of the exact CBN response it read. Anyone can query the CBN API for that date and compare.
 
@@ -113,8 +136,9 @@ Bulk payouts and crypto payroll already exist (Stellar Disbursement Platform, To
 4. No admin function can redirect pay.
 5. Receipts are append-only.
 6. Only an HMAC of each bank account is on-chain (a plain hash of a 10-digit number could be brute-forced).
-7. Agent caps and idempotency are checked in code, never in a prompt.
-8. Failed bank payouts refund the payee's own wallet, never the employer.
+7. Agent caps and idempotency are checked in code, never in a prompt. No AI is in the money path: amounts, splits, quotes and caps are plain code.
+8. A failed payroll bank leg refunds the payee's own wallet, never the employer. A failed single payout returns the USDC to the refund wallet the payer named.
+9. One `run_payroll` call pays every leg and writes every receipt in one transaction, so each call (up to 50 payees) is all or nothing.
 
 ## Regulation and the mainnet path
 
