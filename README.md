@@ -111,10 +111,14 @@ This contract was deployed on 15 December. The review fixes since then (a treasu
 | Payroll through the API, payslips, demo team | Built and tested against an in-memory copy of the contract's rules; not yet run on testnet (this build's sandbox cannot reach Soroban RPC) |
 | Signed webhooks, MCP server, TypeScript SDK | Built and tested; the MCP server runs locally, the SDK is not published |
 | Contract review fixes | In the code and tests; need a redeploy to take effect on testnet |
+| Treasury funding over Circle CCTP V2 | Built and unit tested against Circle's testnet addresses (Base Sepolia, Ethereum Sepolia); no live burn and mint run yet. Mainnet is refused in code |
+| Private ZK receipts | Built and in `main` (circuit, prover, on-chain verifier); not yet run on testnet. Needs the contract redeploy and `PROOF_SECRET` ([`PRIVATE_RECEIPTS.md`](PRIVATE_RECEIPTS.md)) |
 | Hosting | Web app deployed on Vercel. The API, anchor and MCP server are not hosted yet; the Docker image and steps are ready ([`DEPLOY.md`](DEPLOY.md)) |
 | Dashboard and payee app screens | Built: overview, single payout, payroll run, payees, payslips, the payee's own page, public receipts, and a developers page for API keys and webhooks |
 | Public pages | Built: home, Personal, Business, Agents and Developers pages, and `/demo`, where people and agents can try PayLine with no sign-up |
 | Data on the hosted site | Sample data only, until the API is hosted. Live data needs a sign-in: a Stellar wallet (Freighter), or email or Google through PayLine's Privy app once its app id is set. Approving money needs a linked wallet; the passkey wallet is not built |
+
+**What's left to make the rest live on testnet:** redeploy `payline_registry` so the review fixes and private receipts are on-chain, host the API and anchor, then run `pnpm smoke:payroll`, `pnpm seed:demo` and, if wanted, `pnpm smoke:funding` and the private-receipt proof run for fresh transaction hashes. These are setup steps, not missing code.
 
 **About the reference rate:** the contract records the CBN rate that Payline supplies and its date, and Payline keeps a SHA-256 of the exact CBN response it read. Anyone can query the CBN API for that date and compare.
 
