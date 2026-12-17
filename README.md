@@ -143,6 +143,8 @@ Bulk payouts and crypto payroll already exist (Stellar Disbursement Platform, To
 8. A failed payroll bank leg refunds the payee's own wallet, never the employer. A failed single payout returns the USDC to the refund wallet the payer named.
 9. One `run_payroll` call pays every leg and writes every receipt in one transaction, so each call (up to 50 payees) is all or nothing.
 
+How to report a vulnerability, what is in scope and the risks we already accept are in [`SECURITY.md`](SECURITY.md). Assets, trust boundaries, threats and their mitigations are in [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md), and what has been tested, live and in CI, is in [`docs/TEST_EVIDENCE.md`](docs/TEST_EVIDENCE.md).
+
 ## Regulation and the mainnet path
 
 This is a testnet prototype. Nomba's sandbox stands in for the bank leg (Paystack and Flutterwave only allow test transfers for registered businesses). A mainnet version replaces it with a licensed off-ramp partner that takes USDC and pays the bank itself (a SEP-38 anchor, a naira stablecoin on Stellar, or a partner such as Switch reached through CCTP), so Payline never holds naira. It also needs KYC/AML for every user. It must also follow the SEC Nigeria and CBN rules on digital assets and stablecoins. Nigeria's Labour Act expects wages in legal tender, so the default split for Nigerian employees is naira-first.
@@ -150,7 +152,8 @@ This is a testnet prototype. Nomba's sandbox stands in for the bank leg (Paystac
 ## Future work
 
 - **Cross-chain funding:** Circle CCTP on Stellar brings an employer's USDC from another chain into the Stellar treasury, with no wrapped assets. Built on testnet from Base Sepolia and Ethereum Sepolia (`POST /v1/funding/cctp`, see `ARCHITECTURE.md`), not yet run live; Solana and mainnet come later.
-- **Private receipts with ZK:** built on a branch, not yet live on testnet: a payee proves a paid receipt's rate band, CBN date, gap bound and naira band without revealing who was paid or the bank account, verified on-chain with Stellar's BN254 and Poseidon host functions (`PRIVATE_RECEIPTS.md`). Public receipts stay as they are; payroll keeps its auditability.
+- **Private receipts with ZK:** built and in `main`, not yet run on testnet: a payee proves a paid receipt's rate band, CBN date, gap bound and naira band without revealing who was paid or the bank account, verified on-chain with Stellar's BN254 and Poseidon host functions (`PRIVATE_RECEIPTS.md`). Public receipts stay as they are; payroll keeps its auditability.
+- **Passkey smart wallet and on-chain spending limits:** planned. Employers would approve money with a passkey instead of a browser extension wallet, and an API key would get its own treasury signer capped by a spending-limit policy on-chain ("balance mode" in `API.md`).
 
 ## License
 

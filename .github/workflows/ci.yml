@@ -31,6 +31,7 @@ jobs:
       - run: pnpm -F "./packages/**" build
       - run: pnpm typecheck
       - run: pnpm lint
+      - run: pnpm check:links
       - run: pnpm test
 
   contracts:

@@ -11,6 +11,7 @@
     "typecheck": "pnpm -r --if-present typecheck",
     "test": "pnpm -r --if-present test",
     "lint": "eslint .",
+    "check:links": "tsx scripts/check-doc-links.ts",
     "setup:testnet": "tsx scripts/setup-testnet.ts",
     "bench:limit": "tsx scripts/bench-run-limit.ts",
     "deploy:registry": "tsx scripts/deploy-registry.ts",
