@@ -44,3 +44,4 @@ pnpm bench:limit             # optional: re-measures payees per call on testnet
 | `contracts/payroll_bench` | Benchmark contract used to size `run_payroll` |
 | `scripts` | Testnet setup and benchmark scripts |
 | `deploy` | Public testnet artefacts (account public keys, contract ids, measurements) |
+| `docs` | Threat model and test evidence; the security policy is `SECURITY.md` at the root |

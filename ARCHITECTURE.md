@@ -6,7 +6,7 @@ One contract call pays everyone and writes the receipts. Three clients talk to t
 
 ```
  Employer dashboard        Payee app                 Third-party AI agent
- funds treasury,           passkey wallet,           pays a bank over HTTP
+ funds treasury,           Stellar wallet,           pays a bank over HTTP
  signs runs                sets split                        |
         | signs run               |                          | 402, sign, retry
         v                         |                          v
@@ -36,7 +36,7 @@ The employer and agents never touch bank rails directly. USDC settles on-chain f
 | Web app | `apps/web` | Next.js landing page, employer dashboard, payee app, developer settings and public receipt pages. Signs in with a Stellar wallet (Freighter, SEP-10) and signs prepared transactions in the wallet; a sample mode shows clearly labelled in-memory data with nothing on-chain |
 | Payout API | `services/api` | Sign-in (Privy email/Google or Stellar SEP-10, one account), organizations, API keys, banks and name checks, quotes and payouts through the anchor (SEP-10 + SEP-38 client), status sync, event outbox, x402 for agents with limits in code, keyless agent routes with per-caller rate limits, signed webhooks with retries, receipts checked against the contract, `openapi.yaml` held against the routes in CI |
 | MCP server | `services/mcp` | Six tools over the API's keyless routes, streamable HTTP or stdio; holds no wallet and signs nothing |
-| Payroll engine | `services/engine` | Split, quote, reference rate, preview, build the `run_payroll` call |
+| Payroll engine | `services/api/src/payroll.ts` | Split, quote, reference rate, preview, build the `run_payroll` call |
 | SDK | `packages/sdk` | Typed client from `openapi.yaml`, `verifyWebhook()` |
 | Sandbox anchor | `services/anchor` | SEP-10 auth, SEP-38 quotes, payouts with muxed deposit addresses, Horizon deposit watcher, settler (receipt, bank payout, refunds) |
 | Stellar helpers | `packages/stellar` | Testnet network, Soroban invoke/read, contract ScVal encoders, SEP-10, `deploy/testnet.json` |
@@ -108,7 +108,7 @@ Every payee, destination, run and receipt is a persistent entry, and each write 
 ## Single payouts (API, dashboard, x402)
 
 1. **Quote:** resolve the account name, get a firm SEP-38 quote, compute the CBN gap and the fee.
-2. **Fund:** deposit mode gives the payout its own muxed address on the anchor account (`M...`, the anchor's key plus the payout's 64-bit id), so Stellar itself ties the deposit to the payout. Balance mode signs a transfer from the treasury with the API key's limited signer. x402 settles the agent's payment through the facilitator as a plain transfer to the anchor account, matched by transaction or sender (see below).
+2. **Fund:** deposit mode gives the payout its own muxed address on the anchor account (`M...`, the anchor's key plus the payout's 64-bit id), so Stellar itself ties the deposit to the payout. Balance mode, once built, signs a transfer from the treasury with the API key's limited signer (planned; see `API.md`, "Funding modes"). x402 settles the agent's payment through the facilitator as a plain transfer to the anchor account, matched by transaction or sender (see below).
 3. **Settle:** the anchor's Horizon stream sees the USDC, the settler writes the receipt with `record_payout`, and the payout moves to `settled`.
 4. **Pay the bank:** the bank rail transfers the naira, `mark_bank_paid` adds the reference, the payout moves to `paid` and the webhook fires.
 5. **Fail safe:** a deposit after the deadline or a failed bank transfer is refunded to `refund_to`.

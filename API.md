@@ -4,8 +4,8 @@ One payout engine, four ways in. Each surface calls the same quote, settle, bank
 
 | Surface | For | Auth | Funding |
 |---|---|---|---|
-| Dashboard | Businesses and individuals | Sign in with Privy (email or Google) or a Stellar wallet (SEP-10); approve money with a passkey smart wallet | Their own treasury smart account |
-| REST API + webhooks + TypeScript SDK | Developers | API key (`Authorization: Bearer pl_test_...`) | Their treasury (balance mode) or a per-payout deposit (deposit mode) |
+| Dashboard | Businesses and individuals | Sign in with Privy (email or Google) or a Stellar wallet (SEP-10); approve money by signing in a linked Stellar wallet such as Freighter (a passkey smart wallet is planned) | Their own treasury account |
+| REST API + webhooks + TypeScript SDK | Developers | API key (`Authorization: Bearer pl_test_...`) | A per-payout deposit (deposit mode); balance mode is planned |
 | x402 endpoint | AI agents with no account | None; the payment is the auth | The agent's own USDC, paid inside the request |
 | MCP server | AI assistants (Claude, ChatGPT and others) | None for quotes; payment over x402 | Same as x402 |
 
@@ -98,7 +98,7 @@ The API never signs. Each change comes back as a **prepared transaction**: `sour
 
 ## Funding modes
 
-- **Balance mode.** The business has a treasury smart account. Creating an API key adds an Ed25519 signer to that account, limited by an on-chain spending-limit policy that the owner approves with their passkey (for example 500 USDC a day). Payline's server signs payouts with that key; the contract-level policy, not our code, stops it at the limit. Revoking the key removes the signer.
+- **Balance mode (planned, not built yet).** Today `POST /v1/payouts` accepts only `funding_mode: "deposit"`. The design: the business has a treasury smart account; creating an API key would add an Ed25519 signer to it, limited by an on-chain spending-limit policy that the owner approves with their passkey (for example 500 USDC a day). Payline's server would sign payouts with that key, and the contract-level policy, not our code, would stop it at the limit. Revoking the key would remove the signer.
 - **Treasury funding over CCTP (testnet).** The employer moves USDC from Base Sepolia or Ethereum Sepolia into the Stellar treasury with Circle's CCTP V2: `POST /v1/funding/cctp` gives the two calls their own wallet signs (approve, then `depositForBurnWithHook` to Circle's CctpForwarder on Stellar), they post the burn hash, and PayLine relays Circle's attested message. An intent is `received`, and its USDC counted, only once the Stellar transaction is confirmed. Off unless the API has `CCTP_RELAYER_SECRET`. How it works: `ARCHITECTURE.md`, "Treasury funding over CCTP".
 - **Deposit mode.** No treasury needed. Each payout gets its own **muxed address** (`M...`) on the anchor account, so deposits are matched to payouts by Stellar itself, with no memo to forget. The payer sends exactly `total_usdc` before `funds_deadline`.
 

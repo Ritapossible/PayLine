@@ -9,7 +9,7 @@
 //! - There is no upgrade function and no function that changes the config.
 //! - Private receipts (`commit_receipt`, `verify_receipt_proof`) only read
 //!   receipts: they add a Poseidon Merkle tree of paid receipts beside them
-//!   and a Groth16 verifier. See `zk.rs` and `docs/private-receipts.md`.
+//!   and a Groth16 verifier. See `zk.rs` and `PRIVATE_RECEIPTS.md`.
 #![no_std]
 
 mod math;

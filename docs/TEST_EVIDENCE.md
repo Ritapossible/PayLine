@@ -1,0 +1,68 @@
+# Test evidence
+
+What has been tested, how, and what has not been run yet. Numbers are from a local run of the same steps CI runs, on `main` at `c4663ec` (17 December 2026). CI (`.github/workflows/ci.yml`) runs them on every push to `main` and every pull request.
+
+## Automated tests
+
+### TypeScript (CI job `typescript`, with Postgres 16)
+
+`pnpm -F "./packages/**" build && pnpm typecheck && pnpm lint && pnpm test`
+
+| Package | Test files | Tests | What they cover |
+|---|---|---|---|
+| `services/api` | 15 | 149 | Sign-in (SEP-10 and Privy), API keys, quotes, payouts, payroll preview and submit, x402 caps and holds, CCTP funding path with mocked attestations, webhooks (signing, ordering, retries, SSRF guard), receipts read-back, rate limits, `openapi.yaml` against the routes |
+| `services/anchor` | 9 | 65 | HTTP routes (SEP-10, SEP-38), pricing, chain reads, Horizon deposit records, payroll leg checks, private-receipt commits, sandbox bank outcomes, config |
+| `packages/shared` | 5 | 29 | 7-decimal money math, splits, rate and gap, CBN rate parsing, bank codes, ids |
+| `packages/chains` | 1 | 27 | CCTP V2 message decoding, field checks, hook data layout |
+| `packages/bank-rail` | 1 | 15 | Nomba adapter, final status only from the provider |
+| `apps/web` | 4 | 15 | Signed fetch, Privy config, stored session, reload-to-top |
+| `services/mcp` | 2 | 12 | The six MCP tools over the API's keyless routes |
+| `packages/zk` | 2 | 12 | Private-receipt witness and Groth16 proofs |
+| `packages/sdk` | 3 | 8 | Typed client and `verifyWebhook()` |
+| `packages/db` | 1 | 4 | Migrations and pool per schema |
+| `packages/stellar` | 1 | 4 | Contract ScVal encoders for the registry |
+| **Total** | **44** | **340** | All passed, none skipped |
+
+### Rust contracts (CI job `contracts`)
+
+`cargo fmt --all -- --check && cargo clippy --all-targets -- -D warnings && cargo test`
+
+| Crate | Tests | What they cover |
+|---|---|---|
+| `payline_registry` | 34 | Owner-only destinations, refused redirects (admin, treasury, agent key), `run_payroll` legs and receipts, `DestinationChanged`, duplicate runs, payees and payouts, bounds and checked math, append-only receipt outcomes, receipt tree and Groth16 verification |
+| `payroll_bench` | 2 | The benchmark contract used to size `run_payroll` |
+
+Formatting and clippy with `-D warnings` pass.
+
+## Live runs on Stellar testnet
+
+Each of these ran against testnet and the Nomba sandbox. Transaction links are in the README, "Contract and transactions", and the ids are saved in [`deploy/testnet.json`](../deploy/testnet.json).
+
+| Command | What it proved |
+|---|---|
+| `pnpm setup:testnet` | Treasury, anchor, settler and demo agent accounts created, funded and given testnet USDC |
+| `pnpm smoke:registry` | A payroll run straight on the contract, with the live CBN rate on the receipt |
+| `pnpm smoke:bank` | Nomba sandbox: banks, name lookup, a transfer and a refused transfer |
+| `pnpm smoke:anchor` | Deposit to a muxed address, on-chain receipt, bank transfer, and refund after a refused transfer |
+| `pnpm smoke:api` | Stellar sign-in, then create, use and revoke an API key |
+| `pnpm smoke:payouts` | A payout through the REST API with a key: quote, deposit, receipt, bank transfer, refund |
+| `pnpm demo:agent` | An outside agent paying a bank account over x402, settled by the x402.org facilitator |
+| `pnpm bench:limit` | 66 payees fit one `run_payroll` call; production calls are capped at 50 |
+
+## Not yet run live
+
+These are built and covered by the automated tests above, but have not run end to end on testnet:
+
+| Item | Why not yet | How to run it |
+|---|---|---|
+| Payroll through the API (`pnpm smoke:payroll`) and the demo team (`pnpm seed:demo`) | Needs the contract redeployed with the review fixes, and the anchor and API running | `README.md`, "How to run" |
+| Contract review fixes (treasury balance check, bounds) | In the code and tests; the deployed contract predates them | Redeploy, then set the new `PAYLINE_CONTRACT_ID` (`DEPLOY.md`) |
+| CCTP inbound funding (`smoke:funding`) | Needs `CCTP_RELAYER_SECRET` and a throwaway EVM test wallet | `ARCHITECTURE.md`, "Treasury funding over CCTP" |
+| Private receipts on testnet | Needs the contract redeployed and `PROOF_SECRET` set | `PRIVATE_RECEIPTS.md` |
+| Hosted API, anchor and MCP server | Not hosted yet; the web app on Vercel shows sample data until then | `DEPLOY.md` |
+
+## Not tested
+
+- Load and concurrency beyond the advisory-lock tests in `services/api`.
+- Browser end-to-end tests of the web app.
+- Any external security review. See [`SECURITY.md`](../SECURITY.md) and [`THREAT_MODEL.md`](THREAT_MODEL.md).
