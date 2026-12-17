@@ -17,7 +17,7 @@ With Payline, the employer signs **one** Stellar transaction that pays everyone 
 - Every naira leg gets an on-chain **rate receipt**: the executed rate, the CBN reference rate, the gap in basis points, and our fee on its own line.
 - **AI agents** can pay any Nigerian bank account in naira over x402 or through the MCP server, and an agent can be a payee whose pay follows its human owner's split.
 
-Four ways in, one payout engine. The web app has a page for each audience and a `/demo` page that needs no sign-up; until the back end is hosted, the hosted site runs on sample data.
+Four ways in, one payout engine. The web app has a page for each audience and a `/demo` page that needs no sign-up; until the back end is hosted, the hosted site runs on sample data. Once it is, `/demo` also has a live step where a visitor sends a small testnet payout and watches each step settle on Stellar testnet (see "Live demo on /demo" in [`DEPLOY.md`](DEPLOY.md)).
 
 | Surface | For | Status |
 |---|---|---|
@@ -57,7 +57,7 @@ Everything else:
 ```bash
 pnpm install
 cp .env.example .env
-pnpm setup:testnet     # creates and funds the treasury, anchor, settler and demo agent accounts, buys testnet USDC
+pnpm setup:testnet     # creates and funds the treasury, anchor, settler, demo agent and live /demo accounts, buys testnet USDC
 pnpm test              # TypeScript unit tests
 pnpm smoke:bank        # live check against the Nomba sandbox: banks, name lookup, a transfer, a refused transfer
 pnpm smoke:anchor      # live end to end on testnet: deposit, on-chain receipt, Nomba transfer, refunds (needs Postgres)
@@ -116,6 +116,7 @@ This contract was deployed on 15 December. The review fixes since then (a treasu
 | Hosting | Web app deployed on Vercel. The API, anchor and MCP server are not hosted yet; the Docker image and steps are ready ([`DEPLOY.md`](DEPLOY.md)) |
 | Dashboard and payee app screens | Built: overview, single payout, payroll run, payees, payslips, the payee's own page, public receipts, and a developers page for API keys and webhooks |
 | Public pages | Built: home, Personal, Business, Agents and Developers pages, and `/demo`, where people and agents can try PayLine with no sign-up |
+| Live step on `/demo` | Built: a demo wallet pays a sandbox bank account over x402 for the visitor and the screen follows it on-chain; turns on once the back end is hosted, not yet run against a hosted API |
 | Data on the hosted site | Sample data only, until the API is hosted. Live data needs a sign-in: a Stellar wallet (Freighter), or email or Google through PayLine's Privy app once its app id is set. Approving money needs a linked wallet; the passkey wallet is not built |
 
 **What's left to make the rest live on testnet:** redeploy `payline_registry` so the review fixes and private receipts are on-chain, host the API and anchor, then run `pnpm smoke:payroll`, `pnpm seed:demo` and, if wanted, `pnpm smoke:funding` and the private-receipt proof run for fresh transaction hashes. These are setup steps, not missing code.

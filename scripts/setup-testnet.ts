@@ -1,8 +1,8 @@
 /**
  * Day-1 testnet setup. Safe to run any number of times.
  *
- * For each Payline system account (treasury, anchor, settler, fees) and the demo
- * agent's wallet it:
+ * For each Payline system account (treasury, anchor, settler, fees), the demo
+ * agent's wallet and the live /demo wallet it:
  *   1. creates a keypair if `.env` has none (the secret goes to `.env` only, never stdout),
  *   2. funds the account with friendbot if it does not exist yet,
  *   3. adds a USDC trustline where the role holds USDC,
@@ -35,7 +35,7 @@ import {
 const RPC_URL = "https://soroban-testnet.stellar.org";
 
 interface Role {
-  readonly name: "treasury" | "anchor" | "settler" | "fees" | "agent" | "relayer";
+  readonly name: "treasury" | "anchor" | "settler" | "fees" | "agent" | "liveDemo" | "relayer";
   readonly envKey: string;
   /** USDC this account should hold; null means it needs no USDC trustline. */
   readonly usdcTarget: string | null;
@@ -48,6 +48,9 @@ const ROLES: readonly Role[] = [
   { name: "fees", envKey: "FEES_SECRET", usdcTarget: "0" },
   // The wallet of the demo agent (pnpm demo:agent). It is an outside client: Payline never holds it.
   { name: "agent", envKey: "AGENT_DEMO_SECRET", usdcTarget: "20" },
+  // The wallet behind the live step on /demo. Also an outside client: its secret goes only to the web
+  // host's server settings (LIVE_DEMO_PAYER_SECRET), never to the API. Each live payout spends about 1 USDC.
+  { name: "liveDemo", envKey: "LIVE_DEMO_PAYER_SECRET", usdcTarget: "50" },
   // Sends Circle's CCTP mint_and_forward so USDC from other chains lands in the treasury. XLM for fees only, never USDC.
   { name: "relayer", envKey: "CCTP_RELAYER_SECRET", usdcTarget: null },
 ];
