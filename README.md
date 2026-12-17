@@ -116,10 +116,11 @@ This contract was deployed on 15 December. The review fixes since then (a treasu
 | Hosting | Web app deployed on Vercel. The API, anchor and MCP server are not hosted yet; the Docker image and steps are ready ([`DEPLOY.md`](DEPLOY.md)) |
 | Dashboard and payee app screens | Built: overview, single payout, payroll run, payees, payslips, the payee's own page, public receipts, and a developers page for API keys and webhooks |
 | Public pages | Built: home, Personal, Business, Agents and Developers pages, and `/demo`, where people and agents can try PayLine with no sign-up |
+| Passkey wallets | Built: people who sign in with email or Google can make a passkey smart wallet right after sign-up and approve with a fingerprint, no extension. Built on OpenZeppelin `stellar-accounts` (MIT), with a treasury-level daily spending limit checked on chain. Not yet run on testnet or tried in a real browser. An employer treasury on a passkey wallet and API-key signers are not wired up ([`docs/TREASURY_ACCOUNT.md`](docs/TREASURY_ACCOUNT.md)) |
 | Live step on `/demo` | Built: a demo wallet pays a sandbox bank account over x402 for the visitor and the screen follows it on-chain; turns on once the back end is hosted, not yet run against a hosted API |
-| Data on the hosted site | Sample data only, until the API is hosted. Live data needs a sign-in: a Stellar wallet (Freighter), or email or Google through PayLine's Privy app once its app id is set. Approving money needs a linked wallet; the passkey wallet is not built |
+| Data on the hosted site | Sample data only, until the API is hosted. Live data needs a sign-in: a Stellar wallet (Freighter), or email or Google through PayLine's Privy app once its app id is set. Approving money needs a Stellar wallet: Freighter, or a passkey wallet made on the site |
 
-**What's left to make the rest live on testnet:** redeploy `payline_registry` so the review fixes and private receipts are on-chain, host the API and anchor, then run `pnpm smoke:payroll`, `pnpm seed:demo` and, if wanted, `pnpm smoke:funding` and the private-receipt proof run for fresh transaction hashes. These are setup steps, not missing code.
+**What's left to make the rest live on testnet:** redeploy `payline_registry` so the review fixes and private receipts are on-chain, host the API and anchor, then run `pnpm smoke:payroll`, `pnpm seed:demo` and, if wanted, `pnpm smoke:funding` and the private-receipt proof run for fresh transaction hashes. Passkey wallets also need `pnpm deploy:treasury-kit` and the relayer settings in [`DEPLOY.md`](DEPLOY.md). These are setup steps, not missing code.
 
 **About the reference rate:** the contract records the CBN rate that Payline supplies and its date, and Payline keeps a SHA-256 of the exact CBN response it read. Anyone can query the CBN API for that date and compare.
 
@@ -158,7 +159,7 @@ This is a testnet prototype. Nomba's sandbox stands in for the bank leg (Paystac
 
 - **Cross-chain funding:** Circle CCTP on Stellar brings an employer's USDC from another chain into the Stellar treasury, with no wrapped assets. Built on testnet from Base Sepolia and Ethereum Sepolia (`POST /v1/funding/cctp`, see `ARCHITECTURE.md`), not yet run live; Solana and mainnet come later.
 - **Private receipts with ZK:** built and in `main`, not yet run on testnet: a payee proves a paid receipt's rate band, CBN date, gap bound and naira band without revealing who was paid or the bank account, verified on-chain with Stellar's BN254 and Poseidon host functions (`PRIVATE_RECEIPTS.md`). Public receipts stay as they are; payroll keeps its auditability.
-- **Passkey smart wallet and on-chain spending limits:** planned. Employers would approve money with a passkey instead of a browser extension wallet, and an API key would get its own treasury signer capped by a spending-limit policy on-chain ("balance mode" in `API.md`).
+- **Passkey treasury for employers and API-key signers:** the passkey wallet and its on-chain spending limit are built for email and Google users ([`docs/TREASURY_ACCOUNT.md`](docs/TREASURY_ACCOUNT.md)). Next: an employer treasury that is a passkey wallet (needs a registry redeploy), and API keys as limited treasury signers ("balance mode" in `API.md`).
 
 ## License
 

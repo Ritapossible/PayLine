@@ -2,13 +2,18 @@
 // unsigned transactions built for the signer who must sign them. The API holds
 // no key that can sign for the treasury, the admin or any payee owner, so
 // nothing here can move money or change a destination on its own.
-import { Account, BASE_FEE, Contract, FeeBumpTransaction, Networks, TransactionBuilder, rpc, scValToNative, type xdr } from "@stellar/stellar-sdk";
-import { RegistryError, registryErrorCode, scv } from "@payline/stellar";
+import { Account, Address, BASE_FEE, Contract, FeeBumpTransaction, Networks, Operation, StrKey, TransactionBuilder, rpc, scValToNative, type Keypair, xdr } from "@stellar/stellar-sdk";
+import { RegistryError, deployTreasuryAccount, parseTreasuryConfig, registryErrorCode, scv, type TreasuryRules } from "@payline/stellar";
 import { ChainUnavailable } from "./chain-receipts.js";
 
 /** The all-zero account the Stellar SDK uses for read-only simulations. It never signs. */
 const NULL_ACCOUNT = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
 const FEE = (BigInt(BASE_FEE) * 10n).toString();
+/** Ledgers close about every 5 seconds; a passkey signature outlives the transaction's time window by this many. */
+const LEDGER_MS = 5_000;
+const AUTH_MARGIN_LEDGERS = 12;
+/** The most the relayer pays in resource fees for one call a contract account signed (stroops; 2 XLM). */
+const MAX_SPONSORED_RESOURCE_FEE = 20_000_000n;
 
 export interface RegistryConfig {
   readonly admin: string;
@@ -61,7 +66,14 @@ export class ContractRefused extends Error {
 }
 
 export interface PrepareInput {
+  /**
+   * Who signs: a G... account signs the whole transaction; a C... contract
+   * account (a passkey wallet) signs only its authorization entries, and the
+   * relayer becomes the transaction's source and pays the fee.
+   */
   readonly source: string;
+  /** The contract to call; the registry unless set (a passkey wallet's own settings). */
+  readonly contractId?: string;
   readonly method: string;
   readonly args: xdr.ScVal[];
   readonly maxTime: Date;
@@ -85,6 +97,64 @@ export interface Registry {
   submit(envelope: string): Promise<SubmitResult>;
   /** Where a transaction stands now; `pending` when the network has not seen it (yet). */
   status(hash: string): Promise<SubmitResult>;
+  /**
+   * Sends a call that a contract account authorized: `auth` is the prepared
+   * transaction's authorization entries, signed. The relayer builds a new
+   * transaction around them, simulates it with the signatures (so the fee
+   * covers the account's own checks), signs it as fee payer and sends it.
+   * `onBuilt` runs before anything is sent, so the new hash can be stored.
+   */
+  sponsor(prepared: string, auth: readonly xdr.SorobanAuthorizationEntry[], onBuilt: (built: { hash: string; envelope: string }) => Promise<void>): Promise<SubmitResult>;
+}
+
+export interface WalletSettings {
+  /** USDC stroops (7 decimals) the wallet may send per window. */
+  readonly spendingLimit: bigint;
+  readonly periodLedgers: number;
+}
+
+/** Deploys and reads passkey wallets (treasury smart accounts). */
+export interface WalletChain {
+  /** Deploys one wallet from the uploaded code and returns its address. */
+  deployWallet(accountWasmHash: string, constructorArgs: xdr.ScVal[]): Promise<{ contractId: string; hash: string }>;
+  walletRules(contractId: string): Promise<TreasuryRules>;
+  walletSettings(contractId: string): Promise<WalletSettings>;
+}
+
+/** Every entry must be address credentials for `account`; anything else is refused before it is signed. */
+export function onlyAccountAuth(entries: readonly xdr.SorobanAuthorizationEntry[], account: string): void {
+  if (entries.length === 0) throw new ContractRefused(`the call needs no authorization from ${account}`, null);
+  for (const e of entries) {
+    if (e.credentials.type !== "sorobanCredentialsAddress" || Address.fromScAddress(e.credentials.address.address).toString() !== account) {
+      throw new ContractRefused(`the call needs authorization from someone other than ${account}`, null);
+    }
+  }
+}
+
+/** The entry with its signature set to void and its expiry kept: what was prepared, unsigned. */
+export function unsignedEntry(e: xdr.SorobanAuthorizationEntry, expirationLedger?: number): xdr.SorobanAuthorizationEntry {
+  if (e.credentials.type !== "sorobanCredentialsAddress") return e;
+  const c = e.credentials.address;
+  return new xdr.SorobanAuthorizationEntry({
+    credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
+      new xdr.SorobanAddressCredentials({
+        address: c.address,
+        nonce: c.nonce,
+        signatureExpirationLedger: expirationLedger ?? c.signatureExpirationLedger,
+        signature: xdr.ScVal.scvVoid(),
+      }),
+    ),
+    rootInvocation: e.rootInvocation,
+  });
+}
+
+/** The authorization entries inside a prepared transaction's one contract call. */
+export function preparedAuth(envelope: string, passphrase: string): { func: xdr.HostFunction; auth: xdr.SorobanAuthorizationEntry[]; maxTime: number } {
+  const tx = TransactionBuilder.fromXDR(envelope, passphrase);
+  if (tx instanceof FeeBumpTransaction) throw new Error("fee bump transactions are not accepted");
+  const op = tx.operations[0];
+  if (tx.operations.length !== 1 || op?.type !== "invokeHostFunction") throw new Error("expected one contract call");
+  return { func: op.func, auth: op.auth ?? [], maxTime: Number(tx.timeBounds?.maxTime ?? 0) };
 }
 
 const toBool = (v: unknown): boolean => v === true;
@@ -137,18 +207,39 @@ export interface RpcRegistryOptions {
   readonly rpcUrl: string;
   readonly contractId: string;
   readonly networkPassphrase?: string;
+  /**
+   * Pays the fee for calls that passkey wallets sign, and deploys them. Holds
+   * XLM only; it is no signer on any wallet. Without it, contract accounts
+   * cannot be prepared for.
+   */
+  readonly relayer?: Keypair;
 }
 
-export class RpcRegistry implements Registry {
+export class RpcRegistry implements Registry, WalletChain {
   readonly #server: rpc.Server;
   readonly #contractId: string;
   readonly #passphrase: string;
+  readonly #relayer: Keypair | undefined;
+  /** The relayer sends one transaction at a time, so two never take the same sequence number. */
+  #relayerQueue: Promise<unknown> = Promise.resolve();
   #config: Promise<RegistryConfig> | undefined;
 
   constructor(options: RpcRegistryOptions) {
     this.#server = new rpc.Server(options.rpcUrl, { allowHttp: options.rpcUrl.startsWith("http://") });
     this.#contractId = options.contractId;
     this.#passphrase = options.networkPassphrase ?? Networks.TESTNET;
+    this.#relayer = options.relayer;
+  }
+
+  #relayerKey(): Keypair {
+    if (!this.#relayer) throw new Error("passkey wallets are off: PASSKEY_RELAYER_SECRET is not set");
+    return this.#relayer;
+  }
+
+  #alone<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.#relayerQueue.then(work, work);
+    this.#relayerQueue = run.catch(() => undefined);
+    return run;
   }
 
   /** Fixed when the contract was constructed, so one successful read is kept. */
@@ -186,21 +277,98 @@ export class RpcRegistry implements Registry {
   }
 
   async prepare(input: PrepareInput): Promise<PreparedTransaction> {
+    const byContract = StrKey.isValidContract(input.source);
+    const source = byContract ? this.#relayerKey().publicKey() : input.source;
     let account: Account;
     try {
-      const loaded = await this.#server.getAccount(input.source);
-      account = new Account(input.source, (BigInt(loaded.sequenceNumber()) + BigInt(input.sequenceOffset ?? 0)).toString());
+      const loaded = await this.#server.getAccount(source);
+      account = new Account(source, (BigInt(loaded.sequenceNumber()) + BigInt(input.sequenceOffset ?? 0)).toString());
     } catch (error) {
-      throw new ChainUnavailable(`could not load ${input.source} from Soroban RPC: ${(error as Error).message}`);
+      throw new ChainUnavailable(`could not load ${source} from Soroban RPC: ${(error as Error).message}`);
     }
-    const raw = new TransactionBuilder(account, { fee: FEE, networkPassphrase: this.#passphrase })
-      .addOperation(new Contract(this.#contractId).call(input.method, ...input.args))
-      .setTimebounds(0, Math.floor(input.maxTime.getTime() / 1000))
-      .build();
+    const build = (op: xdr.Operation) =>
+      new TransactionBuilder(new Account(account.accountId(), account.sequenceNumber()), { fee: FEE, networkPassphrase: this.#passphrase })
+        .addOperation(op)
+        .setTimebounds(0, Math.floor(input.maxTime.getTime() / 1000))
+        .build();
+    const call = new Contract(input.contractId ?? this.#contractId).call(input.method, ...input.args);
+    const raw = build(call);
     const simulation = await this.#simulate(raw);
     if (rpc.Api.isSimulationError(simulation)) throw new ContractRefused(simulation.error, registryErrorCode(simulation.error));
-    const prepared = rpc.assembleTransaction(raw, simulation).build();
+    if (!byContract) {
+      const prepared = rpc.assembleTransaction(raw, simulation).build();
+      return { xdr: prepared.toXDR(), hash: Buffer.from(prepared.hash()).toString("hex"), maxTime: input.maxTime };
+    }
+    // A passkey wallet signs only its authorization entries. They must all be the
+    // wallet's, and stay valid a little past the transaction's time window.
+    const entries = simulation.result?.auth ?? [];
+    onlyAccountAuth(entries, input.source);
+    let latest: number;
+    try {
+      latest = (await this.#server.getLatestLedger()).sequence;
+    } catch (error) {
+      throw new ChainUnavailable(`Soroban RPC: ${(error as Error).message}`);
+    }
+    const expiration = latest + Math.ceil(Math.max(0, input.maxTime.getTime() - Date.now()) / LEDGER_MS) + AUTH_MARGIN_LEDGERS;
+    const body = call.body;
+    if (body.type !== "invokeHostFunction") throw new Error("expected a contract call");
+    const withAuth = Operation.invokeHostFunction({ func: body.invokeHostFunctionOp.hostFunction, auth: entries.map((e) => unsignedEntry(e, expiration)) });
+    const prepared = rpc.assembleTransaction(build(withAuth), simulation).build();
     return { xdr: prepared.toXDR(), hash: Buffer.from(prepared.hash()).toString("hex"), maxTime: input.maxTime };
+  }
+
+  sponsor(prepared: string, auth: readonly xdr.SorobanAuthorizationEntry[], onBuilt: (built: { hash: string; envelope: string }) => Promise<void>): Promise<SubmitResult> {
+    const relayer = this.#relayerKey();
+    const { func, maxTime } = preparedAuth(prepared, this.#passphrase);
+    return this.#alone(async () => {
+      let loaded: Account;
+      try {
+        loaded = await this.#server.getAccount(relayer.publicKey());
+      } catch (error) {
+        throw new ChainUnavailable(`could not load the relayer from Soroban RPC: ${(error as Error).message}`);
+      }
+      const raw = new TransactionBuilder(loaded, { fee: FEE, networkPassphrase: this.#passphrase })
+        .addOperation(Operation.invokeHostFunction({ func, auth: [...auth] }))
+        .setTimebounds(0, maxTime)
+        .build();
+      // With signatures in place the simulation runs the account's checks for real.
+      const simulation = await this.#simulate(raw);
+      const hash = Buffer.from(raw.hash()).toString("hex");
+      if (rpc.Api.isSimulationError(simulation)) {
+        return { status: "failed", hash, error: `refused before sending: ${simulation.error.split("\n")[0] ?? simulation.error}`, contractError: registryErrorCode(simulation.error) };
+      }
+      if (BigInt(simulation.minResourceFee) > MAX_SPONSORED_RESOURCE_FEE) {
+        return { status: "failed", hash, error: `refused before sending: the network fee ${simulation.minResourceFee} stroops is above the relayer's limit`, contractError: null };
+      }
+      const tx = rpc.assembleTransaction(raw, simulation).build();
+      tx.sign(relayer);
+      const envelope = tx.toXDR();
+      await onBuilt({ hash: Buffer.from(tx.hash()).toString("hex"), envelope });
+      return this.submit(envelope);
+    });
+  }
+
+  deployWallet(accountWasmHash: string, constructorArgs: xdr.ScVal[]): Promise<{ contractId: string; hash: string }> {
+    const relayer = this.#relayerKey();
+    return this.#alone(async () => {
+      try {
+        return await deployTreasuryAccount({ server: this.#server, networkPassphrase: this.#passphrase, feePayer: relayer, accountWasmHash, constructorArgs });
+      } catch (error) {
+        throw new ChainUnavailable(`deploying the passkey wallet failed: ${(error as Error).message}`);
+      }
+    });
+  }
+
+  async walletRules(contractId: string): Promise<TreasuryRules> {
+    return parseTreasuryConfig(contractId, await this.#value(contractId, "treasury_config"));
+  }
+
+  async walletSettings(contractId: string): Promise<WalletSettings> {
+    const data = scValToNative(await this.#value(contractId, "treasury_limit")) as Record<string, unknown>;
+    const limit = data["spending_limit"];
+    const period = data["period_ledgers"];
+    if (typeof limit !== "bigint" || typeof period !== "number") throw new Error("treasury_limit returned an unexpected shape");
+    return { spendingLimit: limit, periodLedgers: period };
   }
 
   async submit(envelope: string): Promise<SubmitResult> {
@@ -249,14 +417,24 @@ export class RpcRegistry implements Registry {
   }
 
   async #read(contractId: string, method: string, args: xdr.ScVal[]): Promise<unknown> {
+    const value = await this.#readRaw(contractId, method, args);
+    return value === undefined ? undefined : scValToNative(value);
+  }
+
+  async #value(contractId: string, method: string): Promise<xdr.ScVal> {
+    const value = await this.#readRaw(contractId, method, []);
+    if (value === undefined) throw new Error(`${method} returned nothing`);
+    return value;
+  }
+
+  async #readRaw(contractId: string, method: string, args: xdr.ScVal[]): Promise<xdr.ScVal | undefined> {
     const tx = new TransactionBuilder(new Account(NULL_ACCOUNT, "0"), { fee: BASE_FEE, networkPassphrase: this.#passphrase })
       .addOperation(new Contract(contractId).call(method, ...args))
       .setTimeout(30)
       .build();
     const simulation = await this.#simulate(tx);
     if (rpc.Api.isSimulationError(simulation)) throw new ContractRefused(simulation.error, registryErrorCode(simulation.error));
-    const value = simulation.result?.retval;
-    return value === undefined ? undefined : scValToNative(value);
+    return simulation.result?.retval;
   }
 
   async #simulate(tx: Parameters<rpc.Server["simulateTransaction"]>[0]): Promise<rpc.Api.SimulateTransactionResponse> {

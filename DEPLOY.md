@@ -118,6 +118,11 @@ step on `/demo`, goes on the web host as a server-only variable (no
 | `NOMBA_ACCOUNT_ID` | no | no | Nomba sandbox |
 | `SANDBOX_ASSUME_PAID_AFTER_SECONDS` | no | no | Sandbox only. Leave `0` when the Nomba keys are set |
 | `PROOF_SECRET` | no | yes | Private receipts, off when empty: the anchor commits each paid payout to the contract's private-receipt tree under a holder derived from it (32+ bytes, not `BANK_REF_SECRET`). Set it only on a contract deployed with `commit_receipt`, and never change it once receipts are committed (`PRIVATE_RECEIPTS.md`) |
+| `PASSKEY_RELAYER_SECRET` | no | yes | The passkey wallet relayer: a testnet account that holds XLM only, deploys each person's passkey wallet and pays the fee for what that wallet approves. It is never a signer on any wallet. Empty turns `/v1/passkey-wallet` off |
+| `TREASURY_KIT_WEBAUTHN_VERIFIER` | with the relayer | no | The passkey verifier contract from `pnpm deploy:treasury-kit` |
+| `TREASURY_KIT_THRESHOLD_POLICY` | with the relayer | no | The threshold policy contract from `pnpm deploy:treasury-kit` |
+| `TREASURY_KIT_SPENDING_POLICY` | with the relayer | no | The spending-limit policy contract from `pnpm deploy:treasury-kit` |
+| `TREASURY_KIT_ACCOUNT_WASM_HASH` | with the relayer | no | The wallet code hash (64 hex) from `pnpm deploy:treasury-kit` |
 
 ### api
 
@@ -220,6 +225,39 @@ Sources:
 - Solana programs (for the next source chain): https://developers.circle.com/cctp/references/solana-programs
 
 To try it end to end, see "Smoke path" in ARCHITECTURE.md's "Treasury funding over CCTP".
+
+## Passkey wallets (testnet)
+
+People who sign in with email or Google through Privy have no Stellar wallet, so
+they could not approve anything that needs a signature (accepting an invite,
+setting where their pay goes) without installing Freighter. A passkey wallet
+fixes that: the site offers, right after sign-up and at "Link a Stellar wallet",
+to make a Stellar smart wallet whose only owner is a passkey on their device.
+They approve with a fingerprint or face unlock and no extension. Linking
+Freighter stays as the other option.
+
+The wallet is built on OpenZeppelin's `stellar-accounts` (MIT); see
+[docs/TREASURY_ACCOUNT.md](docs/TREASURY_ACCOUNT.md) for the rules, the
+treasury-level spending limit and what it does not do.
+
+To turn it on:
+
+1. Build the contracts in `contracts/treasury_account` (`stellar contract build`).
+2. `pnpm setup:testnet` creates and funds the relayer (`PASSKEY_RELAYER_SECRET`,
+   XLM only).
+3. `pnpm deploy:treasury-kit` deploys the shared verifiers and policies once and
+   uploads the wallet code. It writes the four `TREASURY_KIT_*` lines to `.env`.
+4. Optional: `pnpm smoke:treasury-account` makes a throwaway wallet with a
+   software passkey and checks that the spending limit holds on chain.
+5. Set `PASSKEY_RELAYER_SECRET` and the four `TREASURY_KIT_*` values on the API.
+   The browser's origin must be in `API_CORS_ORIGINS`, because the API checks each
+   passkey approval against it.
+6. A passkey belongs to the site's hostname. One made on a Vercel preview address
+   only works there, so make real wallets on the site's final domain.
+
+The relayer deploys each wallet and pays the network fee when a wallet's approval
+is sent. It holds XLM only and is never a signer, so it cannot move anyone's
+USDC. Keep it topped up with Friendbot.
 
 ## Live demo on /demo
 

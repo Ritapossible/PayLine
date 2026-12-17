@@ -51,7 +51,7 @@ function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
 
 /** Offers the sign-in this account is missing: a wallet for email sessions, email or Google for wallet sessions. */
 function LinkSignIn({ me, onLinked }: { me: Me; onLinked: () => void }) {
-  const { session, linkStellarWallet, linkPrivy } = useSession();
+  const { session, linkPrivy } = useSession();
   const privy = usePrivyAuth();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -64,7 +64,7 @@ function LinkSignIn({ me, onLinked }: { me: Me; onLinked: () => void }) {
     setBusy(true);
     setError(null);
     try {
-      await (kind === "wallet" ? linkStellarWallet() : linkPrivy());
+      await linkPrivy();
       onLinked();
     } catch (e) {
       setError(errorMessage(e));
@@ -73,17 +73,21 @@ function LinkSignIn({ me, onLinked }: { me: Me; onLinked: () => void }) {
     }
   }
 
+  const style =
+    "flex w-full items-center justify-center gap-2 rounded-full bg-ink py-2 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-60";
   return (
     <div className="mt-3">
-      <button
-        type="button"
-        onClick={link}
-        disabled={busy}
-        className="flex w-full items-center justify-center gap-2 rounded-full bg-ink py-2 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-60"
-      >
-        <Link2 className="size-3.5" aria-hidden /> {busy ? "Linking…" : kind === "wallet" ? "Link a Stellar wallet" : "Add email or Google"}
-      </button>
-      {kind === "wallet" && !error && <p className="mt-2 text-[0.7rem] leading-snug text-muted">Needed to approve money.</p>}
+      {kind === "wallet" ? (
+        // A passkey wallet (no extension) or Freighter: the wallet page offers both.
+        <Link href="/app/wallet" className={style}>
+          <Link2 className="size-3.5" aria-hidden /> Link a Stellar wallet
+        </Link>
+      ) : (
+        <button type="button" onClick={link} disabled={busy} className={style}>
+          <Link2 className="size-3.5" aria-hidden /> {busy ? "Linking…" : "Add email or Google"}
+        </button>
+      )}
+      {kind === "wallet" && <p className="mt-2 text-[0.7rem] leading-snug text-muted">Needed to approve money. A passkey works, with no extension.</p>}
       {error && <p className="mt-2 text-[0.7rem] leading-snug text-bad">{error}</p>}
     </div>
   );
@@ -104,7 +108,20 @@ function AccountCard() {
         </div>
         <div className="min-w-0">
           <p className="truncate text-sm font-medium">{me.data?.organization.name ?? "Your organization"}</p>
-          <p className="truncate text-xs text-muted">{subject ? <Mono>{shortAddress(subject, 5)}</Mono> : viaEmail ? "Signed in with email or Google" : "Signed in"}</p>
+          <p className="truncate text-xs text-muted">
+            {subject && !sample ? (
+              <Link href="/app/wallet" className="hover:text-ink hover:underline" title={subject.startsWith("C") ? "Passkey wallet" : "Wallet"}>
+                <Mono>{shortAddress(subject, 5)}</Mono>
+                {subject.startsWith("C") ? " · passkey" : ""}
+              </Link>
+            ) : subject ? (
+              <Mono>{shortAddress(subject, 5)}</Mono>
+            ) : viaEmail ? (
+              "Signed in with email or Google"
+            ) : (
+              "Signed in"
+            )}
+          </p>
         </div>
       </div>
       {me.data && <LinkSignIn me={me.data} onLinked={me.reload} />}

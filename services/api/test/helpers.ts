@@ -31,6 +31,7 @@ import { PayrollService } from "../src/payroll.js";
 import { FakeRegistry } from "./fake-registry.js";
 import { FakeAttestations, FakeReceiver } from "./fake-cctp.js";
 import { FundingService } from "../src/funding.js";
+import { PasskeyWalletService } from "../src/passkey-wallets.js";
 
 export const USDC_SAC = new Asset("USDC", USDC_ISSUER).contractId(Networks.TESTNET);
 
@@ -147,6 +148,12 @@ export class FakeReceipts implements ReceiptReader {
 export const BASE = "http://api.test";
 export const PRIVY_APP = "clpaylinetestapp0001";
 export const DASHBOARD = "https://app.payline.test";
+/** Shared contracts from deploy:treasury-kit, as the API's config names them. */
+export const PASSKEY_KIT = {
+  webauthnVerifier: "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+  thresholdPolicy: "CABAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAFNSZ",
+  spendingPolicy: "CABQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGAYDAMBQGCK3",
+} as const;
 
 /** Accounts in these tests do not exist on-chain, so SEP-10 checks the master key. */
 const horizon = { loadAccount: () => Promise.reject(new NotFoundError("not found", {})) } as unknown as Horizon.Server;
@@ -162,6 +169,7 @@ export interface Harness {
   readonly receipts: FakeReceipts;
   readonly registry: FakeRegistry;
   readonly payroll: PayrollService;
+  readonly passkeyWallets: PasskeyWalletService;
   readonly funding: FundingService;
   readonly attestations: FakeAttestations;
   readonly receiver: FakeReceiver;
@@ -174,7 +182,7 @@ export interface Harness {
 }
 
 export async function harness(
-  options: { privy?: boolean; limits?: Partial<Record<LimitGroup, number>>; trustProxy?: number | readonly string[]; privateProofs?: Omit<PrivateProofOptions, "contractId"> } = {},
+  options: { privy?: boolean; passkey?: boolean; limits?: Partial<Record<LimitGroup, number>>; trustProxy?: number | readonly string[]; privateProofs?: Omit<PrivateProofOptions, "contractId"> } = {},
 ): Promise<Harness> {
   const db = createDb(url ?? "");
   await db.query(`drop schema if exists ${SCHEMA} cascade`);
@@ -235,6 +243,21 @@ export async function harness(
     referenceRate: () => Promise.resolve({ rate: 13_970_317_000n, rateDate: "2026-12-14" }),
     now,
   });
+  const passkeyWallets = new PasskeyWalletService({
+    db,
+    chain: registry,
+    config: {
+      relayer: registry.relayer,
+      webauthnVerifier: PASSKEY_KIT.webauthnVerifier,
+      thresholdPolicy: PASSKEY_KIT.thresholdPolicy,
+      spendingPolicy: PASSKEY_KIT.spendingPolicy,
+      accountWasmHash: "ab".repeat(32),
+    },
+    registryContractId: CONTRACT_ID,
+    usdcIssuer: USDC_ISSUER,
+    allowedOrigin: (origin) => origin === DASHBOARD,
+    now,
+  });
   const attestations = new FakeAttestations();
   const receiver = new FakeReceiver();
   receiver.now = now;
@@ -259,9 +282,10 @@ export async function harness(
     webhooks,
     payroll,
     funding,
+    ...(options.passkey === false ? {} : { passkeyWallets }),
     // Tests share one app and one caller IP, so keyless limits are generous unless a test sets its own.
     ...(options.trustProxy !== undefined ? { trustProxy: options.trustProxy } : {}),
-    limiter: new RateLimiter({ limits: options.limits ?? { resolve: 10_000, price: 10_000, x402: 10_000, read: 10_000, quote: 10_000, lookup: 10_000, payroll_preview: 10_000, private_proof: 10_000 } }),
+    limiter: new RateLimiter({ limits: options.limits ?? { resolve: 10_000, price: 10_000, x402: 10_000, read: 10_000, quote: 10_000, lookup: 10_000, payroll_preview: 10_000, private_proof: 10_000, passkey_wallet: 10_000 } }),
   });
 
   return {
@@ -275,6 +299,7 @@ export async function harness(
     receipts,
     registry,
     payroll,
+    passkeyWallets,
     funding,
     attestations,
     receiver,
@@ -308,5 +333,5 @@ export async function harness(
 export const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 
 export async function truncate(db: Db): Promise<void> {
-  await db.query("truncate funding_intents, prepared_txs, payroll_legs, payroll_runs, bank_accounts, webhook_deliveries, webhook_endpoints, events, payouts, quotes, agents, api_keys, identities, memberships, organizations, users, sep10_challenges cascade");
+  await db.query("truncate passkey_challenges, passkey_wallets, funding_intents, prepared_txs, payroll_legs, payroll_runs, bank_accounts, webhook_deliveries, webhook_endpoints, events, payouts, quotes, agents, api_keys, identities, memberships, organizations, users, sep10_challenges cascade");
 }

@@ -25,6 +25,7 @@ export type PreparedTransaction = Schemas["PreparedTransaction"];
 export type RegisteredBankAccount = Schemas["RegisteredBankAccount"];
 export type DestinationInput = Schemas["DestinationInput"];
 export type Me = Schemas["Me"];
+export type PasskeyWallet = Schemas["PasskeyWallet"];
 export type ResolvedAccount = Responses["ResolvedAccount"]["content"]["application/json"];
 
 export const SETTLEMENT_LABEL = "Live Stellar Testnet settlement · sandbox bank payout";

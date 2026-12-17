@@ -48,6 +48,25 @@ export interface ApiConfig {
    * payout's proof secret. Off (GET /v1/receipts/{id}/private-proof answers 503) when unset.
    */
   readonly proofSecret?: string;
+  /**
+   * Passkey wallets for people who sign in with email or Google; off (no
+   * /v1/passkey-wallet routes) until PASSKEY_RELAYER_SECRET is set.
+   */
+  readonly passkey?: PasskeyConfig;
+}
+
+export interface PasskeyConfig {
+  /**
+   * Deploys passkey wallets and pays the network fee for calls they sign. Holds
+   * XLM only: it is no signer on any wallet and cannot approve anything.
+   */
+  readonly relayer: Keypair;
+  /** Shared contracts from `pnpm deploy:treasury-kit`. */
+  readonly webauthnVerifier: string;
+  readonly thresholdPolicy: string;
+  readonly spendingPolicy: string;
+  /** The uploaded treasury account code, 64 hex characters. */
+  readonly accountWasmHash: string;
 }
 
 export interface CctpConfig {
@@ -170,6 +189,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
 
   const privyAppId = env["PRIVY_APP_ID"]?.trim();
   const cctp = readCctpConfig(env);
+  const passkey = readPasskeyConfig(env);
   const proofSecret = env["PROOF_SECRET"]?.trim();
   if (proofSecret && Buffer.byteLength(proofSecret) < 32) throw new ConfigError("PROOF_SECRET must be at least 32 bytes");
   const config: ApiConfig = {
@@ -194,7 +214,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     webhookSecret,
     webhookAllowPrivate: allowPrivate === "true",
   };
-  return { ...config, ...(privyAppId ? { privyAppId } : {}), ...(cctp ? { cctp } : {}), ...(proofSecret ? { proofSecret } : {}) };
+  return { ...config, ...(privyAppId ? { privyAppId } : {}), ...(cctp ? { cctp } : {}), ...(proofSecret ? { proofSecret } : {}), ...(passkey ? { passkey } : {}) };
 }
 
 export function readCctpConfig(env: NodeJS.ProcessEnv): CctpConfig | undefined {
@@ -211,4 +231,24 @@ export function readCctpConfig(env: NodeJS.ProcessEnv): CctpConfig | undefined {
   const finalityRaw = env["CCTP_MIN_FINALITY"]?.trim() || "2000";
   if (finalityRaw !== "1000" && finalityRaw !== "2000") throw new ConfigError("CCTP_MIN_FINALITY must be 2000 (Standard) or 1000 (Fast)");
   return { relayer: Keypair.fromSecret(relayer), irisUrl, maxFeeUnits, minFinality: Number(finalityRaw) };
+}
+
+export function readPasskeyConfig(env: NodeJS.ProcessEnv): PasskeyConfig | undefined {
+  const relayer = env["PASSKEY_RELAYER_SECRET"]?.trim();
+  if (!relayer) return undefined;
+  if (!StrKey.isValidEd25519SecretSeed(relayer)) throw new ConfigError("PASSKEY_RELAYER_SECRET is not a Stellar secret key");
+  const contract = (name: string) => {
+    const value = required(env, name);
+    if (!StrKey.isValidContract(value)) throw new ConfigError(`${name} is not a contract address (run pnpm deploy:treasury-kit)`);
+    return value;
+  };
+  const accountWasmHash = required(env, "TREASURY_KIT_ACCOUNT_WASM_HASH").toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(accountWasmHash)) throw new ConfigError("TREASURY_KIT_ACCOUNT_WASM_HASH must be 64 hex characters");
+  return {
+    relayer: Keypair.fromSecret(relayer),
+    webauthnVerifier: contract("TREASURY_KIT_WEBAUTHN_VERIFIER"),
+    thresholdPolicy: contract("TREASURY_KIT_THRESHOLD_POLICY"),
+    spendingPolicy: contract("TREASURY_KIT_SPENDING_POLICY"),
+    accountWasmHash,
+  };
 }

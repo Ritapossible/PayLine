@@ -1,11 +1,25 @@
 // An in-memory payline_registry with the same rules the contract enforces for
 // the calls the API prepares: real transactions are built, signed by the test
 // with the right keypair, and refused unless the source account signed them.
-import { Account, Asset, BASE_FEE, Contract, Keypair, Networks, TransactionBuilder, scValToNative, type Transaction, type xdr } from "@stellar/stellar-sdk";
-import { RegistryError } from "@payline/stellar";
+import { createHash, createPublicKey, randomBytes, verify } from "node:crypto";
+import { Account, Address, Asset, BASE_FEE, Contract, Keypair, Networks, Operation, StrKey, TransactionBuilder, scValToNative, xdr, type Transaction } from "@stellar/stellar-sdk";
+import { RegistryError, authDigest, entrySignaturePayload, ruleIdsFor, type TreasuryRules } from "@payline/stellar";
 import { executedRate, feeFor, gapBps, splitGross } from "@payline/shared";
 import { ChainUnavailable } from "../src/chain-receipts.js";
-import { ContractRefused, type ChainDestination, type ChainPayee, type PrepareInput, type PreparedTransaction, type Registry, type RegistryConfig, type SubmitResult } from "../src/registry.js";
+import {
+  ContractRefused,
+  onlyAccountAuth,
+  preparedAuth,
+  type ChainDestination,
+  type ChainPayee,
+  type PrepareInput,
+  type PreparedTransaction,
+  type Registry,
+  type RegistryConfig,
+  type SubmitResult,
+  type WalletChain,
+  type WalletSettings,
+} from "../src/registry.js";
 import { USDC_ISSUER } from "./fake-anchor.js";
 
 const CONTRACT_ID = "CBNM2GO7XL2QZQUQRPIXTKCWBGCJO2O7G45O4EGGU76Q2TFDXFN5HUDP";
@@ -39,8 +53,37 @@ interface LegArg {
 
 const hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
 
-export class FakeRegistry implements Registry {
+export interface FakeWallet {
+  readonly contractId: string;
+  /** 65-byte uncompressed P-256 key. */
+  readonly publicKey: Uint8Array;
+  readonly rules: TreasuryRules;
+  settings: WalletSettings;
+  /** USDC the wallet sent in the current window, for the spending limit. */
+  spent: bigint;
+}
+
+/** Reads a field of an ScVal map by its symbol key. */
+function field(map: xdr.ScVal, key: string): xdr.ScVal {
+  if (map.type !== "scvMap") throw new Error("expected a map");
+  const found = (map.map ?? []).find((e) => e.key.type === "scvSymbol" && e.key.sym.toString() === key);
+  if (!found) throw new Error(`no ${key} in map`);
+  return found.val;
+}
+
+function bytesOf(v: xdr.ScVal | undefined): Buffer {
+  if (v?.type !== "scvBytes") throw new Error("expected bytes");
+  return Buffer.from(v.bytes.value);
+}
+
+export class FakeRegistry implements Registry, WalletChain {
   readonly treasury = Keypair.random();
+  /** Pays for calls that passkey wallets sign; never a signer on them. */
+  readonly relayer = Keypair.random();
+  readonly wallets = new Map<string, FakeWallet>();
+  /** Deploys that the test wants to fail, as when the network is down. */
+  failDeploy = false;
+  #relayerSequence = 1n;
   readonly anchorAccount = Keypair.random().publicKey();
   readonly feeTo = Keypair.random().publicKey();
   readonly payees = new Map<number, ChainPayee>();
@@ -89,6 +132,8 @@ export class FakeRegistry implements Registry {
     this.prepared.length = 0;
     this.failing = false;
     this.slowNext = false;
+    this.failDeploy = false;
+    this.wallets.clear();
     this.#nextId = 1;
   }
 
@@ -105,13 +150,129 @@ export class FakeRegistry implements Registry {
   async prepare(input: PrepareInput): Promise<PreparedTransaction> {
     if (this.failing) throw new ChainUnavailable("rpc down");
     this.prepared.push(input);
-    const tx = new TransactionBuilder(new Account(input.source, String(1 + (input.sequenceOffset ?? 0))), { fee: BASE_FEE, networkPassphrase: Networks.TESTNET })
-      .addOperation(new Contract(CONTRACT_ID).call(input.method, ...input.args))
+    const call = new Contract(input.contractId ?? CONTRACT_ID).call(input.method, ...input.args);
+    // Simulation: run the call against current state without keeping the changes.
+    this.#apply(input.source, input.method, input.args.map((a) => scValToNative(a) as unknown), true, input.contractId);
+    if (!StrKey.isValidContract(input.source)) {
+      const tx = new TransactionBuilder(new Account(input.source, String(1 + (input.sequenceOffset ?? 0))), { fee: BASE_FEE, networkPassphrase: Networks.TESTNET })
+        .addOperation(call)
+        .setTimebounds(0, Math.floor(input.maxTime.getTime() / 1000))
+        .build();
+      return { xdr: tx.toXDR(), hash: Buffer.from(tx.hash()).toString("hex"), maxTime: input.maxTime };
+    }
+    // A passkey wallet: one address entry for the wallet, and the relayer as the source.
+    const body = call.body;
+    if (body.type !== "invokeHostFunction") throw new Error("expected a contract call");
+    const func = body.invokeHostFunctionOp.hostFunction;
+    if (func.type !== "hostFunctionTypeInvokeContract") throw new Error("expected a contract call");
+    const entry = new xdr.SorobanAuthorizationEntry({
+      credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
+        new xdr.SorobanAddressCredentials({
+          address: Address.fromString(input.source).toScAddress(),
+          nonce: BigInt(`0x${randomBytes(7).toString("hex")}`),
+          signatureExpirationLedger: 5_000,
+          signature: xdr.ScVal.scvVoid(),
+        }),
+      ),
+      rootInvocation: new xdr.SorobanAuthorizedInvocation({
+        function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(func.invokeContract),
+        subInvocations: [],
+      }),
+    });
+    onlyAccountAuth([entry], input.source);
+    const tx = new TransactionBuilder(new Account(this.relayer.publicKey(), String(this.#relayerSequence)), { fee: BASE_FEE, networkPassphrase: Networks.TESTNET })
+      .addOperation(Operation.invokeHostFunction({ func, auth: [entry] }))
       .setTimebounds(0, Math.floor(input.maxTime.getTime() / 1000))
       .build();
-    // Simulation: run the call against current state without keeping the changes.
-    this.#apply(input.source, input.method, input.args.map((a) => scValToNative(a) as unknown), true);
     return { xdr: tx.toXDR(), hash: Buffer.from(tx.hash()).toString("hex"), maxTime: input.maxTime };
+  }
+
+  /** Checks each entry's passkey signature as the wallet's __check_auth would, then runs the call as the wallet. */
+  async sponsor(prepared: string, auth: readonly xdr.SorobanAuthorizationEntry[], onBuilt: (built: { hash: string; envelope: string }) => Promise<void>): Promise<SubmitResult> {
+    if (this.failing) throw new ChainUnavailable("rpc down");
+    const { func, maxTime } = preparedAuth(prepared, Networks.TESTNET);
+    const tx = new TransactionBuilder(new Account(this.relayer.publicKey(), String(this.#relayerSequence++)), { fee: BASE_FEE, networkPassphrase: Networks.TESTNET })
+      .addOperation(Operation.invokeHostFunction({ func, auth: [...auth] }))
+      .setTimebounds(0, maxTime)
+      .build();
+    tx.sign(this.relayer);
+    const hash = Buffer.from(tx.hash()).toString("hex");
+    const wallet = auth.map((e) => this.#checkPasskey(e));
+    if (wallet.some((w) => w === null) || !wallet[0]) return { status: "failed", hash, error: "refused before sending: Error(Auth, InvalidAction)", contractError: null };
+    await onBuilt({ hash, envelope: tx.toXDR() });
+    this.submitted.push(hash);
+    if (func.type !== "hostFunctionTypeInvokeContract") throw new Error("expected a contract call");
+    const call = func.invokeContract;
+    const contract = Address.fromScAddress(call.contractAddress).toString();
+    let result: SubmitResult;
+    try {
+      const value = this.#apply(wallet[0].contractId, call.functionName.toString(), call.args.map((a) => scValToNative(a) as unknown), false, contract === CONTRACT_ID ? undefined : contract);
+      result = { status: "success", hash, ledger: 1000 + this.results.size, returnValue: value };
+    } catch (error) {
+      if (!(error instanceof ContractRefused)) throw error;
+      result = { status: "failed", hash, error: `failed on-chain: ${error.message}`, contractError: error.code };
+    }
+    this.results.set(hash, result);
+    return result;
+  }
+
+  /** The wallet whose passkey signed this entry over the right digest, or null. */
+  #checkPasskey(e: xdr.SorobanAuthorizationEntry): FakeWallet | null {
+    if (e.credentials.type !== "sorobanCredentialsAddress") return null;
+    const c = e.credentials.address;
+    const wallet = this.wallets.get(Address.fromScAddress(c.address).toString());
+    if (!wallet || c.signature.type !== "scvMap") return null;
+    const ids = ruleIdsFor(e.rootInvocation, wallet.rules);
+    const digest = authDigest(wallet.contractId, entrySignaturePayload(e, Networks.TESTNET, c.signatureExpirationLedger), ids);
+    const idList = field(c.signature, "context_rule_ids");
+    const claimed = idList.type === "scvVec" ? (idList.vec ?? []).map((v) => (v.type === "scvU32" ? v.u32 : -1)) : [];
+    if (claimed.join() !== ids.join()) return null;
+    const signers = field(c.signature, "signers");
+    const signer = signers.type === "scvMap" ? signers.map?.[0] : undefined;
+    if (!signer) return null;
+    const sigData = xdr.ScVal.fromXDR(bytesOf(signer.val));
+    const authData = bytesOf(field(sigData, "authenticator_data"));
+    const clientData = bytesOf(field(sigData, "client_data"));
+    const signature = bytesOf(field(sigData, "signature"));
+    const client = JSON.parse(clientData.toString()) as { type: string; challenge: string };
+    if (client.type !== "webauthn.get" || client.challenge !== Buffer.from(digest).toString("base64url")) return null;
+    const key = createPublicKey({
+      key: { kty: "EC", crv: "P-256", x: Buffer.from(wallet.publicKey.subarray(1, 33)).toString("base64url"), y: Buffer.from(wallet.publicKey.subarray(33)).toString("base64url") },
+      format: "jwk",
+    });
+    const signed = Buffer.concat([authData, createHash("sha256").update(clientData).digest()]);
+    return verify("sha256", signed, { key, dsaEncoding: "ieee-p1363" }, signature) ? wallet : null;
+  }
+
+  // ------------------------------------------------------------ WalletChain
+
+  async deployWallet(_accountWasmHash: string, args: xdr.ScVal[]): Promise<{ contractId: string; hash: string }> {
+    if (this.failing || this.failDeploy) throw new ChainUnavailable("rpc down");
+    const [owner, , , , , limit] = args;
+    const keyData = owner?.type === "scvVec" ? bytesOf(owner.vec?.[2]) : undefined;
+    if (!keyData || !limit) throw new Error("unexpected constructor arguments");
+    const contractId = StrKey.encodeContract(randomBytes(32));
+    const native = scValToNative(limit) as { spending_limit: bigint; period_ledgers: number };
+    this.wallets.set(contractId, {
+      contractId,
+      publicKey: new Uint8Array(keyData.subarray(0, 65)),
+      rules: { account: contractId, registry: CONTRACT_ID, usdc: USDC_SAC, adminRule: 0, payrollRule: 1, usdcRule: 2 },
+      settings: { spendingLimit: native.spending_limit, periodLedgers: native.period_ledgers },
+      spent: 0n,
+    });
+    return { contractId, hash: randomBytes(32).toString("hex") };
+  }
+
+  async walletRules(contractId: string): Promise<TreasuryRules> {
+    const w = this.wallets.get(contractId);
+    if (!w) throw new ChainUnavailable("no such contract");
+    return w.rules;
+  }
+
+  async walletSettings(contractId: string): Promise<WalletSettings> {
+    const w = this.wallets.get(contractId);
+    if (!w) throw new ChainUnavailable("no such contract");
+    return w.settings;
   }
 
   async submit(envelope: string): Promise<SubmitResult> {
@@ -156,8 +317,16 @@ export class FakeRegistry implements Registry {
     throw new ContractRefused(`HostError: Error(Contract, #${code})`, code);
   }
 
-  #apply(source: string, method: string, args: unknown[], dryRun: boolean): unknown {
+  #apply(source: string, method: string, args: unknown[], dryRun: boolean, contractId?: string): unknown {
     const t = this.treasury.publicKey();
+    if (contractId !== undefined) {
+      const wallet = this.wallets.get(contractId);
+      if (!wallet || method !== "set_treasury_limit" || source !== contractId) throw new Error(`fake wallet has no ${method} for ${source}`);
+      const [limit] = args as [bigint];
+      if (limit <= 0n) this.#refuse(4101);
+      if (!dryRun) wallet.settings = { ...wallet.settings, spendingLimit: limit };
+      return null;
+    }
     switch (method) {
       case "invite_payee": {
         if (source !== t) throw new Error("invite_payee must come from the admin");

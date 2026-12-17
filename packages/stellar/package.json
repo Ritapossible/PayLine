@@ -7,6 +7,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./treasury-account": {
+      "types": "./dist/treasury-account.d.ts",
+      "import": "./dist/treasury-account.js"
     }
   },
   "files": [

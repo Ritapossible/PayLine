@@ -17,6 +17,7 @@ import { createDb, type Db } from "./db.js";
 import { FundingService } from "./funding.js";
 import { PayoutService } from "./payouts.js";
 import { PayrollService } from "./payroll.js";
+import { PasskeyWalletService } from "./passkey-wallets.js";
 import { RpcRegistry } from "./registry.js";
 import { PrivyVerifier } from "./privy.js";
 import { buildServer } from "./server.js";
@@ -104,14 +105,27 @@ export async function createRuntime(config: ApiConfig): Promise<Runtime> {
     resourceUrl: `${config.baseUrl}/v1/x402/payouts`,
   });
 
+  const registry = new RpcRegistry({ rpcUrl: config.rpcUrl, contractId: config.contractId, ...(config.passkey ? { relayer: config.passkey.relayer } : {}) });
   const payroll = new PayrollService({
     db,
-    registry: new RpcRegistry({ rpcUrl: config.rpcUrl, contractId: config.contractId }),
+    registry,
     receipts,
     anchor,
     referenceRate: cachedRate(() => fetchCbnUsdRate(), 10 * 60_000),
     log: (message) => console.log(`${new Date().toISOString()} ${message}`),
   });
+
+  const passkeyWallets = config.passkey
+    ? new PasskeyWalletService({
+        db,
+        chain: registry,
+        config: config.passkey,
+        registryContractId: config.contractId,
+        usdcIssuer: config.usdcIssuer,
+        allowedOrigin: passkeyOrigins(config.corsOrigins),
+        log: (message) => console.log(`${new Date().toISOString()} ${message}`),
+      })
+    : undefined;
 
   const webhooks = new WebhookService({ db, secretKey: config.webhookSecret, allowPrivate: config.webhookAllowPrivate });
 
@@ -148,8 +162,25 @@ export async function createRuntime(config: ApiConfig): Promise<Runtime> {
         payroll,
         webhooks,
         ...(funding ? { funding } : {}),
+        ...(passkeyWallets ? { passkeyWallets } : {}),
         logger,
       }),
+  };
+}
+
+/**
+ * Sites a passkey may be used on when a wallet is created: the web app's
+ * origins (API_CORS_ORIGINS), or localhost when none are set (development).
+ */
+export function passkeyOrigins(corsOrigins: readonly string[]): (origin: string) => boolean {
+  if (corsOrigins.length > 0) return (origin) => corsOrigins.includes(origin);
+  return (origin) => {
+    try {
+      const host = new URL(origin).hostname;
+      return host === "localhost" || host === "127.0.0.1";
+    } catch {
+      return false;
+    }
   };
 }
 

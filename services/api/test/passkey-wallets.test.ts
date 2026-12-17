@@ -1,0 +1,277 @@
+import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { Keypair, Networks, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
+import { passkeyKeyData, passkeySigner, signTreasuryEntry, type TreasuryRules } from "@payline/stellar";
+import { failureCode, refusedError } from "../src/payroll.js";
+import { ContractRefused } from "../src/registry.js";
+import { DASHBOARD, bearer, harness, truncate, url, type Harness } from "./helpers.js";
+
+const sha256 = (b: Uint8Array | string) => createHash("sha256").update(b).digest();
+
+/** A passkey in software: what a phone's or laptop's authenticator does, for tests. */
+function softPasskey() {
+  const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const jwk = publicKey.export({ format: "jwk" });
+  const raw = Buffer.concat([Buffer.from([4]), Buffer.from(String(jwk.x), "base64url"), Buffer.from(String(jwk.y), "base64url")]);
+  const credentialId = randomBytes(20);
+  const assert = (challenge: Uint8Array, o: { origin?: string; flags?: number; type?: string } = {}) => {
+    const origin = o.origin ?? DASHBOARD;
+    const authenticatorData = Buffer.concat([sha256(new URL(origin).hostname), Buffer.from([o.flags ?? 0x05]), Buffer.alloc(4)]);
+    const clientDataJSON = Buffer.from(JSON.stringify({ type: o.type ?? "webauthn.get", challenge: Buffer.from(challenge).toString("base64url"), origin }));
+    const signature = sign("sha256", Buffer.concat([authenticatorData, sha256(clientDataJSON)]), privateKey);
+    return { authenticatorData, clientDataJSON, signature };
+  };
+  return { publicKey: raw, credentialId, assert };
+}
+type Passkey = ReturnType<typeof softPasskey>;
+
+interface WalletBody {
+  contract_id: string;
+  credential_id: string;
+  public_key: string;
+  webauthn_verifier: string;
+  rules: { account: string; registry: string; usdc: string; admin_rule: number; payroll_rule: number; usdc_rule: number };
+  spending_limit: { usdc: string; period_ledgers: number; per_day: boolean } | null;
+}
+
+interface TxBody {
+  id: string;
+  kind: string;
+  status: string;
+  source: string;
+  sign_with: string;
+  xdr: string;
+  hash: string;
+  error_code: string | null;
+}
+
+describe.skipIf(!url)("passkey wallets", () => {
+  let h: Harness;
+  beforeAll(async () => {
+    h = await harness();
+  });
+  afterAll(() => h.close());
+  beforeEach(async () => {
+    await truncate(h.db);
+    h.registry.reset();
+  });
+
+  const call = async <T = Record<string, unknown>>(method: "GET" | "POST" | "PUT", path: string, token: string, payload?: unknown) => {
+    const res = await h.app.inject({ method, url: path, headers: bearer(token), ...(payload === undefined ? {} : { payload: payload as object }) });
+    return { status: res.statusCode, body: res.json<T & { code?: string; message?: string }>() };
+  };
+
+  const challenge = async (token: string) => {
+    const res = await call<{ challenge: string }>("POST", "/v1/passkey-wallet/challenge", token);
+    expect(res.status).toBe(200);
+    return res.body.challenge;
+  };
+
+  const createBody = (key: Passkey, c: string, o: Parameters<Passkey["assert"]>[1] = {}, limit = "250") => {
+    const a = key.assert(Buffer.from(c, "base64url"), o);
+    return {
+      credential_id: key.credentialId.toString("base64url"),
+      public_key: key.publicKey.toString("base64url"),
+      challenge: c,
+      authenticator_data: a.authenticatorData.toString("base64url"),
+      client_data_json: a.clientDataJSON.toString("base64url"),
+      signature: a.signature.toString("base64url"),
+      daily_limit_usdc: limit,
+    };
+  };
+
+  const createWallet = async (token: string, key: Passkey) => {
+    const res = await call<WalletBody>("POST", "/v1/passkey-wallet", token, createBody(key, await challenge(token)));
+    expect(res.status).toBe(201);
+    return res.body;
+  };
+
+  /** Signs a prepared transaction's auth entries with the passkey, as the web app does. */
+  const signAuth = async (tx: TxBody, wallet: WalletBody, key: Passkey): Promise<string[]> => {
+    const parsed = TransactionBuilder.fromXDR(tx.xdr, Networks.TESTNET);
+    if (!("operations" in parsed)) throw new Error("expected a transaction");
+    const op = parsed.operations[0];
+    if (op?.type !== "invokeHostFunction") throw new Error("expected a contract call");
+    const rules: TreasuryRules = {
+      account: wallet.rules.account,
+      registry: wallet.rules.registry,
+      usdc: wallet.rules.usdc,
+      adminRule: wallet.rules.admin_rule,
+      payrollRule: wallet.rules.payroll_rule,
+      usdcRule: wallet.rules.usdc_rule,
+    };
+    const signer = passkeySigner(wallet.webauthn_verifier, passkeyKeyData(key.publicKey, key.credentialId), async (c) => key.assert(c));
+    const signed = await Promise.all(
+      (op.auth ?? []).map((e) =>
+        signTreasuryEntry(e, {
+          networkPassphrase: Networks.TESTNET,
+          validUntilLedger: e.credentials.type === "sorobanCredentialsAddress" ? e.credentials.address.signatureExpirationLedger : 0,
+          rules,
+          signer,
+        }),
+      ),
+    );
+    return signed.map((e) => e.toXDR("base64"));
+  };
+
+  it("is offered, and creates a wallet owned by the passkey that becomes the account's Stellar wallet", async () => {
+    expect((await h.app.inject({ method: "GET", url: "/v1/auth/methods" })).json()).toMatchObject({ passkey_wallet: true });
+    const token = await h.privyToken("did:privy:ngozi01");
+    const key = softPasskey();
+    const wallet = await createWallet(token, key);
+    expect(wallet.contract_id).toMatch(/^C[A-Z2-7]{55}$/);
+    expect(wallet.public_key).toBe(key.publicKey.toString("hex"));
+    expect(wallet.rules).toMatchObject({ account: wallet.contract_id, admin_rule: 0, payroll_rule: 1, usdc_rule: 2 });
+
+    const deployed = h.registry.wallets.get(wallet.contract_id);
+    expect(deployed?.settings).toEqual({ spendingLimit: 2_500_000_000n, periodLedgers: 17_280 });
+    expect(Buffer.from(deployed?.publicKey ?? []).equals(key.publicKey)).toBe(true);
+
+    const me = await call<{ sign_in_methods: { provider: string; subject: string }[] }>("GET", "/v1/me", token);
+    expect(me.body.sign_in_methods.map((m) => [m.provider, m.subject])).toEqual(
+      expect.arrayContaining([
+        ["privy", "did:privy:ngozi01"],
+        ["stellar", wallet.contract_id],
+      ]),
+    );
+    const read = await call<WalletBody>("GET", "/v1/passkey-wallet", token);
+    expect(read.body.spending_limit).toEqual({ usdc: "250.0000000", period_ledgers: 17_280, per_day: true });
+  });
+
+  it("refuses an assertion that is not this server's fresh challenge from a verified person on our site", async () => {
+    const token = await h.privyToken("did:privy:ngozi02");
+    const key = softPasskey();
+    const post = (body: object) => call("POST", "/v1/passkey-wallet", token, body);
+
+    let c = await challenge(token);
+    expect((await post(createBody(key, c, { origin: "https://evil.example" }))).body.message).toContain("site this API does not serve");
+    // A challenge is used up even by a failed try.
+    expect((await post(createBody(key, c))).body.message).toContain("unknown, used or expired");
+
+    c = await challenge(token);
+    expect((await post(createBody(key, c, { flags: 0x01 }))).body.message).toContain("did not verify the person");
+    c = await challenge(token);
+    expect((await post(createBody(key, c, { type: "webauthn.create" }))).body.message).toContain("not a passkey sign-in assertion");
+    c = await challenge(token);
+    const other = softPasskey();
+    expect((await post({ ...createBody(other, c), public_key: key.publicKey.toString("base64url") })).body.message).toContain("signature does not match");
+
+    // Someone else's challenge.
+    const stranger = await h.privyToken("did:privy:stranger");
+    c = await challenge(stranger);
+    expect((await post(createBody(key, c))).body.message).toContain("unknown, used or expired");
+
+    c = await challenge(token);
+    expect((await post(createBody(key, c, {}, "0"))).body.code).toBe("invalid_request");
+    expect(h.registry.wallets.size).toBe(0);
+  });
+
+  it("gives one wallet per person, and none to an account that already linked Freighter", async () => {
+    const token = await h.privyToken("did:privy:ngozi03");
+    await createWallet(token, softPasskey());
+    const again = await call("POST", "/v1/passkey-wallet", token, createBody(softPasskey(), await challenge(token)));
+    expect(again.body.code).toBe("identity_conflict");
+
+    const freighter = await h.privyToken("did:privy:ngozi04");
+    const linked = await h.app.inject({ method: "POST", url: "/v1/me/sign-in-methods", headers: bearer(freighter), payload: { token: await h.stellarToken(Keypair.random()) } });
+    expect(linked.statusCode).toBe(200);
+    expect((await call("POST", "/v1/passkey-wallet", freighter, createBody(softPasskey(), await challenge(freighter)))).body.code).toBe("identity_conflict");
+    expect(h.registry.wallets.size).toBe(1);
+  });
+
+  it("lets the person try again when the deploy fails", async () => {
+    const token = await h.privyToken("did:privy:ngozi05");
+    h.registry.failDeploy = true;
+    const failed = await call("POST", "/v1/passkey-wallet", token, createBody(softPasskey(), await challenge(token)));
+    expect(failed.status).toBe(503);
+    expect(failed.body.code).toBe("chain_unavailable");
+    h.registry.failDeploy = false;
+    await createWallet(token, softPasskey());
+  });
+
+  it("accepts an invite with a passkey signature, the relayer paying the fee", async () => {
+    const token = await h.privyToken("did:privy:ngozi06");
+    const key = softPasskey();
+    const wallet = await createWallet(token, key);
+    const payeeId = h.registry.seedPayee(wallet.contract_id, null);
+
+    const accept = await call<TxBody>("POST", `/v1/payees/${payeeId}/accept`, token, { naira_bps: 0, usdc_wallet: wallet.contract_id });
+    expect(accept.status).toBe(201);
+    expect(accept.body).toMatchObject({ kind: "accept_invite", source: wallet.contract_id, sign_with: "auth_entries", status: "prepared" });
+    const prepared = TransactionBuilder.fromXDR(accept.body.xdr, Networks.TESTNET);
+    expect("source" in prepared && prepared.source).toBe(h.registry.relayer.publicKey());
+
+    // A whole envelope is refused for a passkey transaction, and so are unsigned or altered entries.
+    expect((await call("POST", `/v1/transactions/${accept.body.id}/submit`, token, { envelope: accept.body.xdr })).body.code).toBe("invalid_request");
+    const auth = await signAuth(accept.body, wallet, key);
+    const unsigned = (() => {
+      const op = "operations" in prepared ? prepared.operations[0] : undefined;
+      return op?.type === "invokeHostFunction" ? (op.auth ?? []).map((e) => e.toXDR("base64")) : [];
+    })();
+    expect((await call("POST", `/v1/transactions/${accept.body.id}/submit`, token, { auth: unsigned })).body.code).toBe("transaction_mismatch");
+    const altered = xdr.SorobanAuthorizationEntry.fromXDR(auth[0] ?? "", "base64");
+    if (altered.credentials.type !== "sorobanCredentialsAddress") throw new Error("expected address credentials");
+    const longer = new xdr.SorobanAuthorizationEntry({
+      credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
+        new xdr.SorobanAddressCredentials({ ...altered.credentials.address, signatureExpirationLedger: altered.credentials.address.signatureExpirationLedger + 1_000 }),
+      ),
+      rootInvocation: altered.rootInvocation,
+    });
+    expect((await call("POST", `/v1/transactions/${accept.body.id}/submit`, token, { auth: [longer.toXDR("base64")] })).body.code).toBe("transaction_mismatch");
+
+    const sent = await call<TxBody>("POST", `/v1/transactions/${accept.body.id}/submit`, token, { auth });
+    expect(sent.status).toBe(200);
+    expect(sent.body.status).toBe("succeeded");
+    expect(sent.body.hash).not.toBe(accept.body.hash);
+    expect(h.registry.payees.get(payeeId)).toMatchObject({ accepted: true, active: true });
+    expect(h.registry.destinations.get(payeeId)).toMatchObject({ nairaBps: 0, usdcWallet: wallet.contract_id });
+
+    // Sending again changes nothing.
+    expect((await call<TxBody>("POST", `/v1/transactions/${accept.body.id}/submit`, token, { auth })).body.status).toBe("succeeded");
+  });
+
+  it("fails a call signed by a different passkey", async () => {
+    const token = await h.privyToken("did:privy:ngozi07");
+    const wallet = await createWallet(token, softPasskey());
+    const payeeId = h.registry.seedPayee(wallet.contract_id, null);
+    const accept = await call<TxBody>("POST", `/v1/payees/${payeeId}/accept`, token, { naira_bps: 0, usdc_wallet: wallet.contract_id });
+    const sent = await call<TxBody>("POST", `/v1/transactions/${accept.body.id}/submit`, token, { auth: await signAuth(accept.body, wallet, softPasskey()) });
+    expect(sent.body.status).toBe("failed");
+    expect(h.registry.payees.get(payeeId)?.accepted).toBe(false);
+  });
+
+  it("changes the wallet's own daily limit with the owner passkey", async () => {
+    const token = await h.privyToken("did:privy:ngozi08");
+    const key = softPasskey();
+    const wallet = await createWallet(token, key);
+    const prepared = await call<TxBody>("PUT", "/v1/passkey-wallet/limit", token, { daily_limit_usdc: "500.5" });
+    expect(prepared.status).toBe(201);
+    expect(prepared.body).toMatchObject({ kind: "set_wallet_limit", source: wallet.contract_id, sign_with: "auth_entries" });
+    const sent = await call<TxBody>("POST", `/v1/transactions/${prepared.body.id}/submit`, token, { auth: await signAuth(prepared.body, wallet, key) });
+    expect(sent.body.status).toBe("succeeded");
+    expect((await call<WalletBody>("GET", "/v1/passkey-wallet", token)).body.spending_limit?.usdc).toBe("500.5000000");
+
+    const none = await h.privyToken("did:privy:nowallet");
+    expect((await call("PUT", "/v1/passkey-wallet/limit", none, { daily_limit_usdc: "10" })).body.code).toBe("not_found");
+    expect((await call("GET", "/v1/passkey-wallet", none)).body.code).toBe("not_found");
+  });
+
+  it("names the spending limit when the wallet's policy refuses a transfer", () => {
+    expect(failureCode(3221)).toBe("over_wallet_limit");
+    expect(refusedError(new ContractRefused("HostError: Error(Contract, #3221)", 3221))).toMatchObject({ code: "over_wallet_limit" });
+  });
+});
+
+describe.skipIf(!url)("passkey wallets switched off", () => {
+  let h: Harness;
+  beforeAll(async () => {
+    h = await harness({ passkey: false });
+  });
+  afterAll(() => h.close());
+
+  it("leaves the routes out and says so", async () => {
+    expect((await h.app.inject({ method: "GET", url: "/v1/auth/methods" })).json()).toMatchObject({ passkey_wallet: false });
+    const token = await h.privyToken("did:privy:off");
+    expect((await h.app.inject({ method: "POST", url: "/v1/passkey-wallet/challenge", headers: bearer(token) })).statusCode).toBe(404);
+  });
+});

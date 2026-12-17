@@ -9,6 +9,7 @@ import type {
   Bank,
   DestinationInput,
   Me,
+  PasskeyWallet,
   NewApiKey,
   NewWebhookEndpoint,
   Payee,
@@ -270,6 +271,7 @@ function preparedTx(store: Store, kind: PreparedTransaction["kind"], source: str
     hash: hash(id),
     xdr: "AAAAAgAAAAD...sample...",
     network_passphrase: PASSPHRASE,
+    sign_with: "transaction",
     max_time: ahead(300),
     ledger: null,
     url: null,
@@ -444,6 +446,8 @@ function payslipOf(run: PayrollRun, leg: PayrollLeg, index: number): Payslip {
   } as Payslip;
 }
 
+const NO_PASSKEY = "Sample mode has no passkey wallet. Sign in with email or Google to make one.";
+
 export class SampleSource implements DataSource {
   readonly mode = "sample" as const;
   readonly labels = SAMPLE_LABELS;
@@ -460,6 +464,22 @@ export class SampleSource implements DataSource {
 
   async linkSignInMethod(): Promise<Me> {
     throw new Error("Sample mode has no account to link. Sign in to link email, Google or a wallet.");
+  }
+
+  async passkeyChallenge(): Promise<string> {
+    throw new Error(NO_PASSKEY);
+  }
+
+  async createPasskeyWallet(): Promise<PasskeyWallet> {
+    throw new Error(NO_PASSKEY);
+  }
+
+  async passkeyWallet(): Promise<PasskeyWallet> {
+    throw new Error(NO_PASSKEY);
+  }
+
+  async setPasskeyWalletLimit(): Promise<PreparedTransaction> {
+    throw new Error(NO_PASSKEY);
   }
 
   async treasury(): Promise<Treasury> {

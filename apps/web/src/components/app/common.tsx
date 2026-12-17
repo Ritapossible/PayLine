@@ -172,7 +172,7 @@ export function RateLines({ amountNgn, executedRate, referenceRate, referenceDat
 
 /** Signs a prepared transaction with the session's wallet and submits it. */
 export function useSignAndSubmit() {
-  const { source, sign } = useSession();
+  const { source, approve } = useSession();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   async function run(tx: PreparedTransaction): Promise<PreparedTransaction | null> {
@@ -180,8 +180,7 @@ export function useSignAndSubmit() {
     setBusy(tx.id);
     setError(null);
     try {
-      const envelope = await sign(tx.xdr, tx.network_passphrase);
-      return await source.submitTransaction(tx.id, envelope);
+      return await source.submitTransaction(tx.id, await approve(tx));
     } catch (e) {
       setError(errorMessage(e));
       return null;

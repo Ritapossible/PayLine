@@ -78,12 +78,8 @@ export async function invoke(signer: Keypair, operation: xdr.Operation): Promise
   return { hash: sent.hash, returnValue: final.returnValue, resources };
 }
 
-/** Uploads wasm (if not already on-chain) and deploys a fresh instance. Returns the contract id. */
-export async function deployWasm(
-  signer: Keypair,
-  wasm: Buffer,
-  constructorArgs: xdr.ScVal[] = [],
-): Promise<{ contractId: string; wasmHash: string; deployTx: string }> {
+/** Uploads wasm unless the same code is already on chain. Returns its hash. */
+export async function uploadWasm(signer: Keypair, wasm: Buffer): Promise<Buffer> {
   const wasmHash = createHash("sha256").update(wasm).digest();
   try {
     await invoke(signer, Operation.uploadContractWasm({ wasm }));
@@ -91,6 +87,16 @@ export async function deployWasm(
     // Uploading identical code twice fails simulation; the hash is all we need.
     if (!(error instanceof SimulationFailed && /already|exist/i.test(error.message))) throw error;
   }
+  return wasmHash;
+}
+
+/** Uploads wasm (if not already on-chain) and deploys a fresh instance. Returns the contract id. */
+export async function deployWasm(
+  signer: Keypair,
+  wasm: Buffer,
+  constructorArgs: xdr.ScVal[] = [],
+): Promise<{ contractId: string; wasmHash: string; deployTx: string }> {
+  const wasmHash = await uploadWasm(signer, wasm);
   const created = await invoke(
     signer,
     Operation.createCustomContract({

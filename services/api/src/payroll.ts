@@ -17,7 +17,17 @@ import { ChainUnavailable, type ChainReceipt, type ReceiptReader } from "./chain
 import { big, withTransaction, type Db, type Queryable } from "./db.js";
 import { ApiError } from "./errors.js";
 import { fromAnchor } from "./payouts.js";
-import { ContractRefused, type ChainDestination, type ChainPayee, type PrepareInput, type PreparedTransaction, type Registry, type RegistryConfig, type SubmitResult } from "./registry.js";
+import {
+  ContractRefused,
+  preparedAuth,
+  type ChainDestination,
+  type ChainPayee,
+  type PrepareInput,
+  type PreparedTransaction,
+  type Registry,
+  type RegistryConfig,
+  type SubmitResult,
+} from "./registry.js";
 
 /** The contract pays at most this many payees per run_payroll call. */
 export const CHUNK_SIZE = 50;
@@ -34,7 +44,9 @@ const EXPIRY_GRACE_MS = 60_000;
 const ZERO_BANK_REF = "0".repeat(64);
 const HEX32 = /^[0-9a-f]{64}$/;
 
-export const TX_KINDS = ["invite_payee", "accept_invite", "set_destination", "run_payroll"] as const;
+export const TX_KINDS = ["invite_payee", "accept_invite", "set_destination", "run_payroll", "set_wallet_limit"] as const;
+/** OpenZeppelin's spending limit policy: a passkey wallet tried to send more USDC than its limit allows in the window. */
+export const SPENDING_LIMIT_EXCEEDED = 3221;
 export const TX_STATUSES = ["prepared", "submitting", "pending", "succeeded", "failed", "expired"] as const;
 export const LEG_STATUSES = ["awaiting_signature", "in_progress", "failed", "expired", "settling", "paying_bank", "paid", "refunding", "refunded", "needs_support"] as const;
 export const RUN_STATUSES = ["awaiting_signature", "in_progress", "settling", "completed", "partial", "needs_support", "failed", "expired"] as const;
@@ -233,6 +245,8 @@ export function refusedError(error: unknown): unknown {
     case RegistryError.InvalidAmount:
     case RegistryError.Overflow:
       return new ApiError("invalid_amount", "the contract refused an amount in this run");
+    case SPENDING_LIMIT_EXCEEDED:
+      return new ApiError("over_wallet_limit", "this would send more USDC than the wallet's spending limit allows today");
     default:
       return new ApiError("upstream_error", `the contract refused this call: ${error.message.split("\n")[0] ?? error.message}`);
   }
@@ -253,6 +267,8 @@ export function failureCode(contractError: number | null): string {
       return "already_paid";
     case RegistryError.InsufficientBalance:
       return "treasury_short";
+    case SPENDING_LIMIT_EXCEEDED:
+      return "over_wallet_limit";
     default:
       return `contract_error_${contractError}`;
   }
@@ -527,6 +543,25 @@ export class PayrollService {
       maxTime: new Date(this.#now().getTime() + ADMIN_TX_TTL_MS),
     });
     return this.#insertTx(this.#db, { session, kind: mode === "accept" ? "accept_invite" : "set_destination", source: payee.owner, prepared, payeeId });
+  }
+
+  /**
+   * A new spending limit for the signed-in person's passkey wallet, for their
+   * passkey to sign. The limit caps the USDC the wallet itself sends in a day;
+   * only the owner passkey can change it.
+   */
+  async prepareWalletLimit(session: Session, spendingLimit: bigint): Promise<PreparedTx> {
+    const { rows } = await this.#db.query<{ contract_id: string }>("select contract_id from passkey_wallets where user_id = $1 and status = 'ready'", [session.userId]);
+    const wallet = rows[0]?.contract_id;
+    if (!wallet) throw new ApiError("not_found", "this account has no passkey wallet");
+    const prepared = await this.#prepare({
+      source: wallet,
+      contractId: wallet,
+      method: "set_treasury_limit",
+      args: [scv.i128(spendingLimit)],
+      maxTime: new Date(this.#now().getTime() + ADMIN_TX_TTL_MS),
+    });
+    return this.#insertTx(this.#db, { session, kind: "set_wallet_limit", source: wallet, prepared });
   }
 
   // ---------------------------------------------------------------- runs
@@ -999,6 +1034,9 @@ export class PayrollService {
    */
   async submitTransaction(session: Session, id: string, envelope: string): Promise<PreparedTx> {
     const tx = await this.getTransaction(session, id);
+    if (StrKey.isValidContract(tx.source)) {
+      throw new ApiError("invalid_request", "a passkey wallet signs this transaction's auth entries; send them as auth instead of an envelope");
+    }
     let parsed;
     try {
       parsed = TransactionBuilder.fromXDR(envelope, this.#passphrase);
@@ -1027,6 +1065,52 @@ export class PayrollService {
     } catch (error) {
       // It may or may not have reached the network; the worker finds out by hash.
       await this.#db.query("update prepared_txs set status = 'pending', updated_at = now() where id = $1 and status = 'submitting'", [id]);
+      throw chainError(error);
+    }
+    await this.#record(tx, result);
+    return this.getTransaction(session, id);
+  }
+
+  /**
+   * Sends a call that a passkey wallet signed: `auth` is the prepared
+   * transaction's authorization entries with the passkey's signatures added.
+   * Each must be exactly the entry Payline prepared (same account, nonce,
+   * expiry and call) apart from its signature, so a signer cannot slip a
+   * different call through the API. The relayer pays the fee.
+   */
+  async submitAuthorization(session: Session, id: string, auth: readonly string[]): Promise<PreparedTx> {
+    const tx = await this.getTransaction(session, id);
+    if (!StrKey.isValidContract(tx.source)) {
+      throw new ApiError("invalid_request", "this transaction is signed as a whole; send the signed envelope instead of auth entries");
+    }
+    if (tx.status === "succeeded" || tx.status === "failed" || tx.status === "submitting" || tx.status === "pending") return tx;
+    if (tx.status === "expired" || this.#now() > tx.maxTime) {
+      if (tx.status === "prepared") await this.#db.query("update prepared_txs set status = 'expired', updated_at = now() where id = $1 and status = 'prepared'", [id]);
+      throw new ApiError("transaction_expired", "this transaction's time window has passed; prepare it again");
+    }
+    const expected = preparedAuth(tx.xdr, this.#passphrase).auth;
+    let signed: xdr.SorobanAuthorizationEntry[];
+    try {
+      signed = auth.map((a) => xdr.SorobanAuthorizationEntry.fromXDR(a, "base64"));
+    } catch {
+      throw new ApiError("invalid_request", "auth must be base64 XDR authorization entries");
+    }
+    if (signed.length !== expected.length || !signed.every((e, i) => sameEntry(expected[i], e))) {
+      throw new ApiError("transaction_mismatch", "these are not the authorization entries Payline prepared; sign each entry from this transaction unchanged");
+    }
+
+    const claimed = await this.#db.query("update prepared_txs set status = 'submitting', updated_at = now() where id = $1 and status = 'prepared' returning id", [id]);
+    if (!claimed.rowCount) return this.getTransaction(session, id);
+    let built = false;
+    let result: SubmitResult;
+    try {
+      result = await this.#registry.sponsor(tx.xdr, signed, async ({ hash, envelope }) => {
+        await this.#db.query("update prepared_txs set tx_hash = $2, envelope_xdr = $3, updated_at = now() where id = $1", [id, hash, envelope]);
+        built = true;
+      });
+    } catch (error) {
+      // Once built it may have reached the network; the worker finds out by its new hash. Before that, nothing was sent.
+      await this.#db.query("update prepared_txs set status = $2, updated_at = now() where id = $1 and status = 'submitting'", [id, built ? "pending" : "prepared"]);
       throw chainError(error);
     }
     await this.#record(tx, result);
@@ -1123,6 +1207,23 @@ export class PayrollService {
   }
 }
 
+
+/**
+ * True when `signed` is `prepared` with a signature added: same account,
+ * nonce, expiry and call, and a signature that is not empty.
+ */
+function sameEntry(prepared: xdr.SorobanAuthorizationEntry | undefined, signed: xdr.SorobanAuthorizationEntry): boolean {
+  if (!prepared || prepared.credentials.type !== "sorobanCredentialsAddress" || signed.credentials.type !== "sorobanCredentialsAddress") return false;
+  const a = prepared.credentials.address;
+  const b = signed.credentials.address;
+  return (
+    a.address.toXDR("base64") === b.address.toXDR("base64") &&
+    a.nonce === b.nonce &&
+    a.signatureExpirationLedger === b.signatureExpirationLedger &&
+    prepared.rootInvocation.toXDR("base64") === signed.rootInvocation.toXDR("base64") &&
+    b.signature.type !== "scvVoid"
+  );
+}
 
 // ------------------------------------------------------------ payslips
 
