@@ -16,6 +16,8 @@
     "bench:limit": "tsx scripts/bench-run-limit.ts",
     "deploy:registry": "tsx scripts/deploy-registry.ts",
     "smoke:registry": "tsx scripts/smoke-registry.ts",
+    "deploy:treasury-kit": "tsx scripts/deploy-treasury-kit.ts",
+    "smoke:treasury-account": "tsx scripts/smoke-treasury-account.ts",
     "smoke:bank": "tsx scripts/smoke-bank-rail.ts",
     "smoke:anchor": "pnpm -F @payline/anchor smoke",
     "anchor": "pnpm -F @payline/anchor start",

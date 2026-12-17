@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { BadgeCheck, Lock, Wallet } from "lucide-react";
+import { WalletSetup } from "@/components/app/wallet-setup";
 import { ErrorPanel, formatDate, InlineError, LoadingCard, PayeeName, SectionTitle, SplitBar, useSignAndSubmit } from "@/components/app/common";
 import { Button, Card, EmptyState, Field, Input, Notice, PageHeader, Select, StatusBadge, Table } from "@/components/ui";
 import { useData, useSession } from "@/lib/session";
@@ -10,7 +11,8 @@ import { ngn, shortAddress, usdc } from "@/lib/money";
 import { errorMessage } from "@/lib/source";
 import type { Payee, RegisteredBankAccount } from "@/lib/types";
 
-const STELLAR = /^G[A-Z2-7]{55}$/;
+// An account (G…) or a passkey wallet (C…); both can hold testnet USDC.
+const STELLAR = /^[GC][A-Z2-7]{55}$/;
 
 function DestinationEditor({ payee, viewer, onDone, onCancel }: { payee: Payee; viewer: string; onDone: () => void; onCancel: () => void }) {
   const { source, session } = useSession();
@@ -41,7 +43,7 @@ function DestinationEditor({ payee, viewer, onDone, onCancel }: { payee: Payee; 
   async function save() {
     if (!source) return;
     setError(null);
-    if (!STELLAR.test(wallet.trim())) return setError("The USDC wallet must be a Stellar account address (G…).");
+    if (!STELLAR.test(wallet.trim())) return setError("The USDC wallet must be a Stellar address: an account (G…) or a passkey wallet (C…).");
     if (naira > 0 && !bank) return setError("Add a bank account for the naira share.");
     const destination = { naira_bps: Math.round(naira * 100), usdc_wallet: wallet.trim(), ...(naira > 0 && bank ? { bank_ref: bank.bank_ref } : {}) };
     setBusy("save");
@@ -67,7 +69,14 @@ function DestinationEditor({ payee, viewer, onDone, onCancel }: { payee: Payee; 
         <input type="range" min={0} max={100} step={5} value={naira} onChange={(e) => setNaira(Number(e.target.value))} className="mt-3 w-full accent-[#161616]" aria-label="Naira share" />
       </div>
 
-      <Field label="USDC wallet" hint="Where the USDC share goes, and where a failed bank transfer is refunded.">
+      <Field
+        label="USDC wallet"
+        hint={
+          wallet.trim().startsWith("C")
+            ? "Where the USDC share goes, and where a failed bank transfer is refunded. A passkey wallet can hold USDC, but PayLine has no screen to send it on yet, so a Freighter address (G…) is easier to spend from."
+            : "Where the USDC share goes, and where a failed bank transfer is refunded."
+        }
+      >
         <Input value={wallet} onChange={(e) => setWallet(e.target.value)} className="font-mono text-sm" spellCheck={false} />
       </Field>
 
@@ -122,43 +131,14 @@ function DestinationEditor({ payee, viewer, onDone, onCancel }: { payee: Payee; 
 }
 
 function NoWallet() {
-  const { linkStellarWallet } = useSession();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   return (
     <div className="space-y-8">
-      <PageHeader eyebrow="Payee" title="My pay" description="Payees are owned by a Stellar account, so your pay shows here once a wallet is linked." />
-      <Card>
-        <EmptyState
-          icon={<Wallet className="size-5" />}
-          title="Link a Stellar wallet"
-          action={
-            <Button
-              busy={busy}
-              onClick={async () => {
-                setBusy(true);
-                setError(null);
-                try {
-                  await linkStellarWallet();
-                } catch (e) {
-                  setError(errorMessage(e));
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            >
-              <Wallet className="size-4" aria-hidden /> Link with Freighter
-            </Button>
-          }
-        >
-          You signed in with email or Google. Your wallet signs once to prove it is yours; nothing is sent and no fee is charged.
-        </EmptyState>
-        {error && (
-          <div className="px-6 pb-6">
-            <InlineError message={error} />
-          </div>
-        )}
-      </Card>
+      <PageHeader
+        eyebrow="Payee"
+        title="My pay"
+        description="Payees are owned by a Stellar address, so your pay shows here once you have one. You signed in with email or Google: make a passkey wallet here, or link Freighter."
+      />
+      <WalletSetup />
     </div>
   );
 }

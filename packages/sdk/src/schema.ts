@@ -582,12 +582,84 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Send the signed envelope of a prepared transaction
-         * @description The envelope must be exactly the prepared transaction (same hash), signed. Sending it again is safe.
+         * Send a prepared transaction, signed
+         * @description For `sign_with: transaction`, send `envelope`: exactly the prepared transaction (same hash), signed.
+         *     For `sign_with: auth_entries` (a passkey wallet), send `auth`: each authorization entry from the
+         *     prepared transaction's one operation, in order, with the passkey's signature added and nothing else
+         *     changed. The relayer then pays the fee and sends it, so the transaction's hash changes. Sending again is safe.
          *     A transaction that failed on-chain comes back with `status: failed` and an `error_code` such as
          *     `destination_changed`.
          */
         post: operations["submitTransaction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/passkey-wallet/challenge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A single-use challenge for the new passkey to sign
+         * @description Valid five minutes and used up by one `POST /v1/passkey-wallet`, whether or not it succeeds. Ask the
+         *     passkey to sign it with `navigator.credentials.get` (user verification required), passing the
+         *     challenge's own bytes (base64url-decoded).
+         */
+        post: operations["createPasskeyChallenge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/passkey-wallet": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The signed-in person's passkey wallet, with its limit read from the chain */
+        get: operations["getPasskeyWallet"];
+        put?: never;
+        /**
+         * Create a passkey wallet and link it to this account
+         * @description Send the new passkey's public key and credential id (from `navigator.credentials.create`, ES256) and
+         *     its assertion over a challenge from `POST /v1/passkey-wallet/challenge`. The server checks the
+         *     assertion (this challenge, user present and verified, one of the web app's origins, the signature),
+         *     deploys the wallet with the passkey as its only owner and the daily limit given, and links the
+         *     wallet's C... address as this account's Stellar account. One wallet per person; an account that
+         *     already linked a Stellar wallet gets `identity_conflict`.
+         */
+        post: operations["createPasskeyWallet"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/passkey-wallet/limit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Prepare a new daily limit for the wallet's passkey to sign
+         * @description Returns a `set_wallet_limit` transaction with `sign_with: auth_entries`. Only the owner passkey can
+         *     change the limit. It caps USDC the wallet itself sends per day.
+         */
+        put: operations["preparePasskeyWalletLimit"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -887,7 +959,7 @@ export interface components {
         Settlement: "Live Stellar Testnet settlement · sandbox bank payout";
         Error: {
             /** @enum {string} */
-            code: "invalid_request" | "unauthorized" | "invalid_key" | "forbidden" | "not_found" | "quote_expired" | "identity_in_use" | "identity_conflict" | "quote_used" | "reference_used" | "account_not_found" | "invalid_amount" | "over_payment_limit" | "over_daily_limit" | "payer_busy" | "too_many_keys" | "too_many_endpoints" | "burn_already_linked" | "invalid_claim" | "receipt_not_paid" | "receipt_not_committed" | "claim_not_provable" | "private_proofs_unavailable" | "rate_limited" | "upstream_error" | "bank_unavailable" | "anchor_unavailable" | "sign_in_unavailable" | "chain_unavailable" | "destination_changed" | "transaction_expired" | "transaction_mismatch" | "payee_not_ready" | "treasury_short" | "bank_account_unknown" | "internal";
+            code: "invalid_request" | "unauthorized" | "invalid_key" | "forbidden" | "not_found" | "quote_expired" | "identity_in_use" | "identity_conflict" | "quote_used" | "reference_used" | "account_not_found" | "invalid_amount" | "over_payment_limit" | "over_daily_limit" | "over_wallet_limit" | "payer_busy" | "too_many_keys" | "too_many_endpoints" | "burn_already_linked" | "invalid_claim" | "receipt_not_paid" | "receipt_not_committed" | "claim_not_provable" | "private_proofs_unavailable" | "rate_limited" | "upstream_error" | "bank_unavailable" | "anchor_unavailable" | "sign_in_unavailable" | "chain_unavailable" | "destination_changed" | "transaction_expired" | "transaction_mismatch" | "payee_not_ready" | "treasury_short" | "bank_account_unknown" | "internal";
             message: string;
             network?: components["schemas"]["Network"];
         };
@@ -1158,11 +1230,18 @@ export interface components {
         PreparedTransaction: {
             id: string;
             /** @enum {string} */
-            kind: "invite_payee" | "accept_invite" | "set_destination" | "run_payroll";
+            kind: "invite_payee" | "accept_invite" | "set_destination" | "run_payroll" | "set_wallet_limit";
             /** @enum {string} */
             status: "prepared" | "submitting" | "pending" | "succeeded" | "failed" | "expired";
             /** @description The account that must sign */
             source: components["schemas"]["StellarAddress"];
+            /**
+             * @description `transaction`: the source (G...) signs the whole envelope. `auth_entries`: the source is a passkey
+             *     wallet (C...), which signs only the authorization entries inside `xdr`; the relayer is the
+             *     envelope's source and pays the fee.
+             * @enum {string}
+             */
+            sign_with: "transaction" | "auth_entries";
             hash: string;
             /** @description Unsigned envelope */
             xdr: string;
@@ -1182,6 +1261,7 @@ export interface components {
              * @example payee_not_ready
              * @example already_paid
              * @example treasury_short
+             * @example over_wallet_limit
              * @example rejected
              */
             error_code: string | null;
@@ -1193,6 +1273,32 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
             network?: components["schemas"]["Network"];
+        };
+        PasskeyWallet: {
+            contract_id: components["schemas"]["StellarAddress"];
+            /** @description The passkey's credential id */
+            credential_id: string;
+            /** @description The passkey's P-256 public key */
+            public_key: string;
+            webauthn_verifier: components["schemas"]["StellarAddress"];
+            /** @description The wallet's rules, which a signature names for each call it covers. */
+            rules: {
+                account: components["schemas"]["StellarAddress"];
+                registry: components["schemas"]["StellarAddress"];
+                usdc: components["schemas"]["StellarAddress"];
+                admin_rule: number;
+                payroll_rule: number;
+                usdc_rule: number;
+            };
+            /** @description Read from the chain on GET; null in the create response. */
+            spending_limit: null | {
+                usdc: components["schemas"]["Usdc"];
+                period_ledgers: number;
+                per_day: boolean;
+            };
+            deploy_tx: string | null;
+            /** Format: date-time */
+            created_at: string;
         };
         /** @enum {string} */
         PayrollRunStatus: "awaiting_signature" | "in_progress" | "settling" | "completed" | "partial" | "needs_support" | "failed" | "expired";
@@ -1557,6 +1663,8 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @description Whether email and Google users can create a passkey wallet here */
+                        passkey_wallet: boolean;
                         privy: boolean;
                         stellar: boolean;
                         network?: components["schemas"]["Network"];
@@ -2410,8 +2518,10 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Signed transaction envelope */
-                    envelope: string;
+                    /** @description Signed transaction envelope, base64 XDR (sign_with: transaction) */
+                    envelope?: string;
+                    /** @description Signed authorization entries, base64 XDR each (sign_with: auth_entries) */
+                    auth?: string[];
                 };
             };
         };
@@ -2423,6 +2533,130 @@ export interface operations {
             404: components["responses"]["Error"];
             410: components["responses"]["Error"];
             422: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    createPasskeyChallenge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The challenge. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description 32 random bytes */
+                        challenge: string;
+                        /** Format: date-time */
+                        expires_at: string;
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            429: components["responses"]["Error"];
+        };
+    };
+    getPasskeyWallet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The wallet. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyWallet"];
+                };
+            };
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    createPasskeyWallet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description base64url */
+                    credential_id: string;
+                    /** @description 65-byte uncompressed P-256 public key */
+                    public_key: string;
+                    challenge: string;
+                    /** @description base64url */
+                    authenticator_data: string;
+                    /** @description base64url */
+                    client_data_json: string;
+                    /** @description DER signature as the browser returns it */
+                    signature: string;
+                    /**
+                     * @description USDC the wallet may send per day, above 0 and at most 1000000
+                     * @example 250
+                     * @example 99.5
+                     */
+                    daily_limit_usdc: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The wallet, created and linked. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyWallet"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            429: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    preparePasskeyWalletLimit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * @description USDC the wallet may send per day, above 0 and at most 1000000
+                     * @example 250
+                     * @example 99.5
+                     */
+                    daily_limit_usdc: string;
+                };
+            };
+        };
+        responses: {
+            201: components["responses"]["PreparedTransaction"];
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
             503: components["responses"]["Error"];
         };
     };

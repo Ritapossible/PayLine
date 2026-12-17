@@ -6,6 +6,7 @@ import type {
   DestinationInput,
   Me,
   NewApiKey,
+  PasskeyWallet,
   NewWebhookEndpoint,
   Payee,
   PayrollRun,
@@ -27,6 +28,20 @@ export interface BankAccountInput {
   bank_code: string;
   account_number: string;
 }
+
+/** What the passkey and its first signature give `POST /v1/passkey-wallet`, all base64url. */
+export interface PasskeyWalletInput {
+  credential_id: string;
+  public_key: string;
+  challenge: string;
+  authenticator_data: string;
+  client_data_json: string;
+  signature: string;
+  daily_limit_usdc: string;
+}
+
+/** A signed transaction (Freighter), or signed authorization entries (a passkey wallet). */
+export type SignedTransaction = { envelope: string } | { auth: string[] };
 
 export interface PayrollLineInput {
   payee_id: number;
@@ -61,7 +76,14 @@ export interface DataSource {
   payrollRuns(): Promise<PayrollRun[]>;
   previewPayroll(lines: PayrollLineInput[]): Promise<PayrollRun>;
   payrollRun(id: string): Promise<PayrollRun>;
-  submitTransaction(id: string, envelope: string): Promise<PreparedTransaction>;
+  submitTransaction(id: string, signed: SignedTransaction): Promise<PreparedTransaction>;
+  /** A one-time challenge the new passkey signs, proving it works before a wallet is made for it. */
+  passkeyChallenge(): Promise<string>;
+  /** Makes the signed-in person's passkey wallet on testnet and links it to their account. */
+  createPasskeyWallet(input: PasskeyWalletInput): Promise<PasskeyWallet>;
+  passkeyWallet(): Promise<PasskeyWallet>;
+  /** Prepares a new daily limit for the wallet, for its passkey to sign. */
+  setPasskeyWalletLimit(dailyLimitUsdc: string): Promise<PreparedTransaction>;
   payslips(): Promise<Payslip[]>;
   payslip(id: string): Promise<PayslipDetail>;
   apiKeys(): Promise<ApiKey[]>;
@@ -132,8 +154,12 @@ export class LiveSource implements DataSource {
   payrollRuns = async () => (await unwrap(this.raw.GET("/v1/payroll-runs"))).data;
   previewPayroll = (lines: PayrollLineInput[]) => unwrap(this.raw.POST("/v1/payroll-runs", { body: { lines } }));
   payrollRun = (id: string) => unwrap(this.raw.GET("/v1/payroll-runs/{id}", { params: { path: { id } } }));
-  submitTransaction = (id: string, envelope: string) =>
-    unwrap(this.raw.POST("/v1/transactions/{id}/submit", { params: { path: { id } }, body: { envelope } }));
+  submitTransaction = (id: string, signed: SignedTransaction) =>
+    unwrap(this.raw.POST("/v1/transactions/{id}/submit", { params: { path: { id } }, body: signed }));
+  passkeyChallenge = async () => (await unwrap(this.raw.POST("/v1/passkey-wallet/challenge"))).challenge;
+  createPasskeyWallet = (input: PasskeyWalletInput) => unwrap(this.raw.POST("/v1/passkey-wallet", { body: input }));
+  passkeyWallet = () => unwrap(this.raw.GET("/v1/passkey-wallet"));
+  setPasskeyWalletLimit = (dailyLimitUsdc: string) => unwrap(this.raw.PUT("/v1/passkey-wallet/limit", { body: { daily_limit_usdc: dailyLimitUsdc } }));
   payslips = async () => (await unwrap(this.raw.GET("/v1/payslips"))).data;
   payslip = (id: string) => unwrap(this.raw.GET("/v1/payslips/{id}", { params: { path: { id } } }));
   apiKeys = async () => (await unwrap(this.raw.GET("/v1/api-keys"))).data;
@@ -149,10 +175,10 @@ export class LiveSource implements DataSource {
 
 /** Keyless calls: sign-in and the public receipt. */
 export const publicApi = {
-  async methods(): Promise<{ privy: boolean; stellar: boolean }> {
+  async methods(): Promise<{ privy: boolean; stellar: boolean; passkey_wallet?: boolean }> {
     const res = await fetch(`${API_URL}/v1/auth/methods`);
     if (!res.ok) throw new PaylineError(res.status, "internal", `HTTP ${res.status}`);
-    return (await res.json()) as { privy: boolean; stellar: boolean };
+    return (await res.json()) as { privy: boolean; stellar: boolean; passkey_wallet?: boolean };
   },
   async stellarChallenge(account: string): Promise<{ transaction: string; network_passphrase: string }> {
     const res = await fetch(`${API_URL}/v1/auth/stellar?account=${encodeURIComponent(account)}`);

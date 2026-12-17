@@ -2,6 +2,7 @@
 // API prepares for people to sign in their own wallets. A signed-in person
 // only (no API keys): every change here is signed by a human's Stellar key.
 import type { FastifyInstance } from "fastify";
+import { StrKey } from "@stellar/stellar-sdk";
 import { NGN_DECIMALS, USDC_DECIMALS, describeGap, formatUnits, parseUsdc } from "@payline/shared";
 import type { Authenticator } from "./auth.js";
 import { ApiError } from "./errors.js";
@@ -40,6 +41,8 @@ export function transactionBody(t: PreparedTx, networkPassphrase: string) {
     kind: t.kind,
     status: t.status,
     source: t.source,
+    // A passkey wallet (C... source) signs only the authorization entries inside xdr; the relayer pays the fee.
+    sign_with: StrKey.isValidContract(t.source) ? "auth_entries" : "transaction",
     hash: t.hash,
     xdr: t.xdr,
     network_passphrase: networkPassphrase,
@@ -365,16 +368,33 @@ export function registerPayrollRoutes(app: FastifyInstance, o: PayrollRoutesOpti
     tx(await o.payroll.getTransaction(await session(request.headers.authorization), request.params.id)),
   );
 
-  // The signed envelope of a prepared transaction. It must be exactly what was prepared.
-  app.post<{ Params: { id: string }; Body: { envelope: string } }>(
+  // The signed envelope of a prepared transaction (sign_with "transaction"), or its
+  // authorization entries signed by a passkey wallet (sign_with "auth_entries").
+  // Either must be exactly what was prepared, apart from the signatures.
+  app.post<{ Params: { id: string }; Body: { envelope?: string; auth?: string[] } }>(
     "/v1/transactions/:id/submit",
     {
       // A 50-payee run_payroll envelope carries a large footprint.
       bodyLimit: 512 * 1024,
       schema: {
-        body: { type: "object", required: ["envelope"], additionalProperties: false, properties: { envelope: { type: "string", minLength: 1, maxLength: 400_000 } } },
+        body: {
+          type: "object",
+          additionalProperties: false,
+          minProperties: 1,
+          maxProperties: 1,
+          properties: {
+            envelope: { type: "string", minLength: 1, maxLength: 400_000 },
+            auth: { type: "array", minItems: 1, maxItems: 10, items: { type: "string", minLength: 1, maxLength: 20_000 } },
+          },
+        },
       },
     },
-    async (request) => tx(await o.payroll.submitTransaction(await session(request.headers.authorization), request.params.id, request.body.envelope)),
+    async (request) => {
+      const who = await session(request.headers.authorization);
+      const { envelope, auth } = request.body;
+      if (auth) return tx(await o.payroll.submitAuthorization(who, request.params.id, auth));
+      if (!envelope) throw new ApiError("invalid_request", "send envelope or auth");
+      return tx(await o.payroll.submitTransaction(who, request.params.id, envelope));
+    },
   );
 }

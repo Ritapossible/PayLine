@@ -8,6 +8,8 @@ import { useData, useSession } from "@/lib/session";
 import { errorMessage } from "@/lib/source";
 
 const STELLAR = /^G[A-Z2-7]{55}$/;
+// A payee's owner can also be a passkey wallet (a contract address, C…).
+const OWNER = /^[GC][A-Z2-7]{55}$/;
 
 export default function Payees() {
   const { source, session } = useSession();
@@ -25,7 +27,7 @@ export default function Payees() {
     if (!source) return;
     setError(null);
     setDone(null);
-    if (!STELLAR.test(owner.trim())) return setError("The owner must be a Stellar account address (G…).");
+    if (!OWNER.test(owner.trim())) return setError("The owner must be a Stellar address: an account (G…) or a passkey wallet (C…).");
     if (kind === "agent" && !STELLAR.test(agent.trim())) return setError("The agent's key must be a Stellar account address (G…).");
     setBusy(true);
     try {
@@ -110,8 +112,8 @@ export default function Payees() {
                   </button>
                 ))}
               </div>
-              <Field label={kind === "agent" ? "Owner's Stellar address" : "Their Stellar address"} hint={kind === "agent" ? "The person who owns the agent. They accept the invite and choose where its pay goes." : "They sign to accept and choose their own split."}>
-                <Input value={owner} onChange={(e) => setOwner(e.target.value)} placeholder="G…" className="font-mono text-sm" spellCheck={false} />
+              <Field label={kind === "agent" ? "Owner's Stellar address" : "Their Stellar address"} hint={kind === "agent" ? "The person who owns the agent. They accept the invite and choose where its pay goes." : "They sign to accept and choose their own split. A passkey wallet address (C…) works too."}>
+                <Input value={owner} onChange={(e) => setOwner(e.target.value)} placeholder="G… or C…" className="font-mono text-sm" spellCheck={false} />
               </Field>
               {kind === "agent" && (
                 <Field label="Agent's key" hint="The agent's own account. It can't change where its pay goes.">

@@ -1,6 +1,6 @@
 # Test evidence
 
-What has been tested, how, and what has not been run yet. Numbers are from a local run of the same steps CI runs, on `main` at `c4663ec` (17 December 2026). CI (`.github/workflows/ci.yml`) runs them on every push to `main` and every pull request.
+What has been tested, how, and what has not been run yet. Numbers are from a local run of the same steps CI runs, on the passkey wallet branch before merge (17 December 2026). CI (`.github/workflows/ci.yml`) runs them on every push to `main` and every pull request.
 
 ## Automated tests
 
@@ -10,18 +10,18 @@ What has been tested, how, and what has not been run yet. Numbers are from a loc
 
 | Package | Test files | Tests | What they cover |
 |---|---|---|---|
-| `services/api` | 15 | 149 | Sign-in (SEP-10 and Privy), API keys, quotes, payouts, payroll preview and submit, x402 caps and holds, CCTP funding path with mocked attestations, webhooks (signing, ordering, retries, SSRF guard), receipts read-back, rate limits, `openapi.yaml` against the routes |
+| `services/api` | 16 | 158 | Sign-in (SEP-10 and Privy), API keys, quotes, payouts, payroll preview and submit, x402 caps and holds, CCTP funding path with mocked attestations, passkey wallets (creation, assertion checks, passkey-signed entries, limit change), webhooks (signing, ordering, retries, SSRF guard), receipts read-back, rate limits, `openapi.yaml` against the routes |
 | `services/anchor` | 9 | 65 | HTTP routes (SEP-10, SEP-38), pricing, chain reads, Horizon deposit records, payroll leg checks, private-receipt commits, sandbox bank outcomes, config |
 | `packages/shared` | 5 | 29 | 7-decimal money math, splits, rate and gap, CBN rate parsing, bank codes, ids |
 | `packages/chains` | 1 | 27 | CCTP V2 message decoding, field checks, hook data layout |
 | `packages/bank-rail` | 1 | 15 | Nomba adapter, final status only from the provider |
-| `apps/web` | 4 | 15 | Signed fetch, Privy config, stored session, reload-to-top |
+| `apps/web` | 6 | 38 | Signed fetch, Privy config, stored session, reload-to-top, the live `/demo` step, passkey signing with a software passkey |
 | `services/mcp` | 2 | 12 | The six MCP tools over the API's keyless routes |
 | `packages/zk` | 2 | 12 | Private-receipt witness and Groth16 proofs |
 | `packages/sdk` | 3 | 8 | Typed client and `verifyWebhook()` |
 | `packages/db` | 1 | 4 | Migrations and pool per schema |
-| `packages/stellar` | 1 | 4 | Contract ScVal encoders for the registry |
-| **Total** | **44** | **340** | All passed, none skipped |
+| `packages/stellar` | 2 | 19 | Contract ScVal encoders for the registry; passkey treasury helpers (rule ids, digests, passkey signature data, low-S) |
+| **Total** | **48** | **387** | All passed, none skipped |
 
 ### Rust contracts (CI job `contracts`)
 
@@ -31,6 +31,14 @@ What has been tested, how, and what has not been run yet. Numbers are from a loc
 |---|---|---|
 | `payline_registry` | 34 | Owner-only destinations, refused redirects (admin, treasury, agent key), `run_payroll` legs and receipts, `DestinationChanged`, duplicate runs, payees and payouts, bounds and checked math, append-only receipt outcomes, receipt tree and Groth16 verification |
 | `payroll_bench` | 2 | The benchmark contract used to size `run_payroll` |
+
+### Passkey treasury account (CI job `treasury-account`)
+
+Same commands, in `contracts/treasury_account` (its own workspace, on OpenZeppelin `stellar-accounts` 0.8.0).
+
+| Crate | Tests | What they cover |
+|---|---|---|
+| `payline_treasury_account` | 20 | The three rules, passkey and API-key signers, the spending limit and its refusals, limit changes by the owner only, refused calls outside the rules, adding and removing API keys |
 
 Formatting and clippy with `-D warnings` pass.
 
@@ -59,6 +67,7 @@ These are built and covered by the automated tests above, but have not run end t
 | Contract review fixes (treasury balance check, bounds) | In the code and tests; the deployed contract predates them | Redeploy, then set the new `PAYLINE_CONTRACT_ID` (`DEPLOY.md`) |
 | CCTP inbound funding (`smoke:funding`) | Needs `CCTP_RELAYER_SECRET` and a throwaway EVM test wallet | `ARCHITECTURE.md`, "Treasury funding over CCTP" |
 | Private receipts on testnet | Needs the contract redeployed and `PROOF_SECRET` set | `PRIVATE_RECEIPTS.md` |
+| Passkey wallet on testnet (`smoke:treasury-account`) and in a real browser | Needs `pnpm deploy:treasury-kit`, the passkey relayer and a hosted API; the build sandbox can't reach Soroban RPC or run a browser passkey | [`TREASURY_ACCOUNT.md`](TREASURY_ACCOUNT.md), `DEPLOY.md` |
 | Hosted API, anchor and MCP server | Not hosted yet; the web app on Vercel shows sample data until then | `DEPLOY.md` |
 
 ## Not tested

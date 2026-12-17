@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Mail, ShieldCheck, Sparkles, Wallet } from "lucide-react";
 import { LogoMark } from "@/components/logo";
 import { Button, Card, Eyebrow, Notice } from "@/components/ui";
@@ -18,9 +18,11 @@ export default function SignInPage() {
   const [error, setError] = useState<string | null>(null);
   const [apiPrivy, setApiPrivy] = useState<boolean | null>(null);
   const privy = usePrivyAuth().configured && apiPrivy === true;
+  // Set while a sign-in picks where to go next, so the redirect below doesn't race it.
+  const leaving = useRef(false);
 
   useEffect(() => {
-    if (ready && session) router.replace("/app");
+    if (ready && session && !leaving.current) router.replace("/app");
   }, [ready, session, router]);
 
   useEffect(() => {
@@ -35,10 +37,18 @@ export default function SignInPage() {
   async function run(kind: "stellar" | "privy") {
     setBusy(kind);
     setError(null);
+    leaving.current = true;
     try {
-      await (kind === "stellar" ? signInWithStellar() : signInWithPrivy());
-      router.replace("/app");
+      if (kind === "stellar") {
+        await signInWithStellar();
+        router.replace("/app");
+      } else {
+        const { account } = await signInWithPrivy();
+        // No wallet yet: offer a passkey wallet (or Freighter) right away, so approving pay needs no extension.
+        router.replace(account ? "/app" : "/app/wallet?welcome=1");
+      }
     } catch (e) {
+      leaving.current = false;
       setError(errorMessage(e));
     } finally {
       setBusy(null);
@@ -70,7 +80,11 @@ export default function SignInPage() {
               </Button>
             )}
           </div>
-          {privy && <p className="mt-3 text-xs text-muted">With email or Google you can look around and set things up. Approving money still needs a linked Stellar wallet.</p>}
+          {privy && (
+            <p className="mt-3 text-xs text-muted">
+              With email or Google, approving money needs a Stellar wallet too. Right after you sign in, you can make a passkey wallet (no extension) or link Freighter.
+            </p>
+          )}
 
           {error && (
             <div className="mt-4">

@@ -21,6 +21,8 @@ export const PUBLIC_LIMITS = {
   payroll_preview: 10,
   /** GET /v1/receipts/{id}/private-proof, per organization: each makes a zero-knowledge proof, which takes a few seconds of CPU. */
   private_proof: 10,
+  /** POST /v1/passkey-wallet and its challenge, per person: each wallet is a contract the relayer pays to deploy. */
+  passkey_wallet: 10,
 } as const;
 
 export type LimitGroup = keyof typeof PUBLIC_LIMITS;

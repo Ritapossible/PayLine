@@ -32,11 +32,12 @@ Out of scope: `contracts/payroll_bench` (a benchmark contract, never used for pa
 These are accepted for the hackathon and written down so nobody reports them as new. Each one has a note in [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md).
 
 - **One key holds two roles on testnet.** The demo treasury account is also the contract admin (`scripts/deploy-registry.ts`). A real employer would use separate keys.
-- **Service keys live in environment variables.** The treasury, anchor, settler, fee, CCTP relayer and signing secrets are plain env values. Before mainnet they would move to a KMS or HSM.
+- **Service keys live in environment variables.** The treasury, anchor, settler, fee, CCTP relayer, passkey relayer and signing secrets are plain env values. Before mainnet they would move to a KMS or HSM.
 - **The private-receipt trusted setup has one contribution.** Phase 2 of the Groth16 setup was run once by us (`PRIVATE_RECEIPTS.md`, "Trusted setup"). Whoever holds that contribution's randomness could forge proofs. A real launch needs a multi-party ceremony.
 - **Rate limits count per server copy.** The public-route limiter keeps its counts in memory, so several API copies each count on their own. Money limits for agents are in the database and hold across copies.
 - **Webhook secrets derive from one master key.** `API_WEBHOOK_SECRET` derives every endpoint's secret. A database leak alone cannot forge deliveries, but a leak of that key exposes them all. The rotation plan is in `ARCHITECTURE.md`, "Webhooks".
-- **No passkey wallet or on-chain spending limit yet.** Approving money needs a Stellar wallet such as Freighter. API keys cannot move treasury funds: payouts made with a key are funded per payout by deposit.
+- **Passkey wallets are for people, not yet for employer treasuries.** Email and Google users can make a passkey wallet with an on-chain daily spending limit ([`docs/TREASURY_ACCOUNT.md`](docs/TREASURY_ACCOUNT.md)). The owner passkey can change that limit, so it guards against API keys and mistakes, not against the owner. A lost passkey that was not synced can't be recovered. Employer treasuries still sign with a Stellar wallet such as Freighter, and API keys cannot move treasury funds: payouts made with a key are funded per payout by deposit.
+- **The passkey relayer pays fees for every wallet.** It holds XLM only and is never a signer, but anyone signed in can make one wallet, so a flood of sign-ups could spend its XLM. Wallet creation is rate limited per person.
 - **The contract has no upgrade path.** Fixes need a new deployment with a new contract id.
 
 ## Supported versions

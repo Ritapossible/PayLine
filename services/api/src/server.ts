@@ -7,6 +7,8 @@ import { ApiError } from "./errors.js";
 import { createKey, listKeys, revokeKey, type ApiKey } from "./keys.js";
 import { registerFundingRoutes } from "./routes-funding.js";
 import type { FundingService } from "./funding.js";
+import { registerPasskeyRoutes } from "./routes-passkey.js";
+import type { PasskeyWalletService } from "./passkey-wallets.js";
 import { registerPayrollRoutes } from "./routes-payroll.js";
 import type { PayrollService } from "./payroll.js";
 import { registerPayoutRoutes, type PayoutRoutesOptions } from "./routes-payouts.js";
@@ -38,6 +40,8 @@ export interface ServerOptions {
   readonly webhooks?: WebhookService;
   /** Treasury funding over Circle CCTP; its routes are left out when absent. */
   readonly funding?: FundingService;
+  /** Passkey wallets for email and Google sign-ins; needs `payroll`. Its routes are left out when absent. */
+  readonly passkeyWallets?: PasskeyWalletService;
   /** Counts keyless requests per caller; one per process unless a test passes its own. */
   readonly limiter?: RateLimiter;
   /** Trust X-Forwarded-For from a proxy in front (a hop count behind Railway and the like), so limits count real callers. */
@@ -163,7 +167,7 @@ export function buildServer(o: ServerOptions): FastifyInstance {
     async (request) => ({ token: await o.sep10.token(request.body.transaction) }),
   );
 
-  app.get("/v1/auth/methods", () => ({ privy: o.auth.privyEnabled, stellar: true }));
+  app.get("/v1/auth/methods", () => ({ privy: o.auth.privyEnabled, stellar: true, passkey_wallet: Boolean(o.passkeyWallets && o.payroll) }));
 
   app.get("/v1/me", async (request) => meBody(await getMe(o.db, await o.auth.session(request.headers.authorization))));
 
@@ -210,6 +214,7 @@ export function buildServer(o: ServerOptions): FastifyInstance {
     registerPublicRoutes(app, { banks: o.payouts.banks, payouts: o.payouts.payouts, limiter });
   }
   if (o.payroll) registerPayrollRoutes(app, { auth: o.auth, payroll: o.payroll, limiter, ...(o.payouts ? { contractId: o.payouts.contractId } : {}) });
+  if (o.passkeyWallets && o.payroll) registerPasskeyRoutes(app, { auth: o.auth, wallets: o.passkeyWallets, payroll: o.payroll, limiter });
   if (o.webhooks) registerWebhookRoutes(app, { auth: o.auth, webhooks: o.webhooks });
   if (o.funding) registerFundingRoutes(app, { auth: o.auth, funding: o.funding });
   if (o.payouts && o.x402) registerX402Routes(app, { x402: o.x402, payouts: o.payouts.payouts, contractId: o.payouts.contractId, receipts: o.payouts.receipts, limiter });

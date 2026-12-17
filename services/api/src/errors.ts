@@ -20,6 +20,7 @@ export const ERROR_STATUS = {
   transaction_mismatch: 422,
   payee_not_ready: 422,
   treasury_short: 422,
+  over_wallet_limit: 422,
   bank_account_unknown: 422,
   too_many_keys: 422,
   too_many_endpoints: 422,

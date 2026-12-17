@@ -13,6 +13,7 @@ Scope: the code on `main` as of 17 December 2026, run on Stellar testnet with th
 | Bank account numbers | Personal data. They never go on-chain in the clear. |
 | API keys, sessions and webhook secrets | They let someone act as an organization or forge events to its systems. |
 | Agent spending limits | They cap what an AI agent can pay through Payline. |
+| Passkey wallets | They own a person's pay settings and can hold USDC. Only the owner passkey signs for them. |
 
 ## Who can act
 
@@ -60,6 +61,9 @@ Scope: the code on `main` as of 17 December 2026, run on Stellar testnet with th
 | One CCTP burn credited twice, or a forged message | One burn hash per intent, Circle's nonce stored with a unique index, every field of the decoded message checked, credit only after `SUCCESS` | `services/api/src/funding.ts`, `packages/chains` |
 | A CCTP relay lands twice after a resend | The same signed envelope is resent until its time bounds pass; only then is a new one built | `services/api/src/funding.ts` |
 | A forged private-receipt proof | The contract checks the Groth16 proof against a root it produced itself, with Stellar's BN254 host functions | `contracts/payline_registry/src/zk.rs`, `PRIVATE_RECEIPTS.md` |
+| A passkey wallet made for a key that doesn't work, or for someone else | The new passkey must sign a fresh one-time challenge for this person, and the API checks the origin, `rpId`, user-verified flag and signature before the relayer deploys anything. One wallet per person | `services/api/src/webauthn.ts`, `services/api/src/passkey-wallets.ts` |
+| The passkey relayer used to send something the person didn't approve | The relayer is never a signer on a wallet. It sends only authorization entries that match, field for field, the ones the API prepared for that person's own wallet, and caps the fee it pays | `services/api/src/payroll.ts`, `services/api/src/registry.ts` |
+| A wallet's USDC drained by a signer other than the owner | Every USDC transfer out counts against the wallet's on-chain spending limit; calls outside the three rules are refused; only the owner passkey can change the limit or the signers | `contracts/treasury_account` |
 | Mainnet use by mistake | Only testnet is configured; the API refuses Circle's mainnet attestation URL; API keys only take the `pl_test_` prefix | config, `services/api/src/keys.ts` |
 
 ## Residual risks
@@ -68,9 +72,11 @@ These remain open. Each is acceptable on testnet and must be closed before real 
 
 | Risk | Impact | Plan |
 |---|---|---|
-| Service keys (treasury, anchor, settler, fees, CCTP relayer, SEP-10 signing, session, webhook master, bank-ref, account-ref, proof) are env values | A host compromise exposes them | KMS or HSM signers; split duties across separate keys |
+| Service keys (treasury, anchor, settler, fees, CCTP relayer, passkey relayer, SEP-10 signing, session, webhook master, bank-ref, account-ref, proof) are env values | A host compromise exposes them | KMS or HSM signers; split duties across separate keys |
 | Demo treasury is also the contract admin | One leaked key can both invite payees and pay runs | Separate admin and treasury, ideally both smart accounts |
-| No passkey smart wallet and no on-chain spending limit | Employers sign with a browser extension wallet; API keys cannot be given a limited treasury signer | Planned: passkey smart account for the treasury and a spending-limit policy for API keys |
+| Employer treasuries are not passkey wallets yet | Employers sign with a browser extension wallet; API keys cannot be given a limited treasury signer | The contract is built ([`TREASURY_ACCOUNT.md`](TREASURY_ACCOUNT.md)); needs a registry deployment with a passkey treasury, then API-key signers |
+| A personal passkey wallet has one owner passkey | A lost passkey that was not synced can't sign again; the owner can also raise their own limit | Recovery signer or guardian; the limit is documented as a guard against keys and mistakes, not the owner |
+| Passkey relayer pays every wallet's fees | A flood of sign-ups or approvals could drain its XLM (never USDC) | Per-person rate limit and a fee cap per transaction; top-up alerts before real use |
 | Single-contribution Groth16 phase 2 | Whoever kept that randomness could forge private-receipt proofs | Multi-party ceremony before any real use |
 | Anchor is our own sandbox | It is trusted to hold deposits and run refunds correctly | A licensed anchor, with SEP-24/31 where it applies |
 | Settler key can mark a receipt paid or refunded once | A stolen settler key could record a false bank outcome (but not change amounts) | KMS signer; reconcile against the bank's own records |

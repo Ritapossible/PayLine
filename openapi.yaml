@@ -34,6 +34,16 @@ tags:
       The API never signs: each change comes back as a prepared transaction for the right person to sign
       in their own wallet and send with `POST /v1/transactions/{id}/submit`. Only a payee's owner can
       choose or change where their pay goes.
+  - name: Passkey wallet
+    description: |
+      A Stellar wallet for people who signed in with email or Google and have no wallet extension: a
+      treasury smart account (contracts/treasury_account) owned by a passkey on their device. The server
+      checks the passkey, deploys the wallet through a relayer that pays the network fee and holds no
+      authority over it, and links the wallet to the account as its Stellar account. The wallet then
+      approves what a linked Freighter wallet would (accepting an invite, choosing where pay goes), each
+      with a passkey signature over the prepared transaction's authorization entries. Its spending limit
+      caps the USDC the wallet itself sends per day; it is not a cap on what anyone is paid. Off unless
+      the server has `PASSKEY_RELAYER_SECRET` (see `GET /v1/auth/methods`).
   - name: Funding
     description: |
       Treasury funding over Circle CCTP V2 (testnet). The employer signs a USDC burn on the source chain in
@@ -95,8 +105,9 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [privy, stellar]
+                required: [privy, stellar, passkey_wallet]
                 properties:
+                  passkey_wallet: { type: boolean, description: Whether email and Google users can create a passkey wallet here }
                   privy: { type: boolean }
                   stellar: { type: boolean }
                   network: { $ref: "#/components/schemas/Network" }
@@ -831,9 +842,12 @@ paths:
     post:
       tags: [Payroll]
       operationId: submitTransaction
-      summary: Send the signed envelope of a prepared transaction
+      summary: Send a prepared transaction, signed
       description: |
-        The envelope must be exactly the prepared transaction (same hash), signed. Sending it again is safe.
+        For `sign_with: transaction`, send `envelope`: exactly the prepared transaction (same hash), signed.
+        For `sign_with: auth_entries` (a passkey wallet), send `auth`: each authorization entry from the
+        prepared transaction's one operation, in order, with the passkey's signature added and nothing else
+        changed. The relayer then pays the fee and sends it, so the transaction's hash changes. Sending again is safe.
         A transaction that failed on-chain comes back with `status: failed` and an `error_code` such as
         `destination_changed`.
       parameters:
@@ -844,10 +858,17 @@ paths:
           application/json:
             schema:
               type: object
-              required: [envelope]
               additionalProperties: false
+              minProperties: 1
+              maxProperties: 1
               properties:
-                envelope: { type: string, description: Signed transaction envelope, base64 XDR }
+                envelope: { type: string, description: "Signed transaction envelope, base64 XDR (sign_with: transaction)" }
+                auth:
+                  type: array
+                  minItems: 1
+                  maxItems: 10
+                  description: "Signed authorization entries, base64 XDR each (sign_with: auth_entries)"
+                  items: { type: string }
       responses:
         "200": { $ref: "#/components/responses/PreparedTransactionOk" }
         "400": { $ref: "#/components/responses/Error" }
@@ -856,6 +877,107 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "410": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /v1/passkey-wallet/challenge:
+    post:
+      tags: [Passkey wallet]
+      operationId: createPasskeyChallenge
+      summary: A single-use challenge for the new passkey to sign
+      description: |
+        Valid five minutes and used up by one `POST /v1/passkey-wallet`, whether or not it succeeds. Ask the
+        passkey to sign it with `navigator.credentials.get` (user verification required), passing the
+        challenge's own bytes (base64url-decoded).
+      responses:
+        "200":
+          description: The challenge.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [challenge, expires_at]
+                properties:
+                  challenge: { type: string, description: 32 random bytes, base64url }
+                  expires_at: { type: string, format: date-time }
+        "401": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
+  /v1/passkey-wallet:
+    get:
+      tags: [Passkey wallet]
+      operationId: getPasskeyWallet
+      summary: The signed-in person's passkey wallet, with its limit read from the chain
+      responses:
+        "200":
+          description: The wallet.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PasskeyWallet" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [Passkey wallet]
+      operationId: createPasskeyWallet
+      summary: Create a passkey wallet and link it to this account
+      description: |
+        Send the new passkey's public key and credential id (from `navigator.credentials.create`, ES256) and
+        its assertion over a challenge from `POST /v1/passkey-wallet/challenge`. The server checks the
+        assertion (this challenge, user present and verified, one of the web app's origins, the signature),
+        deploys the wallet with the passkey as its only owner and the daily limit given, and links the
+        wallet's C... address as this account's Stellar account. One wallet per person; an account that
+        already linked a Stellar wallet gets `identity_conflict`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [credential_id, public_key, challenge, authenticator_data, client_data_json, signature, daily_limit_usdc]
+              properties:
+                credential_id: { type: string, description: base64url }
+                public_key: { type: string, description: 65-byte uncompressed P-256 public key, base64url }
+                challenge: { type: string }
+                authenticator_data: { type: string, description: base64url }
+                client_data_json: { type: string, description: base64url }
+                signature: { type: string, description: DER signature as the browser returns it, base64url }
+                daily_limit_usdc: { type: string, pattern: "^[0-9]+(\\.[0-9]{1,7})?$", examples: ["250", "99.5"], description: "USDC the wallet may send per day, above 0 and at most 1000000" }
+      responses:
+        "201":
+          description: The wallet, created and linked.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PasskeyWallet" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /v1/passkey-wallet/limit:
+    put:
+      tags: [Passkey wallet]
+      operationId: preparePasskeyWalletLimit
+      summary: Prepare a new daily limit for the wallet's passkey to sign
+      description: |
+        Returns a `set_wallet_limit` transaction with `sign_with: auth_entries`. Only the owner passkey can
+        change the limit. It caps USDC the wallet itself sends per day.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [daily_limit_usdc]
+              properties:
+                daily_limit_usdc: { type: string, pattern: "^[0-9]+(\\.[0-9]{1,7})?$", examples: ["250", "99.5"], description: "USDC the wallet may send per day, above 0 and at most 1000000" }
+      responses:
+        "201": { $ref: "#/components/responses/PreparedTransaction" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 
   /v1/funding/cctp:
@@ -1304,6 +1426,7 @@ components:
             - invalid_amount
             - over_payment_limit
             - over_daily_limit
+            - over_wallet_limit
             - payer_busy
             - too_many_keys
             - too_many_endpoints
@@ -1633,12 +1756,19 @@ components:
 
     PreparedTransaction:
       type: object
-      required: [id, kind, status, source, hash, xdr, network_passphrase, max_time, ledger, url, error, error_code, payee_id, payroll_run_id, chunk, created_at, updated_at]
+      required: [id, kind, status, source, sign_with, hash, xdr, network_passphrase, max_time, ledger, url, error, error_code, payee_id, payroll_run_id, chunk, created_at, updated_at]
       properties:
         id: { type: string }
-        kind: { type: string, enum: [invite_payee, accept_invite, set_destination, run_payroll] }
+        kind: { type: string, enum: [invite_payee, accept_invite, set_destination, run_payroll, set_wallet_limit] }
         status: { type: string, enum: [prepared, submitting, pending, succeeded, failed, expired] }
         source: { $ref: "#/components/schemas/StellarAddress", description: The account that must sign }
+        sign_with:
+          type: string
+          enum: [transaction, auth_entries]
+          description: |
+            `transaction`: the source (G...) signs the whole envelope. `auth_entries`: the source is a passkey
+            wallet (C...), which signs only the authorization entries inside `xdr`; the relayer is the
+            envelope's source and pays the fee.
         hash: { type: string, pattern: "^[0-9a-f]{64}$" }
         xdr: { type: string, description: Unsigned envelope, base64 XDR. Sign it unchanged. }
         network_passphrase: { type: string, const: "Test SDF Network ; September 2015" }
@@ -1646,13 +1776,45 @@ components:
         ledger: { type: [integer, "null"] }
         url: { type: [string, "null"], format: uri }
         error: { type: [string, "null"] }
-        error_code: { type: [string, "null"], examples: [destination_changed, payee_not_ready, already_paid, treasury_short, rejected] }
+        error_code: { type: [string, "null"], examples: [destination_changed, payee_not_ready, already_paid, treasury_short, over_wallet_limit, rejected] }
         payee_id: { type: [integer, "null"] }
         payroll_run_id: { type: [string, "null"] }
         chunk: { type: [integer, "null"] }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         network: { $ref: "#/components/schemas/Network" }
+
+    PasskeyWallet:
+      type: object
+      required: [contract_id, credential_id, public_key, webauthn_verifier, rules, spending_limit, deploy_tx, created_at]
+      properties:
+        contract_id: { $ref: "#/components/schemas/StellarAddress" }
+        credential_id: { type: string, description: The passkey's credential id, base64url }
+        public_key: { type: string, pattern: "^04[0-9a-f]{128}$", description: The passkey's P-256 public key, hex }
+        webauthn_verifier: { $ref: "#/components/schemas/StellarAddress" }
+        rules:
+          type: object
+          description: The wallet's rules, which a signature names for each call it covers.
+          required: [account, registry, usdc, admin_rule, payroll_rule, usdc_rule]
+          properties:
+            account: { $ref: "#/components/schemas/StellarAddress" }
+            registry: { $ref: "#/components/schemas/StellarAddress" }
+            usdc: { $ref: "#/components/schemas/StellarAddress" }
+            admin_rule: { type: integer }
+            payroll_rule: { type: integer }
+            usdc_rule: { type: integer }
+        spending_limit:
+          description: Read from the chain on GET; null in the create response.
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [usdc, period_ledgers, per_day]
+              properties:
+                usdc: { $ref: "#/components/schemas/Usdc" }
+                period_ledgers: { type: integer }
+                per_day: { type: boolean }
+        deploy_tx: { type: [string, "null"] }
+        created_at: { type: string, format: date-time }
 
     PayrollRunStatus:
       type: string

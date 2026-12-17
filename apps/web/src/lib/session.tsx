@@ -1,12 +1,13 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { LiveSource, publicApi, type DataSource } from "./source";
+import { LiveSource, publicApi, type DataSource, type SignedTransaction } from "./source";
 import { SAMPLE_VIEWER, SampleSource } from "./sample";
-import { connectFreighter, signWithFreighter } from "./wallet";
+import { connectFreighter, signWithFreighter, WalletError } from "./wallet";
+import { createPasskey, getAssertion, fromB64url, signAuthEntries, toB64url } from "./passkey";
 import { usePrivyAuth } from "./privy";
 import { parseStored, type Stored } from "./stored-session";
-import type { Me } from "./types";
+import type { Me, PasskeyWallet, PreparedTransaction } from "./types";
 
 const KEY = "payline.session";
 // Session tokens last an hour on the API; drop ours a minute early.
@@ -28,17 +29,27 @@ interface SessionValue {
   startSample(): void;
   signInWithStellar(): Promise<void>;
   /** Email or Google through PayLine's Privy app. Same account as the wallet once linked. */
-  signInWithPrivy(): Promise<void>;
+  signInWithPrivy(): Promise<{ account: string | null }>;
   /** Links a Stellar wallet to an email or Google session, so it can approve money. */
   linkStellarWallet(): Promise<Me>;
+  /**
+   * Makes a passkey wallet for an email or Google session and links it, so a
+   * fingerprint or face unlock can approve money with no extension. The
+   * passkey is asked twice: once to make it, once to prove it signs.
+   */
+  createPasskeyWallet(dailyLimitUsdc: string): Promise<PasskeyWallet>;
   /** Links email or Google to a wallet session, so either can sign in. */
   linkPrivy(): Promise<Me>;
-  /** Signs a prepared transaction: Freighter in live mode, a short pause in sample mode. */
-  sign(xdr: string, networkPassphrase: string): Promise<string>;
+  /**
+   * Approves a prepared transaction: Freighter signs the whole transaction,
+   * a passkey wallet signs its authorization entries. Sample mode pauses.
+   */
+  approve(tx: PreparedTransaction): Promise<SignedTransaction>;
   signOut(): void;
 }
 
 export const NEEDS_WALLET = "Link a Stellar wallet first. Approving money always needs your wallet's signature.";
+const PASSKEY_CANT_SIGN = "Your passkey wallet approves your own pay settings. This step needs a Stellar wallet such as Freighter.";
 
 function stellarSubject(me: Me): string | null {
   return me.sign_in_methods.find((m) => m.provider === "stellar")?.subject ?? null;
@@ -102,7 +113,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         try {
           // The first call signs the person in on the API and makes their account if it is new.
           const me = await new LiveSource(privy.getToken).me();
-          save({ mode: "live", via: "privy", account: stellarSubject(me) });
+          const account = stellarSubject(me);
+          save({ mode: "live", via: "privy", account });
+          return { account };
         } catch (error) {
           await privy.logout().catch(() => undefined);
           throw error;
@@ -115,6 +128,25 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         if (session.via === "privy") save({ ...session, account: stellarSubject(me) });
         return me;
       },
+      async createPasskeyWallet(dailyLimitUsdc) {
+        if (session?.mode !== "live" || session.via !== "privy" || !source) throw new Error("Sign in with email or Google first.");
+        if (session.account) throw new Error("This account already has a Stellar wallet.");
+        const challenge = await source.passkeyChallenge();
+        const passkey = await createPasskey("PayLine wallet");
+        // A second prompt: the new passkey signs the server's challenge, so the wallet is made only for a key that works.
+        const proof = await getAssertion(passkey.credentialId, fromB64url(challenge));
+        const wallet = await source.createPasskeyWallet({
+          credential_id: toB64url(passkey.credentialId),
+          public_key: toB64url(passkey.publicKey),
+          challenge,
+          authenticator_data: toB64url(proof.authenticatorData),
+          client_data_json: toB64url(proof.clientDataJSON),
+          signature: toB64url(proof.signature),
+          daily_limit_usdc: dailyLimitUsdc,
+        });
+        save({ ...session, account: wallet.contract_id });
+        return wallet;
+      },
       async linkPrivy() {
         if (session?.mode !== "live" || session.via !== "stellar" || !source) throw new Error("Sign in with your wallet first.");
         await privy.login();
@@ -125,13 +157,20 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           await privy.logout().catch(() => undefined);
         }
       },
-      async sign(xdr, networkPassphrase) {
-        if (session?.mode !== "live") {
+      async approve(tx) {
+        if (session?.mode !== "live" || !source) {
           await new Promise((resolve) => setTimeout(resolve, 900));
-          return "sample-signed-envelope";
+          return { envelope: "sample-signed-envelope" };
         }
         if (!session.account) throw new Error(NEEDS_WALLET);
-        return signWithFreighter(xdr, networkPassphrase, session.account);
+        if (tx.sign_with === "auth_entries") {
+          // Read the wallet fresh: its rules decide which of its signing rules each entry uses.
+          const wallet = await source.passkeyWallet();
+          if (wallet.contract_id !== tx.source) throw new WalletError("This step belongs to another wallet.");
+          return { auth: await signAuthEntries(tx.xdr, tx.network_passphrase, wallet) };
+        }
+        if (session.account.startsWith("C")) throw new WalletError(PASSKEY_CANT_SIGN);
+        return { envelope: await signWithFreighter(tx.xdr, tx.network_passphrase, session.account) };
       },
       signOut() {
         if (session?.mode === "live" && session.via === "privy") void privy.logout().catch(() => undefined);

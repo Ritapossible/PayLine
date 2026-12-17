@@ -4,7 +4,7 @@ One payout engine, four ways in. Each surface calls the same quote, settle, bank
 
 | Surface | For | Auth | Funding |
 |---|---|---|---|
-| Dashboard | Businesses and individuals | Sign in with Privy (email or Google) or a Stellar wallet (SEP-10); approve money by signing in a linked Stellar wallet such as Freighter (a passkey smart wallet is planned) | Their own treasury account |
+| Dashboard | Businesses and individuals | Sign in with Privy (email or Google) or a Stellar wallet (SEP-10); approve money with a linked Stellar wallet such as Freighter, or a passkey wallet made on the site (email and Google users) | Their own treasury account |
 | REST API + webhooks + TypeScript SDK | Developers | API key (`Authorization: Bearer pl_test_...`) | A per-payout deposit (deposit mode); balance mode is planned |
 | x402 endpoint | AI agents with no account | None; the payment is the auth | The agent's own USDC, paid inside the request |
 | MCP server | AI assistants (Claude, ChatGPT and others) | None for quotes; payment over x402 | Same as x402 |
@@ -98,7 +98,7 @@ The API never signs. Each change comes back as a **prepared transaction**: `sour
 
 ## Funding modes
 
-- **Balance mode (planned, not built yet).** Today `POST /v1/payouts` accepts only `funding_mode: "deposit"`. The design: the business has a treasury smart account; creating an API key would add an Ed25519 signer to it, limited by an on-chain spending-limit policy that the owner approves with their passkey (for example 500 USDC a day). Payline's server would sign payouts with that key, and the contract-level policy, not our code, would stop it at the limit. Revoking the key would remove the signer.
+- **Balance mode (planned, not wired to the API yet).** Today `POST /v1/payouts` accepts only `funding_mode: "deposit"`. The smart account for it is built ([`docs/TREASURY_ACCOUNT.md`](docs/TREASURY_ACCOUNT.md)): a treasury owned by a passkey, where an API key can be added as an Ed25519 signer that pays only within an on-chain spending limit the owner sets (for example 500 USDC a day). The limit is treasury-level: it caps what leaves the treasury, not what any one payee is paid. What is missing is the API side: adding the key's signer when a key is created, signing payouts with it, and an employer treasury that is such an account (it needs a registry redeploy). Revoking the key would remove the signer.
 - **Treasury funding over CCTP (testnet).** The employer moves USDC from Base Sepolia or Ethereum Sepolia into the Stellar treasury with Circle's CCTP V2: `POST /v1/funding/cctp` gives the two calls their own wallet signs (approve, then `depositForBurnWithHook` to Circle's CctpForwarder on Stellar), they post the burn hash, and PayLine relays Circle's attested message. An intent is `received`, and its USDC counted, only once the Stellar transaction is confirmed. Off unless the API has `CCTP_RELAYER_SECRET`. How it works: `ARCHITECTURE.md`, "Treasury funding over CCTP".
 - **Deposit mode.** No treasury needed. Each payout gets its own **muxed address** (`M...`) on the anchor account, so deposits are matched to payouts by Stellar itself, with no memo to forget. The payer sends exactly `total_usdc` before `funds_deadline`.
 
@@ -125,7 +125,7 @@ The API never signs. Each change comes back as a **prepared transaction**: `sour
 | `POST /v1/funding/cctp` | `{ source_chain, amount_usdc, reference }` to a funding intent with the two source-chain calls for the employer's wallet: 201 when created, 200 for a repeat. `source_chain` is `base_sepolia` or `ethereum_sepolia`; `amount_usdc` has at most 6 decimals |
 | `GET /v1/funding/cctp`, `GET /v1/funding/cctp/{id}` | Funding intents and their status: `pending` (waiting for Circle), `attested`, `received` (in the treasury, with the Stellar transaction) or `failed` with a code |
 | `POST /v1/funding/cctp/{id}/burn` | `{ tx_hash }` links the source-chain burn; one burn per intent, one intent per burn (`burn_already_linked`) |
-| `GET /v1/transactions/{id}`, `POST /v1/transactions/{id}/submit` | A prepared transaction; send it signed (`{ envelope }`) |
+| `GET /v1/transactions/{id}`, `POST /v1/transactions/{id}/submit` | A prepared transaction. When its `sign_with` is `transaction`, send it signed (`{ envelope }`). When it is `auth_entries` (a passkey wallet), send `{ auth }`: each authorization entry from the prepared transaction, unchanged except for the passkey's signature, in order. PayLine's relayer then sends it and pays the fee |
 | `GET /v1/receipts/{id}` | A payout's rate receipt with its on-chain proof (`id` is the payout id; see Receipts below) |
 | `GET /v1/receipts/{id}/private-proof` | A zero-knowledge proof of the paid receipt's rate band, CBN date, gap bound, fee bound and naira band that names no payee, payout or bank (see Private receipts below) |
 | `POST /v1/webhook-endpoints` | `{ url, events? }` to an endpoint and its signing secret, shown once (dashboard sign-in only) |
@@ -154,15 +154,19 @@ Keys are self-serve in the dashboard (Settings, Developers). `pl_test_` keys onl
 
 | Method and path | What it does |
 |---|---|
-| `GET /v1/auth/methods` | Which sign-in methods this server has on (`privy`, `stellar`) |
+| `GET /v1/auth/methods` | Which sign-in methods this server has on (`privy`, `stellar`), and whether it offers passkey wallets (`passkey_wallet`) |
 | `GET /v1/auth/stellar?account=G...` | SEP-10 challenge to sign |
 | `POST /v1/auth/stellar` | `{ transaction }` (signed challenge) to `{ token }`, valid 1 hour, single use per challenge |
 | `GET /v1/me` | The signed-in user, their sign-in methods and organization |
 | `POST /v1/me/sign-in-methods` | `{ token }` of the other method (Privy or Stellar) to link it |
 | `PATCH /v1/organization` | `{ name }` |
 | `GET /v1/api-keys`, `POST /v1/api-keys`, `DELETE /v1/api-keys/{id}` | List, create (`{ name }`, secret returned once), revoke |
+| `POST /v1/passkey-wallet/challenge` | A one-time challenge, valid five minutes, for a new passkey to sign |
+| `POST /v1/passkey-wallet` | `{ credential_id, public_key, challenge, authenticator_data, client_data_json, signature, daily_limit_usdc }` (base64url, except the limit) to a new passkey wallet, linked as this person's Stellar address. The server checks the passkey's signature, origin and user verification first. One per person; refused if a Stellar wallet is already linked |
+| `GET /v1/passkey-wallet` | The wallet: its address, passkey, rules and current daily spending limit |
+| `PUT /v1/passkey-wallet/limit` | `{ daily_limit_usdc }` to a `set_wallet_limit` transaction for the passkey to sign (`sign_with: auth_entries`) |
 
-Dashboard calls send `Authorization: Bearer <Privy access token or Stellar sign-in token>`. Account and key routes refuse API keys (`403 forbidden`).
+Dashboard calls send `Authorization: Bearer <Privy access token or Stellar sign-in token>`. Account, key and passkey wallet routes refuse API keys (`403 forbidden`). Passkey wallet routes are on only when the server has `PASSKEY_RELAYER_SECRET` (see `DEPLOY.md`).
 
 ## Receipts
 
@@ -191,7 +195,7 @@ Dashboard calls send `Authorization: Bearer <Privy access token or Stellar sign-
 ## Idempotency, errors and limits
 
 - `POST /v1/payouts` requires `reference`; the same key and reference always returns the same payout. Other POSTs accept an `Idempotency-Key` header.
-- Errors are `{ "code": "...", "message": "..." }` with these codes: `invalid_request` (400), `unauthorized` (401), `invalid_key` (401), `forbidden` (403), `not_found` (404), `quote_expired` (410), `reference_used` (409), `quote_used` (409), `identity_in_use` (409), `identity_conflict` (409), `account_not_found` (422), `invalid_amount` (422, below the minimum or above the maximum; the message says which), `too_many_keys` (422), `too_many_endpoints` (422, at most 10 active webhook endpoints), `over_payment_limit` (422), `over_daily_limit` (422), `payer_busy` (409, x402: this wallet has another payment settling), `insufficient_allowance` (422, balance mode), `rate_limited` (429), `upstream_error` (502), `bank_unavailable` (503), `anchor_unavailable` (503), `sign_in_unavailable` (503).
+- Errors are `{ "code": "...", "message": "..." }` with these codes: `invalid_request` (400), `unauthorized` (401), `invalid_key` (401), `forbidden` (403), `not_found` (404), `quote_expired` (410), `reference_used` (409), `quote_used` (409), `identity_in_use` (409), `identity_conflict` (409), `account_not_found` (422), `invalid_amount` (422, below the minimum or above the maximum; the message says which), `too_many_keys` (422), `too_many_endpoints` (422, at most 10 active webhook endpoints), `over_payment_limit` (422), `over_daily_limit` (422), `payer_busy` (409, x402: this wallet has another payment settling), `over_wallet_limit` (422, a passkey wallet's daily spending limit), `rate_limited` (429), `upstream_error` (502), `bank_unavailable` (503), `anchor_unavailable` (503), `sign_in_unavailable` (503).
 - Testnet limits: ₦50,000 a payout and ₦100,000 per rolling 24 hours for x402 (each for the paying wallet, the refund wallet and the bank account); per-key daily limits for API keys, set by the owner.
 
 ## Webhooks
