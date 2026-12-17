@@ -18,7 +18,9 @@ export function GET(request: Request): Response {
     endpoints: {
       resolve: `${origin}/api/demo/resolve?bank_code=058&account_number=0123456789`,
       quote: `${origin}/api/demo/quote?bank_code=058&account_number=0123456789&amount_ngn=50000`,
+      live: `${origin}/api/demo/live`,
     },
+    live: "GET /api/demo/live says whether the live testnet step is on. It runs for people on this site; agents pay the real API over x402 instead (see /llms.txt).",
     docs: `${origin}/llms.txt`,
   });
 }

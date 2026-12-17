@@ -12,6 +12,7 @@ import { ngn, parseNgnInput } from "@/lib/money";
 import { DEMO_LIMITS, demoBanks, demoQuote, demoResolve } from "@/lib/sample";
 import { useSession } from "@/lib/session";
 import { SETTLEMENT_LABEL } from "@/lib/types";
+import { LiveDemo } from "./live-demo";
 
 type Resolved = ReturnType<typeof demoResolve>;
 type DemoQuote = ReturnType<typeof demoQuote> & { expires_at: string };
@@ -330,7 +331,7 @@ export function DemoClient() {
       <main>
         <section className="px-5 pb-6 pt-14 text-center sm:pt-20">
           <div className="mx-auto max-w-3xl">
-            <Eyebrow>Demo · Sample data, no money moves</Eyebrow>
+            <Eyebrow>Demo · No sign-up · Stellar testnet only</Eyebrow>
             <h1 className="mt-5 text-[2.6rem] font-semibold leading-[1.04] tracking-[-0.035em] sm:text-6xl">
               Try PayLine. No sign-up.
             </h1>
@@ -367,6 +368,17 @@ export function DemoClient() {
           <SectionIntro eyebrow="For agents" title={<>What an agent sees</>} body="Plain JSON over GET, open to any origin, with no key. Every response says sample: true." />
           <div className="mt-10">
             <AgentDemo />
+          </div>
+        </Section>
+
+        <Section id="live" className="pt-0">
+          <SectionIntro
+            eyebrow="Live on testnet"
+            title={<>Watch a real payout settle</>}
+            body="The same x402 flow an agent uses, run for you by a demo wallet. Test USDC on Stellar testnet and a sandbox bank, so nothing real moves."
+          />
+          <div className="mt-10">
+            <LiveDemo />
           </div>
         </Section>
 

@@ -86,6 +86,10 @@ These stay on your machine and are never set on a server: `TREASURY_SECRET`
 (the employer's treasury signs payroll itself), `FEES_SECRET`,
 `AGENT_DEMO_SECRET` and the `DEMO_*` keys.
 
+One exception: `LIVE_DEMO_PAYER_SECRET`, the small test wallet behind the live
+step on `/demo`, goes on the web host as a server-only variable (no
+`NEXT_PUBLIC_` prefix), never on the API. See "Live demo on /demo" below.
+
 ## Variables
 
 **Secret** means a key or token: set it as a variable on the host, never in git.
@@ -165,8 +169,17 @@ The MCP server holds no key and no database.
 | --- | --- | --- | --- |
 | `NEXT_PUBLIC_PAYLINE_API_URL` | yes on a host | no | The API's public URL |
 | `NEXT_PUBLIC_PRIVY_APP_ID` | no | no | The same Privy app id as the API's `PRIVY_APP_ID`; empty means wallet-only sign-in |
+| `PAYLINE_API_URL` | no | no | The API's public URL for the live demo's server routes; falls back to `NEXT_PUBLIC_PAYLINE_API_URL` |
+| `LIVE_DEMO_PAYER_SECRET` | for the live demo | **yes** | `S...` secret of the live demo wallet, created by `pnpm setup:testnet` |
+| `LIVE_DEMO_BANK_CODE` | for the live demo | no | Bank code of the Nomba sandbox account the demo pays, such as `058` |
+| `LIVE_DEMO_ACCOUNT_NUMBER` | for the live demo | no | That sandbox account's 10-digit number; shown to visitors masked |
+| `LIVE_DEMO_MIN_NGN`, `LIVE_DEMO_MAX_NGN` | no | no | Naira a visitor may pick; default `1000` and `2000`, at most `50000` |
+| `LIVE_DEMO_MAX_USDC` | no | no | The most the demo wallet signs for one payout; default `5` |
+| `LIVE_DEMO_DISABLED` | no | no | `1` switches the live step off without removing the key |
 
-Both are read when the site is built, so redeploy after changing them.
+The two `NEXT_PUBLIC_` variables are read when the site is built, so redeploy
+after changing them. The `LIVE_DEMO_*` variables and `PAYLINE_API_URL` are read
+on every request.
 
 ## Treasury funding over CCTP (testnet)
 
@@ -207,6 +220,53 @@ Sources:
 - Solana programs (for the next source chain): https://developers.circle.com/cctp/references/solana-programs
 
 To try it end to end, see "Smoke path" in ARCHITECTURE.md's "Treasury funding over CCTP".
+
+## Live demo on /demo
+
+`/demo` has a live step under "Live on testnet". A visitor picks a small naira
+amount; the site's own server then acts as an outside agent: a test wallet pays
+`POST /v1/x402/payouts` in test USDC over x402, the PayLine contract writes the
+receipt on Stellar testnet, and the Nomba sandbox account gets the naira. The
+screen follows the payout and links each step to stellar.expert. Until the
+settings below are in place, the step says it turns on once the back end is
+hosted, and the sample walk-through keeps working.
+
+Before it signs, the demo wallet checks that the network is `stellar:testnet`,
+that the money goes to the anchor account behind this payout's own deposit
+address, that the amount is exactly the quoted total, and that the total is at
+most `LIVE_DEMO_MAX_USDC`. Visitors choose only the amount; the bank account is
+fixed by these settings.
+
+To turn it on:
+
+1. Host the anchor and the API as above, and check `GET /health` on the API.
+2. Run `pnpm setup:testnet` on your machine. It creates the `liveDemo` wallet,
+   funds it with Friendbot and buys 50 test USDC (about 50 live payouts at the
+   default limits). Run it again to top the wallet back up.
+3. On the web host (Vercel: Project → Settings → Environment Variables), add as
+   server-only variables: `LIVE_DEMO_PAYER_SECRET` (from your `.env`),
+   `LIVE_DEMO_BANK_CODE` and `LIVE_DEMO_ACCOUNT_NUMBER` (a Nomba sandbox test
+   account, for example the `058:0554772814` the demo seed uses), and
+   `PAYLINE_API_URL` if it differs from `NEXT_PUBLIC_PAYLINE_API_URL`. Redeploy.
+4. Add a rate rule at the edge for `POST /api/demo/live/payouts` (Vercel:
+   Firewall → Rules → Rate limit, for example 5 requests per 10 minutes per IP).
+   The route also limits itself to 3 tries per visitor every 10 minutes and 30
+   an hour, but it counts in memory, so each running instance counts on its own.
+5. Open `/demo`, send ₦1,500 and check that every step turns green.
+
+Limits to know:
+
+- The API caps x402 payouts at ₦50,000 each and ₦100,000 per 24 hours for
+  each paying wallet, refund wallet and bank account. The demo wallet and the
+  sandbox account count against that, so at the default ₦2,000 most the demo
+  manages about 50 payouts a day. To allow more on testnet, raise
+  `AGENT_CAP_PER_DAY_NGN` on the API.
+- The API allows 120 payout reads a minute from one address, and every visitor
+  following a payout reads through the web host's address, once every 4 seconds.
+  That is enough for a demo; a busy event would need a higher read limit.
+- One live payout runs at a time per instance, so two visitors never race for
+  the same USDC.
+- `LIVE_DEMO_DISABLED=1` switches the step off at once if the wallet runs low.
 
 ## Rate limits through the hosted MCP server
 
