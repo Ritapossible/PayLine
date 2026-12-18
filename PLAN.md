@@ -103,7 +103,7 @@ No new features after this point. Only the items in this plan and fixes.
 - [x] `packages/chains`: Circle CCTP V2 inbound to Stellar (burn calls with the CctpForwarder hook, V2 message decoder and checks, attestation client, `mint_and_forward` sender), Circle's testnet addresses only, from Circle's docs
 - [x] `POST /v1/funding/cctp`, `GET /v1/funding/cctp/{id}`, burn link, worker: credit only after the Stellar receive is confirmed; reference, burn hash and CCTP nonce each unique
 - [x] Tests with mocked attestations; `pnpm --filter @payline/api smoke:funding` for a live testnet run
-- [ ] Live run: Base Sepolia faucet USDC into the testnet treasury (needs `CCTP_RELAYER_SECRET` and a test EVM wallet)
+- [x] Live run (18 Dec): 1 Base Sepolia faucet USDC into the testnet treasury, burn `0x40ee432687cf...`, Stellar receive `938f361bc55d...`
 - [ ] Solana Devnet as a source; a dashboard screen for funding
 
 ### Step 7: Submit (28 Dec)

@@ -94,6 +94,7 @@ cd contracts && cargo test
 | Same API, bank refused, USDC returned (receipt marked refunded) | [`7798c90f7836...`](https://stellar.expert/explorer/testnet/tx/7798c90f783611551db28eb76c0179868320927de6fdf10dd8443102a5e9a3ac) |
 | Passkey-style treasury account (OpenZeppelin smart account): an API key signer pays within the daily limit, is refused over it, then the owner raises the limit | deploy [`6a520c6228a7...`](https://stellar.expert/explorer/testnet/tx/6a520c6228a72fdadfdf6e9af4db98a23710d79c4fa896b314048097505c5a2b), key pays [`ad2acc756aa9...`](https://stellar.expert/explorer/testnet/tx/ad2acc756aa998bbd81e2897ae645bafa089a10c6f0d84c9ceb60c2263a43a53), limit raised [`43f1c6ac5a29...`](https://stellar.expert/explorer/testnet/tx/43f1c6ac5a2966efdf1fa2247645432d19fe251b3c99256ad7fbac25ecedce97), pays again [`1fe826ede515...`](https://stellar.expert/explorer/testnet/tx/1fe826ede51599c650b90adcd5a085613357204eb0194d7160b209c91b7031da) (saved under `treasurySmoke`) |
 | Private ZK receipt: the anchor commits a paid receipt to the contract's tree, the API proves its rate, CBN date, gap, fee and naira band without naming it, and `verify_receipt_proof` returns true (false with any bound changed) | receipt [`8d670c3cf11d...`](https://stellar.expert/explorer/testnet/tx/8d670c3cf11dd614b9520b3f86a07efa30ce4873fe529580ef5b8222109e5638), commit [`96d4d4ff431f...`](https://stellar.expert/explorer/testnet/tx/96d4d4ff431fbb0e1cc832cf9967d0bd27f4e8cd5c17285d005c900dc4ee4e4a); the proof and claim are saved under `privateReceipt` in [`deploy/testnet.json`](deploy/testnet.json). This payout reached paid with the anchor's sandbox-only assume-paid setting (bank reference `sandbox-assumed-...`) |
+| Treasury funding over Circle CCTP V2: 1 USDC burned on Base Sepolia, attested by Circle, minted and forwarded to the Stellar treasury | burn [`0x40ee432687cf...`](https://sepolia.basescan.org/tx/0x40ee432687cf0b8b137565d93df75c4eaa3b0918d25cc3ba2ceb07a0e0be60a2), Stellar receive [`938f361bc55d...`](https://stellar.expert/explorer/testnet/tx/938f361bc55de60206518446da5a2fd6513d87807b100e7185c4f9299dcb1a4a) (saved under `cctpFunding`) |
 | Example sandbox bank transfer (Nomba id) | `API-TRANSFER-613BB-f3272fbe-fc17-41d4-8e57-2102fabf93e2`, saved in [`deploy/testnet.json`](deploy/testnet.json) under `bankRail` |
 | Payees per payroll call (measured 14 Dec 2026) | 66 on testnet; we cap production calls at 50 ([details](deploy/bench-run-limit.json)) |
 
@@ -112,7 +113,7 @@ All of the above ran on 18 December against the redeployed contract, which carri
 | Payroll through the API, payslips, demo team | Live on testnet: `pnpm smoke:payroll` invites a payee, refuses the employer's redirect, runs payroll and sends the naira leg to Nomba. `pnpm seed:demo` runs once the API is hosted |
 | Signed webhooks, MCP server, TypeScript SDK | Built and tested; the MCP server runs locally, the SDK is not published |
 | Contract review fixes | Live: the contract was redeployed with them on 18 Dec |
-| Treasury funding over Circle CCTP V2 | Built and unit tested against Circle's testnet addresses (Base Sepolia, Ethereum Sepolia); no live burn and mint run yet. Mainnet is refused in code |
+| Treasury funding over Circle CCTP V2 | Live on testnet (18 Dec, `pnpm smoke:funding`): 1 USDC from Base Sepolia to the Stellar treasury with Standard finality, about 22 minutes end to end. Ethereum Sepolia is built and unit tested. Mainnet is refused in code |
 | Private ZK receipts | Live on testnet (18 Dec, `pnpm smoke:private-receipt`): a paid receipt committed on-chain, a Groth16 proof from the API, and `verify_receipt_proof` returning true, and false for a changed bound or another checker's context. Needs `PROOF_SECRET` on the anchor and API ([`PRIVATE_RECEIPTS.md`](PRIVATE_RECEIPTS.md)) |
 | Hosting | Web app deployed on Vercel. The API, anchor and MCP server are not hosted yet; the Docker image and steps are ready ([`DEPLOY.md`](DEPLOY.md)) |
 | Dashboard and payee app screens | Built: overview, single payout, payroll run, payees, payslips, the payee's own page, public receipts, and a developers page for API keys and webhooks |
@@ -121,7 +122,7 @@ All of the above ran on 18 December against the redeployed contract, which carri
 | Live step on `/demo` | Built: a demo wallet pays a sandbox bank account over x402 for the visitor and the screen follows it on-chain; turns on once the back end is hosted, not yet run against a hosted API |
 | Data on the hosted site | Sample data only, until the API is hosted. Live data needs a sign-in: a Stellar wallet (Freighter), or email or Google through PayLine's Privy app once its app id is set. Approving money needs a Stellar wallet: Freighter, or a passkey wallet made on the site |
 
-**What's left:** host the API, anchor and MCP server ([`DEPLOY.md`](DEPLOY.md)), set Payline's Privy app id, then run `pnpm seed:demo` against the hosted API. If wanted, `pnpm smoke:funding` gives a live CCTP run. These are setup steps, not missing code.
+**What's left:** host the API, anchor and MCP server ([`DEPLOY.md`](DEPLOY.md)), set Payline's Privy app id, then run `pnpm seed:demo` against the hosted API. These are setup steps, not missing code.
 
 **About the reference rate:** the contract records the CBN rate that Payline supplies and its date, and Payline keeps a SHA-256 of the exact CBN response it read. Anyone can query the CBN API for that date and compare.
 
@@ -158,7 +159,7 @@ This is a testnet prototype. Nomba's sandbox stands in for the bank leg (Paystac
 
 ## Future work
 
-- **Cross-chain funding:** Circle CCTP on Stellar brings an employer's USDC from another chain into the Stellar treasury, with no wrapped assets. Built on testnet from Base Sepolia and Ethereum Sepolia (`POST /v1/funding/cctp`, see `ARCHITECTURE.md`), not yet run live; Solana and mainnet come later.
+- **Cross-chain funding:** Circle CCTP on Stellar brings an employer's USDC from another chain into the Stellar treasury, with no wrapped assets. Built on testnet from Base Sepolia and Ethereum Sepolia (`POST /v1/funding/cctp`, see `ARCHITECTURE.md`), run live from Base Sepolia on 18 Dec; Solana and mainnet come later.
 - **Private receipts with ZK:** live on testnet (18 Dec): a payee proves a paid receipt's rate band, CBN date, gap bound and naira band without revealing who was paid or the bank account, verified on-chain with Stellar's BN254 and Poseidon host functions (`PRIVATE_RECEIPTS.md`). Public receipts stay as they are; payroll keeps its auditability.
 - **Passkey treasury for employers and API-key signers:** the passkey wallet and its on-chain spending limit are built for email and Google users ([`docs/TREASURY_ACCOUNT.md`](docs/TREASURY_ACCOUNT.md)). Next: an employer treasury that is a passkey wallet (needs a registry redeploy), and API keys as limited treasury signers ("balance mode" in `API.md`).
 

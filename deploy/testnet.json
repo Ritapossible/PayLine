@@ -173,5 +173,18 @@
     },
     "commitTx": "96d4d4ff431fbb0e1cc832cf9967d0bd27f4e8cd5c17285d005c900dc4ee4e4a",
     "bankReference": "sandbox-assumed-API-TRANSFER-613BB-661d09a0-da16-48c8-bbe1-000e7d84dc3f"
+  },
+  "cctpFunding": {
+    "checkedAt": "2026-12-18T22:26:22.767Z",
+    "source": "base_sepolia",
+    "intent": "fi_01MA5JYT10H9PKRT4HXHA896CB",
+    "amountUsdc": "1.00",
+    "creditUsdc": "1.00",
+    "minFinality": 2000,
+    "wallet": "0xf10F9fa5456642ED6B3ab51C679b386BcA579372",
+    "approveTx": "0xafdc74be97e5bebd3b09661b2a893f36258b867a8e3d94869af7071cc9d6b405",
+    "burnTx": "0x40ee432687cf0b8b137565d93df75c4eaa3b0918d25cc3ba2ceb07a0e0be60a2",
+    "stellarReceiveTx": "938f361bc55de60206518446da5a2fd6513d87807b100e7185c4f9299dcb1a4a",
+    "treasury": "GBHT4FUDJDVIQQ4OAWZUWA5MLHAUKL7HOTQXCH7ANG4D5GJU5VFRMYIX"
   }
 }
