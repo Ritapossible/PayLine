@@ -78,3 +78,84 @@
   background-image: radial-gradient(circle at 1px 1px, rgb(22 22 22 / 0.07) 1px, transparent 0);
   background-size: 22px 22px;
 }
+
+/* Tables on phones: each row becomes a small card, one line per column with
+   the column's name on the left. Kept outside @layer so it wins over the
+   padding and alignment utilities that the cells carry for wide screens.
+   Table (components/ui.tsx) puts each column's name in --col-N. */
+@media (max-width: 767.98px) {
+  .table-stack thead {
+    display: none;
+  }
+  .table-stack table,
+  .table-stack tbody,
+  .table-stack tr {
+    display: block;
+    width: 100%;
+  }
+  .table-stack tr {
+    padding: 0.85rem 1.25rem;
+  }
+  /* Label in the left column; everything the cell holds stacks on the right. */
+  .table-stack td {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    column-gap: 1rem;
+    min-width: 0;
+    padding: 0.3rem 0;
+    text-align: right;
+  }
+  .table-stack td:not(:first-child) > * {
+    grid-column: 2;
+    justify-self: end;
+    min-width: 0;
+  }
+  .table-stack td::before {
+    grid-column: 1;
+    grid-row: 1;
+    font-size: 0.68rem;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--color-muted);
+    text-align: left;
+  }
+  .table-stack td:nth-child(1)::before { content: var(--col-1); }
+  .table-stack td:nth-child(2)::before { content: var(--col-2); }
+  .table-stack td:nth-child(3)::before { content: var(--col-3); }
+  .table-stack td:nth-child(4)::before { content: var(--col-4); }
+  .table-stack td:nth-child(5)::before { content: var(--col-5); }
+  .table-stack td:nth-child(6)::before { content: var(--col-6); }
+  /* The first cell names the row, so it leads the card without a label. */
+  .table-stack td:first-child {
+    display: block;
+    padding-bottom: 0.5rem;
+    text-align: left;
+  }
+  .table-stack td:first-child::before {
+    content: none;
+  }
+  .table-stack td:empty {
+    display: none;
+  }
+}
+
+/* Tables on wider screens: tighter gaps between columns so six columns fit
+   inside a dashboard card without scrolling sideways. The outer cells keep
+   the card's own inset. */
+@media (min-width: 768px) {
+  .table-stack th,
+  .table-stack td {
+    padding-left: 0.75rem;
+    padding-right: 0.75rem;
+  }
+  .table-stack th:first-child,
+  .table-stack td:first-child {
+    padding-left: 1.25rem;
+  }
+  .table-stack th:last-child,
+  .table-stack td:last-child {
+    padding-right: 1.25rem;
+  }
+}

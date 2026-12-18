@@ -194,7 +194,7 @@ function MyPayFor({ viewer, session }: Pick<ReturnType<typeof useSession>, "view
               {p.destination ? (
                 <div className="mt-5 flex flex-wrap items-end justify-between gap-4">
                   <SplitBar nairaBps={p.destination.naira_bps} />
-                  <div className="text-right text-sm">
+                  <div className="min-w-0 text-left text-sm sm:text-right">
                     {p.destination.bank ? (
                       <>
                         <p className="font-medium">{p.destination.bank.account_name}</p>

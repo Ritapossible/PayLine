@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type ComponentProps, type ReactNode } from "react";
+import { useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 import { ArrowRight, Check, Copy, Loader2 } from "lucide-react";
 
 import { cx } from "@/lib/cx";
@@ -79,7 +79,7 @@ const TONES: Record<Tone, string> = {
 
 export function Badge({ tone = "neutral", dot, children, className }: { tone?: Tone; dot?: boolean; children: ReactNode; className?: string }) {
   return (
-    <span className={cx("inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium", TONES[tone], className)}>
+    <span className={cx("inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium", TONES[tone], className)}>
       {dot && <span className="size-1.5 rounded-full bg-current" aria-hidden />}
       {children}
     </span>
@@ -167,7 +167,7 @@ export function Stat({ label, value, sub, className }: { label: string; value: R
   return (
     <div className={className}>
       <p className="text-xs font-medium uppercase tracking-[0.12em] text-muted">{label}</p>
-      <p className="tabular mt-1.5 text-2xl font-semibold tracking-tight">{value}</p>
+      <p className="tabular mt-1.5 text-xl font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-2xl">{value}</p>
       {sub && <p className="mt-1 text-sm text-muted">{sub}</p>}
     </div>
   );
@@ -175,9 +175,9 @@ export function Stat({ label, value, sub, className }: { label: string; value: R
 
 export function Row({ label, children, strong }: { label: ReactNode; children: ReactNode; strong?: boolean }) {
   return (
-    <div className="flex items-baseline justify-between gap-6 py-2.5 text-sm">
+    <div className="flex items-baseline justify-between gap-4 py-2.5 text-sm sm:gap-6">
       <dt className="text-muted">{label}</dt>
-      <dd className={cx("tabular text-right", strong ? "text-base font-semibold" : "font-medium")}>{children}</dd>
+      <dd className={cx("tabular min-w-0 text-right [overflow-wrap:anywhere]", strong ? "text-base font-semibold" : "font-medium")}>{children}</dd>
     </div>
   );
 }
@@ -193,7 +193,8 @@ export function CopyButton({ value, label = "Copy" }: { value: string; label?: s
           setTimeout(() => setCopied(false), 1500);
         });
       }}
-      className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted transition-colors hover:bg-ink/5 hover:text-ink"
+      // The icon stays small, but the tap area reaches about 40px for a finger.
+      className="relative inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted transition-colors after:absolute after:-inset-2 after:content-[''] hover:bg-ink/5 hover:text-ink"
       aria-label={label}
     >
       {copied ? <Check className="size-3.5 text-ok" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
@@ -227,9 +228,15 @@ export function Notice({ tone = "info", children }: { tone?: "info" | "warn" | "
 }
 
 export function Table({ head, children }: { head: ReactNode[]; children: ReactNode }) {
+  // Each column's name goes in a CSS variable, so on a phone every cell can
+  // show its own label when the rows stack as cards (see .table-stack).
+  const labels: Record<string, string> = {};
+  head.forEach((h, i) => {
+    labels[`--col-${i + 1}`] = JSON.stringify(typeof h === "string" ? h : "");
+  });
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full min-w-[640px] text-sm">
+    <div className="table-stack overflow-x-auto" style={labels as CSSProperties}>
+      <table className="w-full text-sm">
         <thead>
           <tr className="border-b border-line text-left">
             {head.map((h, i) => (

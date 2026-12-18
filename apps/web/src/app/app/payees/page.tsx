@@ -50,7 +50,7 @@ export default function Payees() {
     <div className="space-y-8">
       <PageHeader eyebrow="Payroll" title="Payees" description="People and agents you pay. You invite them; they decide where their pay goes." />
 
-      <div className="grid gap-6 xl:grid-cols-[2.1fr_1fr]">
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_16rem] 2xl:grid-cols-[2.1fr_1fr]">
         <div>
           {data.error ? (
             <ErrorPanel error={data.error} retry={data.reload} />
@@ -70,7 +70,7 @@ export default function Payees() {
                         <PayeeName payee={p} />
                       </td>
                       <td className="px-5 py-3.5">{p.destination ? <SplitBar nairaBps={p.destination.naira_bps} /> : <span className="text-sm text-muted">Not chosen yet</span>}</td>
-                      <td className="min-w-[12rem] px-5 py-3.5 text-sm">
+                      <td className="min-w-[9rem] px-5 py-3.5 text-sm">
                         {p.destination?.bank ? (
                           <>
                             <p className="font-medium">{p.destination.bank.account_name}</p>

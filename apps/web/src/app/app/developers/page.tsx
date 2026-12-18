@@ -192,7 +192,7 @@ export default function Developers() {
                   {hooks.data.map((h) => (
                     <li key={h.id}>
                       <div className="flex flex-wrap items-center gap-3 px-5 py-4">
-                        <div className="min-w-0 flex-1">
+                        <div className="min-w-0 flex-1 basis-full sm:basis-0">
                           <Mono className="block truncate text-sm">{h.url}</Mono>
                           <p className="mt-1 text-xs text-muted">{h.events.join(" · ")}</p>
                         </div>
