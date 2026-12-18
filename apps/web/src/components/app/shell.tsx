@@ -182,11 +182,11 @@ export function AppShell({ children }: { children: ReactNode }) {
             </div>
             <div className="ml-auto flex items-center gap-2 text-xs">
               {sample && (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-warn-soft px-3 py-1 font-medium text-warn">
-                  <Sparkles className="size-3.5" aria-hidden /> Sample data · nothing here is on-chain
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-warn-soft px-3 py-1 font-medium text-warn">
+                  <Sparkles className="size-3.5" aria-hidden /> Sample data<span className="hidden lg:inline"> · nothing here is on-chain</span>
                 </span>
               )}
-              <span className="hidden items-center gap-1.5 rounded-full border border-line bg-card px-3 py-1 text-muted sm:inline-flex">
+              <span className="hidden items-center gap-1.5 whitespace-nowrap rounded-full border border-line bg-card px-3 py-1 text-muted md:inline-flex">
                 <span className="size-1.5 rounded-full bg-teal" aria-hidden /> {SETTLEMENT_LABEL}
               </span>
             </div>

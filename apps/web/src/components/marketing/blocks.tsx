@@ -159,16 +159,16 @@ export function SiteFooter() {
         </div>
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted">Product</p>
-          <ul className="mt-4 space-y-2.5 text-sm">
+          <ul className="mt-3 space-y-0.5 text-sm sm:mt-4 sm:space-y-1">
             {AUDIENCE_LINKS.map((a) => (
               <li key={a.href}>
-                <Link href={a.href} className="hover:underline">
+                <Link href={a.href} className="inline-block py-1.5 hover:underline">
                   {a.label}
                 </Link>
               </li>
             ))}
             <li>
-              <Link href="/demo" className="hover:underline">
+              <Link href="/demo" className="inline-block py-1.5 hover:underline">
                 Try the demo
               </Link>
             </li>
@@ -176,29 +176,29 @@ export function SiteFooter() {
         </div>
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted">Build</p>
-          <ul className="mt-4 space-y-2.5 text-sm">
+          <ul className="mt-3 space-y-0.5 text-sm sm:mt-4 sm:space-y-1">
             <li>
-              <a href="https://github.com/Ritapossible/payline" className="hover:underline">
+              <a href="https://github.com/Ritapossible/payline" className="inline-block py-1.5 hover:underline">
                 GitHub
               </a>
             </li>
             <li>
-              <a href="https://github.com/Ritapossible/payline/blob/main/API.md" className="hover:underline">
+              <a href="https://github.com/Ritapossible/payline/blob/main/API.md" className="inline-block py-1.5 hover:underline">
                 API reference
               </a>
             </li>
             <li>
-              <Link href="/llms.txt" className="hover:underline">
+              <Link href="/llms.txt" className="inline-block py-1.5 hover:underline">
                 llms.txt for agents
               </Link>
             </li>
             <li>
-              <Link href="/receipt/sample" className="hover:underline">
+              <Link href="/receipt/sample" className="inline-block py-1.5 hover:underline">
                 Sample receipt
               </Link>
             </li>
             <li>
-              <Link href="/sign-in" className="hover:underline">
+              <Link href="/sign-in" className="inline-block py-1.5 hover:underline">
                 Dashboard
               </Link>
             </li>

@@ -44,7 +44,7 @@ export default function Overview() {
         <div className="dot-grid relative overflow-hidden rounded-[var(--radius-card)] bg-ink p-7 text-white">
           <div className="relative">
             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-white/60">Treasury balance</p>
-            <p className="tabular mt-3 text-5xl font-semibold tracking-tight">
+            <p className="tabular mt-3 text-4xl font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-5xl">
               {usdc(treasury.usdc_balance)} <span className="text-2xl text-white/60">USDC</span>
             </p>
             <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-white/70">
@@ -65,24 +65,24 @@ export default function Overview() {
         </div>
 
         <div className="grid grid-cols-2 gap-4">
-          <Card className="p-5">
+          <Card className="p-4 sm:p-5">
             <p className="text-xs font-medium uppercase tracking-[0.12em] text-muted">Paid to banks</p>
-            <p className="tabular mt-2 text-2xl font-semibold tracking-tight">{ngn(paidNgn)}</p>
+            <p className="tabular mt-2 text-lg font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-2xl">{ngn(paidNgn)}</p>
             <p className="mt-1 text-sm text-muted">{paid.length} payouts</p>
           </Card>
-          <Card className="p-5">
+          <Card className="p-4 sm:p-5">
             <p className="text-xs font-medium uppercase tracking-[0.12em] text-muted">Active payees</p>
-            <p className="tabular mt-2 text-2xl font-semibold tracking-tight">{active}</p>
+            <p className="tabular mt-2 text-lg font-semibold tracking-tight sm:text-2xl">{active}</p>
             <p className="mt-1 text-sm text-muted">{payees.length - active} invited</p>
           </Card>
           <Link href="/app/payouts/new" className="group col-span-1">
-            <Card className="flex h-full items-center gap-3 p-5 transition-colors group-hover:border-ink/30">
+            <Card className="flex h-full items-center gap-3 p-4 transition-colors sm:p-5 group-hover:border-ink/30">
               <Send className="size-5" aria-hidden />
               <span className="text-sm font-medium">Pay a bank account</span>
             </Card>
           </Link>
           <Link href="/app/payees" className="group col-span-1">
-            <Card className="flex h-full items-center gap-3 p-5 transition-colors group-hover:border-ink/30">
+            <Card className="flex h-full items-center gap-3 p-4 transition-colors sm:p-5 group-hover:border-ink/30">
               <UserPlus className="size-5" aria-hidden />
               <span className="text-sm font-medium">Invite a payee</span>
             </Card>
