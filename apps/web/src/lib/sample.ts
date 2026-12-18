@@ -224,6 +224,7 @@ function legFor(payee: Payee, gross: bigint, chunk: number): PayrollLeg {
     bank_ref: destination?.bank_ref ?? "0".repeat(64),
     bank: destination?.bank ?? null,
     bank_reference: null,
+    bank_transfer_id: null,
     refund_tx: null,
     failure: null,
   };
@@ -319,7 +320,13 @@ function seed(): Store {
   // Last month's completed run.
   const lastGross: [Payee, string][] = payees.slice(0, 3).map((p, i) => [p, ["1800.0000000", "1250.0000000", "150.0000000"][i] ?? "0.0000000"]);
   const lastLegs = lastGross.map(([p, g]) => legFor(p, usdcUnits(g), 0)).map(
-    (leg, i): PayrollLeg => ({ ...leg, status: "paid", quote_expires_at: null, bank_reference: leg.naira_bps > 0 ? `NIP${hash(`ref${i}`).slice(0, 18).toUpperCase()}` : null }),
+    (leg, i): PayrollLeg => ({
+      ...leg,
+      status: "paid",
+      quote_expires_at: null,
+      bank_reference: leg.naira_bps > 0 ? `NIP${hash(`ref${i}`).slice(0, 18).toUpperCase()}` : null,
+      bank_transfer_id: leg.naira_bps > 0 ? `bt_${hash(`legbt${i}`).slice(0, 10)}` : null,
+    }),
   );
   const lastTx = preparedTx(store, "run_payroll", TREASURY, { status: "succeeded", ledger: 1_284_310, payroll_run_id: "run_0412", chunk: 0 });
   store.runs.push(runFrom("run_0412", lastLegs, "completed", ago(60 * 24 * 16), [lastTx]));

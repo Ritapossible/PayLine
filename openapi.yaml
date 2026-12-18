@@ -1849,7 +1849,7 @@ components:
           type: array
           items:
             type: object
-            required: [payee_id, chunk, owner, kind, status, naira_bps, gross_usdc, naira_leg_usdc, usdc_leg_usdc, fee_usdc, amount_ngn, executed_rate, gap_bps, quote_id, quote_expires_at, usdc_wallet, bank_ref, bank, bank_reference, refund_tx, failure]
+            required: [payee_id, chunk, owner, kind, status, naira_bps, gross_usdc, naira_leg_usdc, usdc_leg_usdc, fee_usdc, amount_ngn, executed_rate, gap_bps, quote_id, quote_expires_at, usdc_wallet, bank_ref, bank, bank_reference, bank_transfer_id, refund_tx, failure]
             properties:
               payee_id: { type: integer }
               chunk: { type: integer }
@@ -1870,6 +1870,7 @@ components:
               bank_ref: { $ref: "#/components/schemas/BankRef" }
               bank: { oneOf: [{ $ref: "#/components/schemas/RegisteredBankAccount" }, { type: "null" }] }
               bank_reference: { type: [string, "null"] }
+              bank_transfer_id: { type: [string, "null"], description: The bank's id for the transfer, set once the anchor has sent it }
               refund_tx: { type: [string, "null"] }
               failure: { type: [string, "null"] }
         transactions: { type: array, items: { $ref: "#/components/schemas/PreparedTransaction" } }
@@ -1879,7 +1880,7 @@ components:
 
     Payslip:
       type: object
-      required: [id, payroll_run_id, run_id, payee_id, owner, kind, status, gross_usdc, usdc_leg_usdc, usdc_wallet, naira_bps, naira_leg_usdc, amount_ngn, executed_rate, reference_rate, reference_date, reference_source, gap_bps, gap, fee_usdc, bank, bank_reference, refund_tx, failure, transaction, settlement, created_at]
+      required: [id, payroll_run_id, run_id, payee_id, owner, kind, status, gross_usdc, usdc_leg_usdc, usdc_wallet, naira_bps, naira_leg_usdc, amount_ngn, executed_rate, reference_rate, reference_date, reference_source, gap_bps, gap, fee_usdc, bank, bank_reference, bank_transfer_id, refund_tx, failure, transaction, settlement, created_at]
       properties:
         id: { type: string, examples: ["pr_01JF6Z3K8M4R5T6V7W8X9Y0Z1A-3"], description: The payroll run's id and the payee id }
         payroll_run_id: { type: string }
@@ -1903,6 +1904,7 @@ components:
         fee_usdc: { $ref: "#/components/schemas/Usdc", description: Paid by the employer on top of the gross, never taken from the pay }
         bank: { oneOf: [{ $ref: "#/components/schemas/RegisteredBankAccount" }, { type: "null" }] }
         bank_reference: { type: [string, "null"] }
+        bank_transfer_id: { type: [string, "null"], description: The bank's id for the transfer, set once the anchor has sent it }
         refund_tx: { type: [string, "null"] }
         failure: { type: [string, "null"] }
         transaction:

@@ -46,8 +46,8 @@ Consequences for the contract:
 ### Step 1: Contract and tests (15-17 Dec), Must · **done 15 Dec**
 - [x] `payline_registry`: `invite_payee`, `accept_invite`, `set_destination`, `remove_payee`, `run_payroll` (max 50 legs, one event), `record_payout`, `mark_bank_paid`, `mark_refunded`, reads
 - [x] 13 contract tests + 2 math tests: owner-only destinations (admin, treasury, stranger and agent key refused); stale previews refused; splits validated; receipts append-only; runs, payees and payouts paid once; treasury signature required; settler-only records
-- [x] Deployed to testnet: [`CBNM2GO7XL2QZQUQRPIXTKCWBGCJO2O7G45O4EGGU76Q2TFDXFN5HUDP`](https://stellar.expert/explorer/testnet/contract/CBNM2GO7XL2QZQUQRPIXTKCWBGCJO2O7G45O4EGGU76Q2TFDXFN5HUDP)
-- [x] `pnpm smoke:registry` on testnet: invite, accept, payroll with the live CBN rate, refused redirect ([payroll tx](https://stellar.expert/explorer/testnet/tx/34bd8c3eafe72752679d467a16e79cbfa32950d33fd54651096316a7e74a05f9))
+- [x] Deployed to testnet: [`CBLE4GXVGME2EKJHBLEFOWE2WRYNBG7VZ5KXM2RYVS5OCK6B6XFQ23BT`](https://stellar.expert/explorer/testnet/contract/CBLE4GXVGME2EKJHBLEFOWE2WRYNBG7VZ5KXM2RYVS5OCK6B6XFQ23BT) (redeployed 18 Dec with the review fixes; the first deploy was `CBNM2GO7XL2QZQUQRPIXTKCWBGCJO2O7G45O4EGGU76Q2TFDXFN5HUDP`)
+- [x] `pnpm smoke:registry` on testnet: invite, accept, payroll with the live CBN rate, refused redirect ([payroll tx](https://stellar.expert/explorer/testnet/tx/34bd8c3eafe72752679d467a16e79cbfa32950d33fd54651096316a7e74a05f9) on the first deploy; [again on the 18 Dec redeploy](https://stellar.expert/explorer/testnet/tx/522f1f5c4e5e9c2945cb0939987107bae7de9f341d145a4d1530a9c5e7163fae))
 - [x] `bankRef()` (HMAC) and `fetchCbnUsdRate()` in `packages/shared` (26 tests)
 
 ### Step 2: Sandbox anchor and bank rail (17-19 Dec), Must
@@ -72,14 +72,15 @@ Consequences for the contract:
 No new features after this point. Only the items in this plan and fixes.
 
 ### Step 4: Dashboard and payroll (22-24 Dec), Must
-- [ ] Privy sign-in page (email or Google, Payline's own Privy app) and "Sign in with a Stellar wallet"; passkey smart wallet (smart-account-kit) to approve money; treasury balance. 16 Dec: Stellar wallet sign-in (Freighter) and the treasury balance are built. Privy email and Google sign-in is built on the web (button shows when `NEXT_PUBLIC_PRIVY_APP_ID` is set and the API's `PRIVY_APP_ID` is on; either sign-in links the other). Waiting on Payline's Privy app id. The passkey wallet is not built
+- [ ] Privy sign-in page (email or Google, Payline's own Privy app) and "Sign in with a Stellar wallet"; passkey smart wallet (smart-account-kit) to approve money; treasury balance. 16 Dec: Stellar wallet sign-in (Freighter) and the treasury balance are built. Privy email and Google sign-in is built on the web (button shows when `NEXT_PUBLIC_PRIVY_APP_ID` is set and the API's `PRIVY_APP_ID` is on; either sign-in links the other). Waiting on Payline's Privy app id. The passkey wallet is built and its treasury account ran live on testnet (18 Dec)
 - [x] Single payout: bank, amount, name check, quote, sign, receipt (16 Dec, signed in Freighter)
 - [x] Payroll back end, no screens (16 Dec): payees from the contract, owner-only destinations, bank accounts with the anchor's name check, run preview with firm quotes, prepared `run_payroll` per 50 payees for the treasury to sign, the anchor paying banks only after reading each receipt, refunds to the payee's wallet (23 new tests)
 - [x] Review fixes (16 Dec): treasury check and bounds in the contract, x402 hold released on expiry, sandbox-only "assume paid" setting, deposit cursor set before serving, per-organization limits on quotes and name checks; archival and webhook key rotation planned in ARCHITECTURE.md
 - [x] Payslips and treasury back end, no screens (16 Dec): `GET /v1/payslips` for the employer and each payee's owner (agent payees under their owner), one payslip with its receipt read back from the contract and compared, `GET /v1/treasury` for the employer's USDC balance
 - [x] Demo team seed (16 Dec): `pnpm seed:demo` invites and onboards Ada (70% naira), Tunde (100% naira) and Ada's Support Agent through the payroll API, each step signed by the right key, safe to re-run; tested against the API with the in-memory chain, still to be run on testnet
-- [ ] Redeploy `payline_registry` for the review fixes (`stellar contract build`, then `pnpm deploy:registry`; new contract id) from a machine that reaches Soroban RPC
-- [ ] Live payroll smoke test on testnet through the API: `pnpm smoke:payroll` is written (invite, bank account, accept, refused redirect, run, USDC leg, naira leg to the bank) and still to be run from a machine that reaches Soroban RPC
+- [x] Redeploy `payline_registry` for the review fixes (18 Dec): `CBLE4GXVGME2EKJHBLEFOWE2WRYNBG7VZ5KXM2RYVS5OCK6B6XFQ23BT`; `pnpm smoke:registry` passes on it
+- [x] Live payroll smoke test on testnet through the API (18 Dec): invite, bank account, accept, refused redirect, run, USDC leg, naira leg sent to Nomba (`API-TRANSFER-613BB-2f019bb6-...`). Legs now show the bank's `bank_transfer_id` as soon as the anchor sends them
+- [x] Treasury kit deployed and `pnpm smoke:treasury-account` passes live (18 Dec). Fixed on the way: protocol 30 RPC returns `sorobanCredentialsAddressV2` auth entries, which the client now signs (the `WithAddress` preimage) in the stellar package, API and web
 - [x] Payroll screens: payees, amounts, preview with quote timers, one signature per 50 payees, payslips (16 Dec)
 - [x] Payee app: split, bank account, payslips; agent payees under their owner (16 Dec)
 - [x] Developers page: create and revoke API keys, webhook endpoints (16 Dec)

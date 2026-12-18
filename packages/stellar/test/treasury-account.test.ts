@@ -2,8 +2,11 @@ import { createHash, generateKeyPairSync, sign as nodeSign, verify as nodeVerify
 import { describe, expect, it } from "vitest";
 import { Address, Keypair, Networks, StrKey, hash, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import {
+  addressAuth,
   apiKeySigner,
   authDigest,
+  authEntryAddress,
+  authEntrySignaturePayload,
   authPayload,
   derToCompactLowS,
   entrySignaturePayload,
@@ -16,6 +19,7 @@ import {
   ruleIdsFor,
   signTreasuryEntry,
   webAuthnSigData,
+  withAuthSignature,
   type TreasuryRules,
 } from "../src/treasury-account.js";
 
@@ -148,16 +152,19 @@ function call(contractId: string, fn: string, children: xdr.SorobanAuthorizedInv
   });
 }
 
-function entryFor(address: string, root: xdr.SorobanAuthorizedInvocation) {
+/** An unsigned entry; `v2` is protocol 30's ADDRESS_V2 form, which testnet's RPC returns from simulation. */
+function entryFor(address: string, root: xdr.SorobanAuthorizedInvocation, version: "v1" | "v2" = "v1") {
+  const credentials = new xdr.SorobanAddressCredentials({
+    address: Address.fromString(address).toScAddress(),
+    nonce: 42n,
+    signatureExpirationLedger: 0,
+    signature: xdr.ScVal.scvVoid(),
+  });
   return new xdr.SorobanAuthorizationEntry({
-    credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
-      new xdr.SorobanAddressCredentials({
-        address: Address.fromString(address).toScAddress(),
-        nonce: 42n,
-        signatureExpirationLedger: 0,
-        signature: xdr.ScVal.scvVoid(),
-      }),
-    ),
+    credentials:
+      version === "v1"
+        ? xdr.SorobanCredentials.sorobanCredentialsAddress(credentials)
+        : xdr.SorobanCredentials.sorobanCredentialsAddressV2(credentials),
     rootInvocation: root,
   });
 }
@@ -172,6 +179,43 @@ function field(entries: xdr.ScMapEntry[], name: string): xdr.ScVal {
   if (!hit) throw new Error(`no ${name} in the map`);
   return hit.val;
 }
+
+describe("address credentials, V1 and V2", () => {
+  const tree = call(rules.account, "set_treasury_limit");
+
+  it("binds the address into the V2 signature payload, and not into V1's", () => {
+    const v1 = authEntrySignaturePayload(entryFor(rules.account, tree, "v1"), Networks.TESTNET, 900);
+    const v2 = authEntrySignaturePayload(entryFor(rules.account, tree, "v2"), Networks.TESTNET, 900);
+    const preimage = xdr.HashIdPreimage.envelopeTypeSorobanAuthorizationWithAddress(
+      new xdr.HashIdPreimageSorobanAuthorizationWithAddress({
+        networkId: hash(Buffer.from(Networks.TESTNET)),
+        nonce: 42n,
+        signatureExpirationLedger: 900,
+        address: Address.fromString(rules.account).toScAddress(),
+        invocation: tree,
+      }),
+    );
+    expect(hex(v2)).toBe(hex(hash(Buffer.from(preimage.toXDR()))));
+    expect(hex(v1)).not.toBe(hex(v2));
+    // The same call for another address signs something else.
+    expect(hex(authEntrySignaturePayload(entryFor(contract(8), tree, "v2"), Networks.TESTNET, 900))).not.toBe(hex(v2));
+  });
+
+  it("reads the address of either form, and none for source-account credentials", () => {
+    expect(authEntryAddress(entryFor(rules.account, tree, "v1"))).toBe(rules.account);
+    expect(authEntryAddress(entryFor(rules.account, tree, "v2"))).toBe(rules.account);
+    const source = new xdr.SorobanAuthorizationEntry({ credentials: xdr.SorobanCredentials.sorobanCredentialsSourceAccount(), rootInvocation: tree });
+    expect(authEntryAddress(source)).toBeNull();
+    expect(() => authEntrySignaturePayload(source, Networks.TESTNET, 1)).toThrow(/address credentials/);
+  });
+
+  it("keeps the form when it sets a signature", () => {
+    const signed = withAuthSignature(entryFor(rules.account, tree, "v2"), { signatureExpirationLedger: 77, signature: xdr.ScVal.scvU32(1) });
+    expect(signed.credentials.type).toBe("sorobanCredentialsAddressV2");
+    expect(addressAuth(signed)?.credentials.signatureExpirationLedger).toBe(77);
+    expect(withAuthSignature(entryFor(rules.account, tree, "v1"), {}).credentials.type).toBe("sorobanCredentialsAddress");
+  });
+});
 
 describe("ruleIdsFor", () => {
   it("gives run_payroll the payroll rule and each transfer the USDC rule, in order", () => {
@@ -226,6 +270,23 @@ describe("signTreasuryEntry", () => {
     const value = only.val;
     if (value.type !== "scvBytes") throw new Error("expected signature bytes");
     expect(api.verify(Buffer.from(digest), Buffer.from(value.bytes.value))).toBe(true);
+  });
+
+  it("signs a V2 entry (what testnet's RPC returns) over the V2 payload, and keeps it V2", async () => {
+    const signed = await signTreasuryEntry(entryFor(rules.account, tree, "v2"), {
+      networkPassphrase: Networks.TESTNET,
+      validUntilLedger: 5000,
+      rules,
+      signer: apiKeySigner(verifier, api),
+    });
+    expect(signed.credentials.type).toBe("sorobanCredentialsAddressV2");
+    const credentials = addressAuth(signed)?.credentials;
+    if (!credentials) throw new Error("expected address credentials");
+    expect(credentials.signatureExpirationLedger).toBe(5000);
+    const digest = authDigest(rules.account, authEntrySignaturePayload(signed, Networks.TESTNET, 5000), [1, 2]);
+    const only = mapOf(field(mapOf(credentials.signature), "signers"))[0];
+    if (only?.val.type !== "scvBytes") throw new Error("expected signature bytes");
+    expect(api.verify(Buffer.from(digest), Buffer.from(only.val.bytes.value))).toBe(true);
   });
 
   it("leaves other addresses' entries alone", async () => {

@@ -1,7 +1,7 @@
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Keypair, Networks, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
-import { passkeyKeyData, passkeySigner, signTreasuryEntry, type TreasuryRules } from "@payline/stellar";
+import { addressAuth, passkeyKeyData, passkeySigner, signTreasuryEntry, withAuthSignature, type TreasuryRules } from "@payline/stellar";
 import { failureCode, refusedError } from "../src/payroll.js";
 import { ContractRefused } from "../src/registry.js";
 import { DASHBOARD, bearer, harness, truncate, url, type Harness } from "./helpers.js";
@@ -105,7 +105,7 @@ describe.skipIf(!url)("passkey wallets", () => {
       (op.auth ?? []).map((e) =>
         signTreasuryEntry(e, {
           networkPassphrase: Networks.TESTNET,
-          validUntilLedger: e.credentials.type === "sorobanCredentialsAddress" ? e.credentials.address.signatureExpirationLedger : 0,
+          validUntilLedger: addressAuth(e)?.credentials.signatureExpirationLedger ?? 0,
           rules,
           signer,
         }),
@@ -210,14 +210,16 @@ describe.skipIf(!url)("passkey wallets", () => {
     })();
     expect((await call("POST", `/v1/transactions/${accept.body.id}/submit`, token, { auth: unsigned })).body.code).toBe("transaction_mismatch");
     const altered = xdr.SorobanAuthorizationEntry.fromXDR(auth[0] ?? "", "base64");
-    if (altered.credentials.type !== "sorobanCredentialsAddress") throw new Error("expected address credentials");
-    const longer = new xdr.SorobanAuthorizationEntry({
-      credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
-        new xdr.SorobanAddressCredentials({ ...altered.credentials.address, signatureExpirationLedger: altered.credentials.address.signatureExpirationLedger + 1_000 }),
-      ),
+    const alteredAuth = addressAuth(altered);
+    if (!alteredAuth) throw new Error("expected address credentials");
+    const longer = withAuthSignature(altered, { signatureExpirationLedger: alteredAuth.credentials.signatureExpirationLedger + 1_000 });
+    expect((await call("POST", `/v1/transactions/${accept.body.id}/submit`, token, { auth: [longer.toXDR("base64")] })).body.code).toBe("transaction_mismatch");
+    // The same signature moved into the other credentials form is refused too.
+    const downgraded = new xdr.SorobanAuthorizationEntry({
+      credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(alteredAuth.credentials),
       rootInvocation: altered.rootInvocation,
     });
-    expect((await call("POST", `/v1/transactions/${accept.body.id}/submit`, token, { auth: [longer.toXDR("base64")] })).body.code).toBe("transaction_mismatch");
+    expect((await call("POST", `/v1/transactions/${accept.body.id}/submit`, token, { auth: [downgraded.toXDR("base64")] })).body.code).toBe("transaction_mismatch");
 
     const sent = await call<TxBody>("POST", `/v1/transactions/${accept.body.id}/submit`, token, { auth });
     expect(sent.status).toBe(200);

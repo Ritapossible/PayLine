@@ -114,7 +114,8 @@ async function main(): Promise<void> {
   console.log(`1. treasury account ${account}: ${created.hash}`);
 
   const rules = parseTreasuryConfig(account, await readContract(net, account, "treasury_config"));
-  const limit = async () => scValToNative(await readContract(net, account, "treasury_limit")) as bigint;
+  // treasury_limit returns the policy's state (limit, period, spending history); the limit is one field of it.
+  const limit = async () => (scValToNative(await readContract(net, account, "treasury_limit")) as { spending_limit: bigint }).spending_limit;
   assert((await limit()) === USDC(5), "the limit starts at 5 USDC");
 
   const funded = await invoke(feePayer, new Contract(usdc).call("transfer", addr(feePayer.publicKey()), addr(account), i128(USDC(10))));
@@ -138,7 +139,10 @@ async function main(): Promise<void> {
     (error: unknown) => (error instanceof Error ? error.message : String(error)),
   );
   assert(overLimit !== null, "a payment over the limit is refused");
-  console.log(`5. API key's next 3 USDC refused${overLimit.includes("3221") ? " (spending limit exceeded, #3221)" : ""}`);
+  // The spending policy refuses inside the account's __check_auth, which the host reports as an auth
+  // failure. Step 7 shows it is the limit: the same key, call and amount go through once only the limit changes.
+  assert(overLimit.includes("Error(Auth, InvalidAction)"), `refused for another reason: ${overLimit.split("\n")[0]}`);
+  console.log("5. API key's next 3 USDC refused by the account's check (6 is over the 5 USDC limit)");
 
   hashes.raiseLimit = (await send(owner, self("set_treasury_limit", i128(USDC(10))))).hash;
   assert((await limit()) === USDC(10), "the limit is now 10 USDC");

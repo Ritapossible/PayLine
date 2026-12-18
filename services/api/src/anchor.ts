@@ -203,6 +203,8 @@ export interface AnchorPayrollLeg {
   readonly payeeId: number;
   readonly quoteId: string;
   readonly status: AnchorLegStatus;
+  /** The bank's id for the transfer, set as soon as the anchor has sent it. */
+  readonly bankTransferId: string | null;
   readonly bankReference: string | null;
   readonly refundTx: string | null;
   readonly failure: string | null;
@@ -248,6 +250,7 @@ export function parsePayrollLegs(body: unknown): AnchorPayrollLeg[] {
       payeeId: int(l, "payee_id"),
       quoteId: str(l, "quote_id"),
       status: status as AnchorLegStatus,
+      bankTransferId: optStr(bank, "transfer_id"),
       bankReference: optStr(bank, "reference"),
       refundTx: optStr(l, "refund_tx"),
       failure: optStr(l, "failure"),

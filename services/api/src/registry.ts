@@ -2,8 +2,8 @@
 // unsigned transactions built for the signer who must sign them. The API holds
 // no key that can sign for the treasury, the admin or any payee owner, so
 // nothing here can move money or change a destination on its own.
-import { Account, Address, BASE_FEE, Contract, FeeBumpTransaction, Networks, Operation, StrKey, TransactionBuilder, rpc, scValToNative, type Keypair, xdr } from "@stellar/stellar-sdk";
-import { RegistryError, deployTreasuryAccount, parseTreasuryConfig, registryErrorCode, scv, type TreasuryRules } from "@payline/stellar";
+import { Account, BASE_FEE, Contract, FeeBumpTransaction, Networks, Operation, StrKey, TransactionBuilder, rpc, scValToNative, type Keypair, xdr } from "@stellar/stellar-sdk";
+import { RegistryError, authEntryAddress, deployTreasuryAccount, parseTreasuryConfig, registryErrorCode, scv, withAuthSignature, type TreasuryRules } from "@payline/stellar";
 import { ChainUnavailable } from "./chain-receipts.js";
 
 /** The all-zero account the Stellar SDK uses for read-only simulations. It never signs. */
@@ -121,30 +121,28 @@ export interface WalletChain {
   walletSettings(contractId: string): Promise<WalletSettings>;
 }
 
-/** Every entry must be address credentials for `account`; anything else is refused before it is signed. */
+/** Every entry must be address credentials (V1 or protocol 30's V2) for `account`; anything else is refused before it is signed. */
 export function onlyAccountAuth(entries: readonly xdr.SorobanAuthorizationEntry[], account: string): void {
   if (entries.length === 0) throw new ContractRefused(`the call needs no authorization from ${account}`, null);
   for (const e of entries) {
-    if (e.credentials.type !== "sorobanCredentialsAddress" || Address.fromScAddress(e.credentials.address.address).toString() !== account) {
+    let address: string | null;
+    try {
+      address = authEntryAddress(e);
+    } catch {
+      address = null; // credentials Payline never builds (with delegates)
+    }
+    if (address !== account) {
       throw new ContractRefused(`the call needs authorization from someone other than ${account}`, null);
     }
   }
 }
 
-/** The entry with its signature set to void and its expiry kept: what was prepared, unsigned. */
+/** The entry with its signature set to void and its expiry kept (same credentials form): what was prepared, unsigned. */
 export function unsignedEntry(e: xdr.SorobanAuthorizationEntry, expirationLedger?: number): xdr.SorobanAuthorizationEntry {
-  if (e.credentials.type !== "sorobanCredentialsAddress") return e;
-  const c = e.credentials.address;
-  return new xdr.SorobanAuthorizationEntry({
-    credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
-      new xdr.SorobanAddressCredentials({
-        address: c.address,
-        nonce: c.nonce,
-        signatureExpirationLedger: expirationLedger ?? c.signatureExpirationLedger,
-        signature: xdr.ScVal.scvVoid(),
-      }),
-    ),
-    rootInvocation: e.rootInvocation,
+  if (e.credentials.type === "sorobanCredentialsSourceAccount") return e;
+  return withAuthSignature(e, {
+    signature: xdr.ScVal.scvVoid(),
+    ...(expirationLedger === undefined ? {} : { signatureExpirationLedger: expirationLedger }),
   });
 }
 

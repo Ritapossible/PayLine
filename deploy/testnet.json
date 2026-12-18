@@ -13,13 +13,16 @@
     "anchor": "GDF6AAMXSE2SQTUMVHO7BWFPLXVEHTUJDNX6C3HE3LO5Y7UJ2YMBAS6U",
     "settler": "GBHEQGOH7VDAHVWL2LNS7W54EYXPTNZNZ3QPCXZYSXNLG75VI5MXJAQ4",
     "fees": "GDNWSD363NR5YUXFMXDMPGOWVXWJQHGBPQKYNL2TL3S5DZAPYYCVNFI7",
-    "agent": "GDNVJ3BVFIOXV7BGCWZII6QSLD4UHP22VT6ZWMO7STPCAAADX5EG4U6D"
+    "agent": "GDNVJ3BVFIOXV7BGCWZII6QSLD4UHP22VT6ZWMO7STPCAAADX5EG4U6D",
+    "liveDemo": "GA3QC4BELNAOPFCYGYD4CEEB7IUIEUZISVDJTBVVSWNRCY774V6J4W6S",
+    "relayer": "GCFYUG57GDCLJJW3N5ATYOAJHLJJEP3OTQI4PCRX5MMB3D26USL7YOGG",
+    "passkeyRelayer": "GBF5MVM4L2CPQBJMFF2L27RPSSX4LWKBV2R74SKLGPU4MCURX4DIPCYD"
   },
   "registry": {
-    "contractId": "CBNM2GO7XL2QZQUQRPIXTKCWBGCJO2O7G45O4EGGU76Q2TFDXFN5HUDP",
-    "wasmHash": "ddef70e1a9b92f1efa96f295aa3352436d0b9ae64e361ea22a1d35583f98f85d",
-    "deployTx": "3d729952fa54fa4391d6b19be60deb231feddc0d90e6732f3acd83fed350951a",
-    "deployedAt": "2026-12-15T11:00:09.696Z",
+    "contractId": "CBLE4GXVGME2EKJHBLEFOWE2WRYNBG7VZ5KXM2RYVS5OCK6B6XFQ23BT",
+    "wasmHash": "f0277633bd45b99e384a0b8ff6c6bb5118d39155588ae8dcc0c662124b7657ae",
+    "deployTx": "e7b361742bda272f1bed463bc489c54c70f15825dba6d086ff3053978c1ce6d3",
+    "deployedAt": "2026-12-18T19:24:16.253Z",
     "feeBps": 50,
     "roles": {
       "admin": "GBHT4FUDJDVIQQ4OAWZUWA5MLHAUKL7HOTQXCH7ANG4D5GJU5VFRMYIX",
@@ -31,14 +34,14 @@
     }
   },
   "smoke": {
-    "ranAt": "2026-12-15T11:02:19.542Z",
-    "contractId": "CBNM2GO7XL2QZQUQRPIXTKCWBGCJO2O7G45O4EGGU76Q2TFDXFN5HUDP",
+    "ranAt": "2026-12-18T19:35:31.264Z",
+    "contractId": "CBLE4GXVGME2EKJHBLEFOWE2WRYNBG7VZ5KXM2RYVS5OCK6B6XFQ23BT",
     "payeeId": 1,
-    "cbnRate": "1397.0317",
-    "cbnRateDate": "2026-12-14",
-    "inviteTx": "05bab4a075a0e79aea35b972ed6dff65ca95195c0cef0cb809ed1503bd9ed88c",
-    "acceptTx": "8c423408b048d321abb3f1e53f5e6709dfde1ba0812d490aebea88a51c50096b",
-    "payrollTx": "34bd8c3eafe72752679d467a16e79cbfa32950d33fd54651096316a7e74a05f9"
+    "cbnRate": "1396.4884",
+    "cbnRateDate": "2026-12-18",
+    "inviteTx": "11cedd93965e5c03f8d76374db63d87eae26b4b62b28bdaf0f1ee13113d9be1a",
+    "acceptTx": "1040312b0b2e3baffb1de18608bf1ed1adc24d1b365656571209f6363b2fb03f",
+    "payrollTx": "522f1f5c4e5e9c2945cb0939987107bae7de9f341d145a4d1530a9c5e7163fae"
   },
   "bankRail": {
     "provider": "nomba",
@@ -87,29 +90,62 @@
     }
   },
   "api": {
-    "checkedAt": "2026-12-15T17:44:05.171Z",
+    "checkedAt": "2026-12-18T19:45:18.859Z",
     "paid": {
-      "payout": "po_01M9XCTM6HE39EFZK23RX458T6",
+      "payout": "po_01MA5AYTAPZ52NWZM69AE1HFCM",
       "status": "paying_bank",
-      "depositTx": "81e9c3cd5ace446d002b9cba87767a52a40f67c2aa3b69f895a4d62d59e1387e",
-      "receiptTx": "28df3a8cc2302783297c201ddd8cdacfaae194184399752c96ce883b1d0466dc",
-      "bankTransferId": "API-TRANSFER-613BB-e185abf5-8ab1-4d33-adb3-738ccad5a46a"
+      "depositTx": "9384e85bd2f9a35e16e2325549bb15994a262053e67e9b2cc32c1d74afe0e361",
+      "receiptTx": "44a7e7df4393c95d42f11be94bf75127c860b8f5d50c0f27644ff31b2a4938bb",
+      "bankTransferId": "API-TRANSFER-613BB-9d7b2aea-2d92-43e7-93b1-f9ea49d1c169"
     },
     "refused": {
-      "payout": "po_01M9XCV5CE6NNHJ8G07WZH1BZ7",
-      "depositTx": "957981f31fac6f4e33531ce6f301a9fc5a82782c33ac2384afb647ed28cf2935",
-      "refundTx": "a890ead90d8cfd1b5af46c545dbfc597ade26f2631be9b7a2b2a7b75ea7f2dd8"
+      "payout": "po_01MA5AZ84DW9DQ4083VZE0R7HT",
+      "depositTx": "c4e1490cdca61dd7d4e4e555ea7ccc0f5562a686f8689311f395d0094394a1a0",
+      "refundTx": "7798c90f783611551db28eb76c0179868320927de6fdf10dd8443102a5e9a3ac"
     }
   },
   "agent": {
-    "checkedAt": "2026-12-16T05:20:11.254Z",
+    "checkedAt": "2026-12-18T19:45:32.594Z",
     "wallet": "GDNVJ3BVFIOXV7BGCWZII6QSLD4UHP22VT6ZWMO7STPCAAADX5EG4U6D",
-    "payout": "po_01M9YMP2NT5WAXRR77NXEZX1ZX",
+    "payout": "po_01MA5B01NVK8EGAJABKECZN8G6",
     "status": "paying_bank",
     "amountNgn": "1500.00",
-    "totalUsdc": "1.0890817",
-    "x402Tx": "52a459bd74a56da43f6e1492f40f1e84c28862688fb9e02d294b4d6c9e5e998f",
-    "receiptTx": "f41b66ad4e17f01a364d3049a3a20d53162e596428b0592a2a8207e70701b2a0",
-    "bankTransferId": "API-TRANSFER-613BB-f41758c3-e9eb-48a6-91fb-c7f988d1abae"
+    "totalUsdc": "1.0903975",
+    "x402Tx": "43c56769fc8e244de9d67783db6d7fb07ae585921204ef3441f20e1505c4947f",
+    "receiptTx": "60c5d059ee7533abc80ea66b19265a87ca1facbebf8f5cd6c6317150b18b4705",
+    "bankTransferId": "API-TRANSFER-613BB-ef67ae5c-f2de-4c7c-824f-a15621087f1a"
+  },
+  "treasuryKit": {
+    "webauthnVerifier": "CBQBUCKQG5DCH53ZXMVKUSDKKZCUEXF4M2QU7CIEBDDF273FV6XE3PK7",
+    "ed25519Verifier": "CB5Y4Y3V27NI2K5V5ELJMLPGF7I7RZW4DTRCPVIEHYX5ATI7QCYHSUA4",
+    "thresholdPolicy": "CCWZV2R4BOUWBBNKHYTA2C6DJRRBFLYD4TWWNFI3RWZWBUNHAPHUDYNH",
+    "spendingPolicy": "CCWWGNKM6GUWCA54S7OMAR3A6CHVTKA2EEU655IYBFD2Q27UMR4LIL3B",
+    "accountWasmHash": "d4ace18d37b9032fc04d72062602ddebab6f218ff639990a9ef5c54baf796162",
+    "deployedAt": "2026-12-18T19:26:46.700Z"
+  },
+  "treasurySmoke": {
+    "account": "CCI2JB2QDTHBC62F2QPEOIICMHUIUKVLNYAN76FOZX2TMMTA7UNDSRKH",
+    "ranAt": "2026-12-18T19:32:46.508Z",
+    "deploy": "6a520c6228a72fdadfdf6e9af4db98a23710d79c4fa896b314048097505c5a2b",
+    "fund": "e03fcf23562f1ad11147d29ebde54bbbb57cd39f0e10ca1d4b3a69c0f1eb253d",
+    "addApiKey": "97fd03a69b04a7f220adbba91bebb6f15a0075ce467095fa2af8e59faf4f3a9b",
+    "apiPays": "ad2acc756aa998bbd81e2897ae645bafa089a10c6f0d84c9ceb60c2263a43a53",
+    "raiseLimit": "43f1c6ac5a2966efdf1fa2247645432d19fe251b3c99256ad7fbac25ecedce97",
+    "apiPaysAgain": "1fe826ede51599c650b90adcd5a085613357204eb0194d7160b209c91b7031da",
+    "removeApiKey": "d54da444802696243f73c5ea2a86a5eecfcb6384c8c7cb25ff8fc997ef74e582",
+    "returnFunds": "6878d147da22d3bdc0482a7f8c3114adebb0a0884453f3ba29614e716fa7491f"
+  },
+  "payroll": {
+    "checkedAt": "2026-12-18T19:44:37.275Z",
+    "payeeId": 3,
+    "runId": "2633509023737869900",
+    "inviteTx": "b43d637acbd1630c11e9d51a58ac7d00cf4418d96c443fc0653b1f21be6d74fc",
+    "acceptTx": "bb809879d938ba6bc4f25d2d26e458bf4a19fc7e6f359b370f6977d9e2660bca",
+    "runTxs": [
+      "df8fd09f55b826527b28e1ef88fc20b0965c84740752e8adbcfab3c0f029741d"
+    ],
+    "legStatus": "paying_bank",
+    "bankTransferId": "API-TRANSFER-613BB-2f019bb6-0422-4903-836a-a3c5ad333457",
+    "bankReference": null
   }
 }

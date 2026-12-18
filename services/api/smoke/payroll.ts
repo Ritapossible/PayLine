@@ -67,6 +67,7 @@ interface Leg {
   executed_rate: string | null;
   gap_bps: number | null;
   bank_reference: string | null;
+  bank_transfer_id: string | null;
   failure: string | null;
 }
 interface Run {
@@ -180,7 +181,7 @@ for (;;) {
     seen.add(`${final.status}/${l.status}`);
     console.log(`run ${final.status}, naira leg ${l.status}`);
   }
-  if (l.status === "paid" || (l.status === "paying_bank" && l.bank_reference !== null)) break;
+  if (l.status === "paid" || (l.status === "paying_bank" && l.bank_transfer_id !== null)) break;
   assert(!["needs_support", "refunded", "failed"].includes(l.status), `naira leg ${l.status} (${l.failure ?? ""})`);
   assert(Date.now() < deadline, `naira leg still ${l.status} after 4 minutes`);
   await sleep(3000);
@@ -195,6 +196,7 @@ mergeDeploy({
     acceptTx: accepted.hash,
     runTxs: chunks.map((c) => c.hash),
     legStatus: final.legs[0]?.status,
+    bankTransferId: final.legs[0]?.bank_transfer_id,
     bankReference: final.legs[0]?.bank_reference,
   },
 });

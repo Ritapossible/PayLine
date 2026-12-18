@@ -47,8 +47,9 @@ function invocation(contractId: string, fn: string) {
 
 function prepared(expiration: number): { xdr: string; entry: xdr.SorobanAuthorizationEntry } {
   const { args, root } = invocation(REGISTRY, "accept_invite");
+  // ADDRESS_V2 credentials, as testnet's RPC (protocol 30) returns them.
   const entry = new xdr.SorobanAuthorizationEntry({
-    credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
+    credentials: xdr.SorobanCredentials.sorobanCredentialsAddressV2(
       new xdr.SorobanAddressCredentials({ address: Address.fromString(WALLET).toScAddress(), nonce: 7n, signatureExpirationLedger: expiration, signature: xdr.ScVal.scvVoid() }),
     ),
     rootInvocation: root,
@@ -105,8 +106,8 @@ describe("signAuthEntries", () => {
     expect(passkey.get).toHaveBeenCalledOnce();
 
     const signed = xdr.SorobanAuthorizationEntry.fromXDR(signedXdr ?? "", "base64");
-    if (signed.credentials.type !== "sorobanCredentialsAddress") throw new Error("expected address credentials");
-    const credentials = signed.credentials.address;
+    if (signed.credentials.type !== "sorobanCredentialsAddressV2") throw new Error("expected the V2 form to be kept");
+    const credentials = signed.credentials.addressV2;
     expect(credentials.signatureExpirationLedger).toBe(4321);
     expect(credentials.nonce.toString()).toBe("7");
 

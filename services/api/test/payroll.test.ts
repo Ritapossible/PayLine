@@ -32,6 +32,7 @@ interface LegBody {
   quote_id: string | null;
   bank: { account_number: string; account_name: string } | null;
   bank_reference: string | null;
+  bank_transfer_id: string | null;
 }
 interface RunBody {
   id: string;
@@ -212,10 +213,16 @@ describe.skipIf(!url)("payroll: payees, bank accounts, runs", () => {
     expect(after.status).toBe("settling");
     expect(after.legs.map((l) => l.status)).toEqual(["settling", "paid"]);
 
+    // Sent to the bank: the transfer id shows before the bank confirms.
+    h.anchor.moveLeg(BigInt(run.run_id), ada.id, { status: "paying_bank", bank_transfer_id: "API-TRANSFER-1" });
+    after = (await call<RunBody>("GET", `/v1/payroll-runs/${run.id}`, employer)).body;
+    expect(after.legs[0]).toMatchObject({ status: "paying_bank", bank_transfer_id: "API-TRANSFER-1", bank_reference: null });
+    expect(after.legs[1]).toMatchObject({ bank_transfer_id: null });
+
     h.anchor.moveLeg(BigInt(run.run_id), ada.id, { status: "paid", bank_reference: "NMB-1" });
     after = (await call<RunBody>("GET", `/v1/payroll-runs/${run.id}`, employer)).body;
     expect(after.status).toBe("completed");
-    expect(after.legs[0]).toMatchObject({ status: "paid", bank_reference: "NMB-1" });
+    expect(after.legs[0]).toMatchObject({ status: "paid", bank_transfer_id: "API-TRANSFER-1", bank_reference: "NMB-1" });
     expect((await call<{ data: RunBody[] }>("GET", "/v1/payroll-runs", employer)).body.data.map((r) => r.id)).toEqual([run.id]);
   });
 

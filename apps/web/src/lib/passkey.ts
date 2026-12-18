@@ -3,6 +3,7 @@
 import { Buffer } from "buffer";
 import { Operation, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import {
+  addressAuth,
   p256PublicKeyFromSpki,
   passkeyKeyData,
   passkeySigner,
@@ -155,11 +156,13 @@ export async function signAuthEntries(preparedXdr: string, networkPassphrase: st
 
   const signed: xdr.SorobanAuthorizationEntry[] = [];
   for (const entry of entries) {
-    if (entry.credentials.type !== "sorobanCredentialsAddress") {
+    // V1 or protocol 30's V2 address credentials (testnet's RPC returns V2); signTreasuryEntry keeps the form.
+    const auth = addressAuth(entry);
+    if (!auth) {
       signed.push(entry);
       continue;
     }
-    const validUntilLedger = entry.credentials.address.signatureExpirationLedger;
+    const validUntilLedger = auth.credentials.signatureExpirationLedger;
     signed.push(await signTreasuryEntry(entry, { networkPassphrase, validUntilLedger, rules, signer }));
   }
   return signed.map((e) => e.toXDR("base64"));

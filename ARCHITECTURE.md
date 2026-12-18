@@ -48,7 +48,7 @@ The employer and agents never touch bank rails directly. USDC settles on-chain f
 
 ## Contract: `payline_registry`
 
-Deployed on testnet: [`CBNM2GO7XL2QZQUQRPIXTKCWBGCJO2O7G45O4EGGU76Q2TFDXFN5HUDP`](https://stellar.expert/explorer/testnet/contract/CBNM2GO7XL2QZQUQRPIXTKCWBGCJO2O7G45O4EGGU76Q2TFDXFN5HUDP). Source: `contracts/payline_registry`. No upgrade function, and no function changes the config after the constructor.
+Deployed on testnet: [`CBLE4GXVGME2EKJHBLEFOWE2WRYNBG7VZ5KXM2RYVS5OCK6B6XFQ23BT`](https://stellar.expert/explorer/testnet/contract/CBLE4GXVGME2EKJHBLEFOWE2WRYNBG7VZ5KXM2RYVS5OCK6B6XFQ23BT). Source: `contracts/payline_registry`. No upgrade function, and no function changes the config after the constructor.
 
 ### Stored data
 - `Config { admin, treasury, token, anchor, settler, fee_to, fee_bps }`, set once in the constructor.

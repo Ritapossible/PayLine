@@ -160,13 +160,14 @@ export class FakeRegistry implements Registry, WalletChain {
         .build();
       return { xdr: tx.toXDR(), hash: Buffer.from(tx.hash()).toString("hex"), maxTime: input.maxTime };
     }
-    // A passkey wallet: one address entry for the wallet, and the relayer as the source.
+    // A passkey wallet: one address entry for the wallet, and the relayer as the source. ADDRESS_V2
+    // credentials, as testnet's RPC (protocol 30) returns them from simulation.
     const body = call.body;
     if (body.type !== "invokeHostFunction") throw new Error("expected a contract call");
     const func = body.invokeHostFunctionOp.hostFunction;
     if (func.type !== "hostFunctionTypeInvokeContract") throw new Error("expected a contract call");
     const entry = new xdr.SorobanAuthorizationEntry({
-      credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
+      credentials: xdr.SorobanCredentials.sorobanCredentialsAddressV2(
         new xdr.SorobanAddressCredentials({
           address: Address.fromString(input.source).toScAddress(),
           nonce: BigInt(`0x${randomBytes(7).toString("hex")}`),
@@ -218,8 +219,9 @@ export class FakeRegistry implements Registry, WalletChain {
 
   /** The wallet whose passkey signed this entry over the right digest, or null. */
   #checkPasskey(e: xdr.SorobanAuthorizationEntry): FakeWallet | null {
-    if (e.credentials.type !== "sorobanCredentialsAddress") return null;
-    const c = e.credentials.address;
+    // The host checks V2 entries over the V2 payload; a V1 entry was never prepared here.
+    if (e.credentials.type !== "sorobanCredentialsAddressV2") return null;
+    const c = e.credentials.addressV2;
     const wallet = this.wallets.get(Address.fromScAddress(c.address).toString());
     if (!wallet || c.signature.type !== "scvMap") return null;
     const ids = ruleIdsFor(e.rootInvocation, wallet.rules);

@@ -10,7 +10,7 @@
 import { randomBytes } from "node:crypto";
 import { FeeBumpTransaction, Networks, StrKey, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import { feeFor, newId, splitGross } from "@payline/shared";
-import { RegistryError, destination as destinationScVal, optionAddress, payeeKind, payrollLeg, scv } from "@payline/stellar";
+import { RegistryError, addressAuth, destination as destinationScVal, optionAddress, payeeKind, payrollLeg, scv } from "@payline/stellar";
 import type { Session } from "./accounts.js";
 import { AnchorError, type AnchorClient, type AnchorLegStatus, type AnchorPayrollLeg, type AnchorPayrollQuote } from "./anchor.js";
 import { ChainUnavailable, type ChainReceipt, type ReceiptReader } from "./chain-receipts.js";
@@ -109,6 +109,7 @@ export interface RunLeg {
   readonly gapBps: number | null;
   readonly bank: BankAccount | null;
   readonly status: LegStatus;
+  readonly bankTransferId: string | null;
   readonly bankReference: string | null;
   readonly refundTx: string | null;
   readonly failure: string | null;
@@ -936,6 +937,7 @@ export class PayrollService {
         gapBps: l["gap_bps"] === null ? null : Number(l["gap_bps"]),
         bank: quoteId ? (banks.get(bankRef) ?? null) : null,
         status,
+        bankTransferId: a?.bankTransferId ?? null,
         bankReference: a?.bankReference ?? null,
         refundTx: a?.refundTx ?? null,
         failure: a?.failure ?? null,
@@ -1213,9 +1215,18 @@ export class PayrollService {
  * nonce, expiry and call, and a signature that is not empty.
  */
 function sameEntry(prepared: xdr.SorobanAuthorizationEntry | undefined, signed: xdr.SorobanAuthorizationEntry): boolean {
-  if (!prepared || prepared.credentials.type !== "sorobanCredentialsAddress" || signed.credentials.type !== "sorobanCredentialsAddress") return false;
-  const a = prepared.credentials.address;
-  const b = signed.credentials.address;
+  if (!prepared) return false;
+  let pa, sa;
+  try {
+    pa = addressAuth(prepared);
+    sa = addressAuth(signed);
+  } catch {
+    return false;
+  }
+  // Same credentials form too: a V1 signature does not verify against a V2 entry, or the other way round.
+  if (!pa || !sa || pa.version !== sa.version) return false;
+  const a = pa.credentials;
+  const b = sa.credentials;
   return (
     a.address.toXDR("base64") === b.address.toXDR("base64") &&
     a.nonce === b.nonce &&

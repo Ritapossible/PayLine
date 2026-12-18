@@ -17,6 +17,7 @@ export interface FakeLeg {
   payee_id: number;
   quote_id: string;
   status: string;
+  bank_transfer_id: string | null;
   bank_reference: string | null;
   refund_tx: string | null;
   failure: string | null;
@@ -207,7 +208,7 @@ export class FakeAnchor {
       }
       for (const l of b.legs) {
         if (this.legs.some((x) => x.run_id === b.run_id && x.payee_id === l.payee_id)) continue;
-        this.legs.push({ run_id: b.run_id, chunk: b.chunk, payee_id: l.payee_id, quote_id: l.quote_id, status: "awaiting_receipt", bank_reference: null, refund_tx: null, failure: null });
+        this.legs.push({ run_id: b.run_id, chunk: b.chunk, payee_id: l.payee_id, quote_id: l.quote_id, status: "awaiting_receipt", bank_transfer_id: null, bank_reference: null, refund_tx: null, failure: null });
       }
       return { legs: this.legs.filter((x) => x.run_id === b.run_id && x.chunk === b.chunk).map((x) => this.legBody(x)) };
     });
@@ -343,7 +344,7 @@ export class FakeAnchor {
       payee_id: l.payee_id,
       quote_id: l.quote_id,
       status: l.status,
-      bank: { provider: "nomba", status: null, transfer_id: null, reference: l.bank_reference },
+      bank: { provider: "nomba", status: null, transfer_id: l.bank_transfer_id, reference: l.bank_reference },
       refund_tx: l.refund_tx,
       failure: l.failure,
     };

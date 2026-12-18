@@ -13,6 +13,7 @@
  * a per-employee or monthly payout cap.
  */
 import { Buffer } from "buffer";
+import { authEntryAddress, authEntrySignaturePayload, withAuthSignature } from "./auth-entry.js";
 import {
   Address,
   Contract,
@@ -25,6 +26,8 @@ import {
   xdr,
   type Keypair,
 } from "@stellar/stellar-sdk";
+
+export * from "./auth-entry.js";
 
 const entry = (key: string, val: xdr.ScVal) => new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol(key), val });
 const bytes = (b: Uint8Array) => xdr.ScVal.scvBytes(Buffer.from(b));
@@ -176,30 +179,19 @@ export function ruleIdsFor(invocation: xdr.SorobanAuthorizedInvocation, rules: T
   return ids;
 }
 
-/** The 32 bytes the host passes to `__check_auth` for this entry. */
+/** The 32 bytes the host passes to `__check_auth` for this entry (either credentials form). */
 export function entrySignaturePayload(
   authEntry: xdr.SorobanAuthorizationEntry,
   networkPassphrase: string,
   validUntilLedger: number,
 ): Uint8Array {
-  if (authEntry.credentials.type !== "sorobanCredentialsAddress") {
-    throw new Error("only address credentials carry a signature payload");
-  }
-  const credentials = authEntry.credentials.address;
-  const preimage = xdr.HashIdPreimage.envelopeTypeSorobanAuthorization(
-    new xdr.HashIdPreimageSorobanAuthorization({
-      networkId: hash(Buffer.from(networkPassphrase)),
-      nonce: credentials.nonce,
-      signatureExpirationLedger: validUntilLedger,
-      invocation: authEntry.rootInvocation,
-    }),
-  );
-  return new Uint8Array(hash(preimage.toXDR()));
+  return authEntrySignaturePayload(authEntry, networkPassphrase, validUntilLedger);
 }
 
 /**
- * Signs an authorization entry for the treasury account. Entries for any
- * other address come back unchanged.
+ * Signs an authorization entry for the treasury account, keeping its
+ * credentials form (V1, or protocol 30's V2). Entries for any other address,
+ * and source-account entries, come back unchanged.
  */
 export async function signTreasuryEntry(
   authEntry: xdr.SorobanAuthorizationEntry,
@@ -210,25 +202,15 @@ export async function signTreasuryEntry(
     signer: TreasurySigner;
   },
 ): Promise<xdr.SorobanAuthorizationEntry> {
-  if (authEntry.credentials.type !== "sorobanCredentialsAddress") return authEntry;
-  const credentials = authEntry.credentials.address;
-  if (Address.fromScAddress(credentials.address).toString() !== opts.rules.account) return authEntry;
+  if (authEntryAddress(authEntry) !== opts.rules.account) return authEntry;
 
   const ids = ruleIdsFor(authEntry.rootInvocation, opts.rules);
-  const payload = entrySignaturePayload(authEntry, opts.networkPassphrase, opts.validUntilLedger);
+  const payload = authEntrySignaturePayload(authEntry, opts.networkPassphrase, opts.validUntilLedger);
   const digest = authDigest(opts.rules.account, payload, ids);
   const signature = await opts.signer.sign(digest);
-  // XDR values are read-only in stellar-sdk 17, so the signed entry is a new one.
-  return new xdr.SorobanAuthorizationEntry({
-    credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
-      new xdr.SorobanAddressCredentials({
-        address: credentials.address,
-        nonce: credentials.nonce,
-        signatureExpirationLedger: opts.validUntilLedger,
-        signature: authPayload(opts.signer.signer, signature, ids),
-      }),
-    ),
-    rootInvocation: authEntry.rootInvocation,
+  return withAuthSignature(authEntry, {
+    signatureExpirationLedger: opts.validUntilLedger,
+    signature: authPayload(opts.signer.signer, signature, ids),
   });
 }
 

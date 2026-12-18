@@ -1345,6 +1345,8 @@ export interface components {
                 bank_ref: components["schemas"]["BankRef"];
                 bank: components["schemas"]["RegisteredBankAccount"] | null;
                 bank_reference: string | null;
+                /** @description The bank's id for the transfer */
+                bank_transfer_id: string | null;
                 refund_tx: string | null;
                 failure: string | null;
             }[];
@@ -1387,6 +1389,8 @@ export interface components {
             fee_usdc: components["schemas"]["Usdc"];
             bank: components["schemas"]["RegisteredBankAccount"] | null;
             bank_reference: string | null;
+            /** @description The bank's id for the transfer */
+            bank_transfer_id: string | null;
             refund_tx: string | null;
             failure: string | null;
             transaction: {
