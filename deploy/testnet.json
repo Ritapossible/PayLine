@@ -147,5 +147,31 @@
     "legStatus": "paying_bank",
     "bankTransferId": "API-TRANSFER-613BB-2f019bb6-0422-4903-836a-a3c5ad333457",
     "bankReference": null
+  },
+  "privateReceipt": {
+    "checkedAt": "2026-12-18T20:19:50.637Z",
+    "payout": "po_01MA5CX79M8VZETZ0FZFMTPPB9",
+    "depositTx": "60b0be282eb8216022f88c2d495e2b113377863f2c63a6a1a74db47e921bb7ab",
+    "receiptTx": "8d670c3cf11dd614b9520b3f86a07efa30ce4873fe529580ef5b8222109e5638",
+    "contractId": "CBLE4GXVGME2EKJHBLEFOWE2WRYNBG7VZ5KXM2RYVS5OCK6B6XFQ23BT",
+    "proof": {
+      "a": "0edf7a9cf9dc1016c73d5d2f329b97df311f5d4a4aa865a4fb10dd5be387fbd02c17decd5122b02aa32cd80624f34374cf1d8189785f3a44b4f0788bde9fe992",
+      "b": "28d90ddae9bc54f389c9a52fd3a66594d2bd6099f60f4e78903e7d44dd76e49c095929c8315a0a58728aee440aa90ad1e956e14f852079d3db916bc575149a191de1f85ee8e8fa93f83d55b909cad53083b0ca4a07062e006edd4e69e6c778fa0da5f12ce8237ea91c77b8c1fd954d4933895c29963d8b1cf3e522d0bcde667a",
+      "c": "035e093570fed9e5b797a17978e7be216924ee6c2665b12492ffc23117dbbcfe18e4f4d64e06e4aa0e3d197f48e9e03e936a5378c0a7b48cfa826c68e731811c"
+    },
+    "claim": {
+      "root": "0x166114c258c8b7ce36c734d4f7a019d9966167deca6e2e278892408e9c282bc3",
+      "rate_min": "13770000000",
+      "rate_max": "13880000000",
+      "reference_date": 20261218,
+      "max_gap_bps": 125,
+      "max_fee_usdc": "1000000",
+      "ngn_min": "100000",
+      "ngn_max": "200000",
+      "context": "0x00fd181ba4d2dde4cac51afcff6bed6989ef461878d5b6708cb4c4aa82bd3e6c",
+      "receipt_tag": "0x22b7f3d6d58a34f701e6bc85d040b413c939a5a41336a7926cc3baaa17025f8d"
+    },
+    "commitTx": "96d4d4ff431fbb0e1cc832cf9967d0bd27f4e8cd5c17285d005c900dc4ee4e4a",
+    "bankReference": "sandbox-assumed-API-TRANSFER-613BB-661d09a0-da16-48c8-bbe1-000e7d84dc3f"
   }
 }

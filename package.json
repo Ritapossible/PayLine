@@ -25,6 +25,7 @@
     "smoke:api": "pnpm -F @payline/api smoke",
     "smoke:payouts": "pnpm -F @payline/api smoke:payouts",
     "smoke:payroll": "pnpm -F @payline/api smoke:payroll",
+    "smoke:private-receipt": "pnpm -F @payline/api smoke:private-receipt",
     "smoke:funding": "pnpm -F @payline/api smoke:funding",
     "seed:demo": "pnpm -F @payline/api seed:demo",
     "demo:agent": "tsx scripts/agent-pays-bank.ts",

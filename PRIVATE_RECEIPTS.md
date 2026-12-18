@@ -171,9 +171,10 @@ Groth16 verifier and the views), the circuit, compiled, with its trusted setup
 and real verification key, the snarkjs prover (`@payline/zk/snarkjs`), the API
 route and the anchor's commit step. The contract tests verify a real proof of a
 committed receipt and refuse it for a tampered proof, a changed bound, another
-`context` or tag, and a root the contract never produced. Not done: a run on
-testnet, which needs a redeploy with your keys (below), and a build of the
-contract to wasm, which this build machine could not do.
+`context` or tag, and a root the contract never produced. Run live on testnet on 18 Dec with `pnpm smoke:private-receipt`: commit
+`96d4d4ff431f...`, a proof from the API, and `verify_receipt_proof` returning
+true, then false with `ngn_min` moved by one kobo and with another `context`.
+The proof and claim are under `privateReceipt` in `deploy/testnet.json`.
 
 `snarkjs`, `circomlib` and `circom2` are GPL-3.0, while Payline is MIT. `snarkjs`
 runs inside the API to make proofs; `circomlib` and `circom2` are only used to
@@ -194,9 +195,12 @@ Run this with your own keys; nothing here touches mainnet.
 3. Redeploy: `pnpm deploy:registry`, then put the new contract id in
    `PAYLINE_CONTRACT_ID` for the anchor and the API, and run `pnpm setup:testnet`
    as for any redeploy.
-4. Set the same `PROOF_SECRET` (32+ random bytes, hex) on the anchor and the API
-   and restart both.
-5. Make a payout and let it reach `paid` (`pnpm smoke:payouts`). The anchor log
+4. Set the same `PROOF_SECRET` (32+ random bytes, hex; `pnpm setup:testnet`
+   creates one in `.env`) on the anchor and the API and restart both.
+5. Run `pnpm smoke:private-receipt`, which does steps 5 to 7 for you. On the
+   public Nomba sandbox a payout never reaches `paid`, so run the anchor with
+   `SANDBOX_ASSUME_PAID_AFTER_SECONDS=20` (sandbox only; the bank reference then
+   starts with `sandbox-assumed-`). By hand: make a payout and let it reach `paid`. The anchor log
    shows the commit; `receipt_commitment(Payout(id))` now returns its index.
 6. Ask the API for a proof with bounds around the payout:
    `GET /v1/receipts/{id}/private-proof?...` as above.

@@ -10,6 +10,7 @@
     "smoke": "tsx smoke/accounts.ts",
     "smoke:payouts": "tsx smoke/payouts.ts",
     "smoke:payroll": "tsx smoke/payroll.ts",
+    "smoke:private-receipt": "tsx smoke/private-receipt.ts",
     "seed:demo": "tsx smoke/seed-demo.ts",
     "smoke:funding": "tsx smoke/funding-cctp.ts"
   },

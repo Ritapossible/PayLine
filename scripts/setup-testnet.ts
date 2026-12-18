@@ -163,6 +163,11 @@ async function main(): Promise<void> {
     env.set("API_WEBHOOK_SECRET", randomBytes(32).toString("hex"));
     console.log("created API_WEBHOOK_SECRET (saved to .env)");
   }
+  // Private receipts: the anchor and the API share it. Never change it once receipts are committed.
+  if (env.get("PROOF_SECRET") === undefined) {
+    env.set("PROOF_SECRET", randomBytes(32).toString("hex"));
+    console.log("created PROOF_SECRET (saved to .env)");
+  }
 
   const usdcContractId = USDC.contractId(NETWORK_PASSPHRASE);
   env.set("USDC_ISSUER", USDC_ISSUER);
