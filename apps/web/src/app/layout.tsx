@@ -7,6 +7,7 @@ import { RELOAD_TO_TOP_SCRIPT } from "@/lib/reload-to-top";
 import "./globals.css";
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://payline.r3ta.xyz"),
   title: { default: "PayLine · USDC in, naira out", template: "%s · PayLine" },
   description:
     "Pay any Nigerian bank account in naira from USDC on Stellar, from a dashboard, an API or an AI agent. Every payout prints its rate against the CBN official rate.",

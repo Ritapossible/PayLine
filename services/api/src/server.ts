@@ -26,7 +26,7 @@ export interface ServerOptions {
   /** Public key that signs SEP-10 challenges (published in stellar.toml). */
   readonly signingKey: string;
   readonly networkPassphrase: string;
-  /** Public base URL, e.g. https://api.payline.dev. */
+  /** Public base URL, e.g. https://api.payline.r3ta.xyz. */
   readonly baseUrl: string;
   /** Browser origins allowed to call the API (the dashboard). */
   readonly corsOrigins: readonly string[];

@@ -69,6 +69,44 @@ These are the steps in Railway's dashboard. One project, four services:
    same Railway project might reach a service over the private network and skip
    the proxy, so keep only Payline's own services in that project.
 
+### Custom domains (payline.r3ta.xyz)
+
+The web app is live at `https://payline.r3ta.xyz`. The back end uses three
+subdomains of it, one per service:
+
+| Service | Domain |
+| --- | --- |
+| api | `api.payline.r3ta.xyz` |
+| anchor | `anchor.payline.r3ta.xyz` |
+| mcp | `mcp.payline.r3ta.xyz` |
+
+For each service, after it is running on its Railway domain:
+
+1. In Railway, open the service, then **Settings → Networking → Custom Domain**,
+   and enter its domain. If Railway asks for a port, give the one the service
+   listens on (the `PORT` it sets). Railway shows a **CNAME** target.
+2. At Namecheap (**Domain List → r3ta.xyz → Manage → Advanced DNS → Add New
+   Record**) add a **CNAME Record** with **Host** `api.payline` (or
+   `anchor.payline`, `mcp.payline`) and **Value** the target Railway showed.
+   If Railway also shows a **TXT** record to verify the domain, add that too,
+   exactly as shown.
+3. Wait for Railway to show the domain as verified with a certificate (minutes,
+   sometimes up to an hour).
+4. Point the variables at the custom domains instead of the Railway ones, and
+   redeploy: `ANCHOR_BASE_URL` and `ANCHOR_URL` =
+   `https://anchor.payline.r3ta.xyz`, `API_BASE_URL` and `PAYLINE_API_URL` =
+   `https://api.payline.r3ta.xyz`, and on Vercel `NEXT_PUBLIC_PAYLINE_API_URL`
+   = `https://api.payline.r3ta.xyz` (then redeploy the site, since `NEXT_PUBLIC_`
+   values are read at build time).
+5. Check `https://api.payline.r3ta.xyz/health`,
+   `https://anchor.payline.r3ta.xyz/health` and
+   `https://mcp.payline.r3ta.xyz/health`.
+
+Set `API_CORS_ORIGINS=https://payline.r3ta.xyz` on the API, and add
+`https://payline.r3ta.xyz` to the allowed origins of Payline's Privy app.
+Passkeys are tied to the site's host name, so send everyone to
+`payline.r3ta.xyz` only (redirect the `vercel.app` domain to it in Vercel).
+
 One copy of each service is enough for the demo. More copies of the HTTP side
 are safe (only one worker acts at a time, behind a Postgres lock), but each copy
 keeps its own per-minute rate limits.

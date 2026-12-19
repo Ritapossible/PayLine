@@ -1,4 +1,4 @@
-// Streamable HTTP for the hosted server (https://api.payline.dev/mcp). It is
+// Streamable HTTP for the hosted server (https://mcp.payline.r3ta.xyz/mcp). It is
 // stateless: each POST gets a fresh server and transport, so any number of
 // copies can run behind a load balancer with nothing shared.
 import type { IncomingMessage, ServerResponse } from "node:http";

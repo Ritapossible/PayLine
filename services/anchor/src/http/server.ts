@@ -20,7 +20,7 @@ export interface ServerOptions {
   readonly signingKey: string;
   readonly anchorAccount: string;
   readonly networkPassphrase: string;
-  /** Public base URL of this server, e.g. https://anchor.payline.dev. */
+  /** Public base URL of this server, e.g. https://anchor.payline.r3ta.xyz. */
   readonly baseUrl: string;
   readonly spreadBps: number;
   readonly feeBps: number;

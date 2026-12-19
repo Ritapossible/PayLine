@@ -9,7 +9,7 @@ One payout engine, four ways in. Each surface calls the same quote, settle, bank
 | x402 endpoint | AI agents with no account | None; the payment is the auth | The agent's own USDC, paid inside the request |
 | MCP server | AI assistants (Claude, ChatGPT and others) | None for quotes; payment over x402 | Same as x402 |
 
-Base URL (testnet): `https://api.payline.dev/v1` (placeholder until deployed). Every response carries `"network": "stellar:testnet"`.
+Base URL (testnet): `https://api.payline.r3ta.xyz/v1` (live once the API is hosted; until then run it locally at `http://localhost:8788/v1`). Every response carries `"network": "stellar:testnet"`.
 
 ## Core objects
 
@@ -231,7 +231,7 @@ Limits are plain code, never a prompt: the per-payout cap and the refund wallet'
 
 `services/mcp`, a thin layer over the keyless routes above. It holds no wallet and signs nothing. Two ways to run it:
 
-- **Streamable HTTP:** `pnpm mcp` serves `POST /mcp` (stateless JSON responses) and `GET /health` on `MCP_PORT` (default 8789). Hosted at `https://api.payline.dev/mcp` once deployed.
+- **Streamable HTTP:** `pnpm mcp` serves `POST /mcp` (stateless JSON responses) and `GET /health` on `MCP_PORT` (default 8789). Hosted at `https://mcp.payline.r3ta.xyz/mcp` once deployed.
 - **stdio**, for Claude Desktop and other local clients: `pnpm --silent --dir <repo> mcp:stdio`.
 
 `PAYLINE_API_URL` points it at the API. Behind a proxy, `MCP_TRUST_PROXY` (`1` behind Railway's proxy) lets it forward the caller's address so the API's per-caller limits apply to each agent, not to the MCP server, when the API trusts the MCP server's address. When both sit behind a platform proxy, the API sees the MCP server's address and agents coming through it share one count (see `DEPLOY.md`).

@@ -107,7 +107,7 @@ export default function Developers() {
         title="API keys and webhooks"
         description={
           <>
-            Test keys start with <Mono>pl_test_</Mono>. Base URL <Mono>{session?.mode === "sample" ? "https://api.payline.dev" : API_URL}/v1</Mono>
+            Test keys start with <Mono>pl_test_</Mono>. Base URL <Mono>{session?.mode === "sample" ? "https://api.payline.r3ta.xyz" : API_URL}/v1</Mono>
           </>
         }
       />

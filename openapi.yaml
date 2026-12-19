@@ -18,8 +18,8 @@ info:
 servers:
   - url: http://localhost:8788
     description: Local API (`pnpm api`)
-  - url: https://api.payline.dev
-    description: Hosted testnet API (placeholder until deployed)
+  - url: https://api.payline.r3ta.xyz
+    description: Hosted testnet API (live once the API is hosted)
 tags:
   - name: Accounts
     description: Sign-in, the signed-in person and their organization. Dashboard sessions only.

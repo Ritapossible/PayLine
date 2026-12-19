@@ -4,6 +4,8 @@
 
 > Live Stellar Testnet settlement · sandbox bank payout
 >
+> **Live site: [payline.r3ta.xyz](https://payline.r3ta.xyz)** · API (once hosted): `https://api.payline.r3ta.xyz/v1` · MCP (once hosted): `https://mcp.payline.r3ta.xyz/mcp`
+>
 > Built for [Stellar Hacks: Full Orbit](https://dorahacks.io/hackathon/stellar-hacks-full-orbit/), 14 to 29 December 2026. Work in progress: see [`PLAN.md`](PLAN.md).
 
 ## What it does
@@ -17,7 +19,7 @@ With Payline, the employer signs **one** Stellar transaction that pays everyone 
 - Every naira leg gets an on-chain **rate receipt**: the executed rate, the CBN reference rate, the gap in basis points, and our fee on its own line.
 - **AI agents** can pay any Nigerian bank account in naira over x402 or through the MCP server, and an agent can be a payee whose pay follows its human owner's split.
 
-Four ways in, one payout engine. The web app has a page for each audience and a `/demo` page that needs no sign-up; until the back end is hosted, the hosted site runs on sample data. Once it is, `/demo` also has a live step where a visitor sends a small testnet payout and watches each step settle on Stellar testnet (see "Live demo on /demo" in [`DEPLOY.md`](DEPLOY.md)).
+Four ways in, one payout engine. The web app at [payline.r3ta.xyz](https://payline.r3ta.xyz) has a page for each audience and a [`/demo`](https://payline.r3ta.xyz/demo) page that needs no sign-up; until the back end is hosted, the hosted site runs on sample data. Once it is, `/demo` also has a live step where a visitor sends a small testnet payout and watches each step settle on Stellar testnet (see "Live demo on /demo" in [`DEPLOY.md`](DEPLOY.md)).
 
 | Surface | For | Status |
 |---|---|---|
@@ -67,7 +69,7 @@ pnpm smoke:api         # live: Stellar sign-in with the treasury, create, use an
 pnpm smoke:payouts     # live through the API with a key: quote, payout, deposit, receipt, Nomba transfer, refund (anchor and API running)
 pnpm smoke:private-receipt # live: a paid payout's receipt proved with ZK and checked by the contract (anchor with PROOF_SECRET and, on the public Nomba sandbox, SANDBOX_ASSUME_PAID_AFTER_SECONDS)
 pnpm smoke:payroll     # live payroll through the API: invite, bank account, accept, refused redirect, run, both legs (anchor and API running; live on testnet 18 Dec)
-pnpm seed:demo         # live: the demo team (Ada 70% naira, Tunde 100% naira, Ada's Support Agent) through the payroll API, safe to re-run (anchor and API running; not yet run on testnet)
+pnpm seed:demo         # live: the demo team (Ada 70% naira, Tunde 100% naira, Ada's Support Agent) through the payroll API, safe to re-run (anchor and API running; run it against the hosted API)
 pnpm demo:agent        # live: an agent wallet pays a bank account through x402 (402, sign, retry, settle) (anchor and API running)
 pnpm mcp               # MCP server over HTTP at http://localhost:8789/mcp (API running)
 pnpm -F @payline/web dev  # web app at http://localhost:3000: landing and audience pages, /demo (no sign-up, sample data, JSON at /api/demo for agents, /llms.txt), and the dashboard; wallet sign-in needs the API with API_CORS_ORIGINS=http://localhost:3000
@@ -80,7 +82,7 @@ cd contracts && cargo test
 { "mcpServers": { "payline": { "command": "pnpm", "args": ["--silent", "--dir", "/path/to/payline", "mcp:stdio"], "env": { "PAYLINE_API_URL": "http://localhost:8788" } } } }
 ```
 
-`pnpm setup:testnet` is safe to re-run. Secrets stay in `.env`; public keys go to `deploy/testnet.json`. To host the API, anchor and MCP server (one Docker image, testnet only), see [`DEPLOY.md`](DEPLOY.md). A single `pnpm demo` command arrives with the app.
+`pnpm setup:testnet` is safe to re-run. Secrets stay in `.env`; public keys go to `deploy/testnet.json`. To host the API, anchor and MCP server (one Docker image, testnet only), see [`DEPLOY.md`](DEPLOY.md).
 
 ## Contract and transactions
 
@@ -115,7 +117,7 @@ All of the above ran on 18 December against the redeployed contract, which carri
 | Contract review fixes | Live: the contract was redeployed with them on 18 Dec |
 | Treasury funding over Circle CCTP V2 | Live on testnet (18 Dec, `pnpm smoke:funding`): 1 USDC from Base Sepolia to the Stellar treasury with Standard finality, about 22 minutes end to end. Ethereum Sepolia is built and unit tested. Mainnet is refused in code |
 | Private ZK receipts | Live on testnet (18 Dec, `pnpm smoke:private-receipt`): a paid receipt committed on-chain, a Groth16 proof from the API, and `verify_receipt_proof` returning true, and false for a changed bound or another checker's context. Needs `PROOF_SECRET` on the anchor and API ([`PRIVATE_RECEIPTS.md`](PRIVATE_RECEIPTS.md)) |
-| Hosting | Web app deployed on Vercel. The API, anchor and MCP server are not hosted yet; the Docker image and steps are ready ([`DEPLOY.md`](DEPLOY.md)) |
+| Hosting | Web app live at [payline.r3ta.xyz](https://payline.r3ta.xyz) on Vercel. The API, anchor and MCP server are not hosted yet; the Docker image and steps are ready ([`DEPLOY.md`](DEPLOY.md)), with `api.`, `anchor.` and `mcp.payline.r3ta.xyz` reserved for them |
 | Dashboard and payee app screens | Built: overview, single payout, payroll run, payees, payslips, the payee's own page, public receipts, and a developers page for API keys and webhooks |
 | Public pages | Built: home, Personal, Business, Agents and Developers pages, and `/demo`, where people and agents can try PayLine with no sign-up |
 | Passkey wallets | Built: people who sign in with email or Google can make a passkey smart wallet right after sign-up and approve with a fingerprint, no extension. Built on OpenZeppelin `stellar-accounts` (MIT), with a treasury-level daily spending limit checked on chain. The treasury account and its limit ran live on testnet (`pnpm smoke:treasury-account`, 18 Dec); the passkey sign-up has not been tried in a real browser yet. An employer treasury on a passkey wallet and API-key signers are not wired up ([`docs/TREASURY_ACCOUNT.md`](docs/TREASURY_ACCOUNT.md)) |
@@ -157,11 +159,27 @@ How to report a vulnerability, what is in scope and the risks we already accept 
 
 This is a testnet prototype. Nomba's sandbox stands in for the bank leg (Paystack and Flutterwave only allow test transfers for registered businesses). A mainnet version replaces it with a licensed off-ramp partner that takes USDC and pays the bank itself (a SEP-38 anchor, a naira stablecoin on Stellar, or a partner such as Switch reached through CCTP), so Payline never holds naira. It also needs KYC/AML for every user. It must also follow the SEC Nigeria and CBN rules on digital assets and stablecoins. Nigeria's Labour Act expects wages in legal tender, so the default split for Nigerian employees is naira-first.
 
-## Future work
+## Roadmap
 
-- **Cross-chain funding:** Circle CCTP on Stellar brings an employer's USDC from another chain into the Stellar treasury, with no wrapped assets. Built on testnet from Base Sepolia and Ethereum Sepolia (`POST /v1/funding/cctp`, see `ARCHITECTURE.md`), run live from Base Sepolia on 18 Dec; Solana and mainnet come later.
-- **Private receipts with ZK:** live on testnet (18 Dec): a payee proves a paid receipt's rate band, CBN date, gap bound and naira band without revealing who was paid or the bank account, verified on-chain with Stellar's BN254 and Poseidon host functions (`PRIVATE_RECEIPTS.md`). Public receipts stay as they are; payroll keeps its auditability.
-- **Passkey treasury for employers and API-key signers:** the passkey wallet and its on-chain spending limit are built for email and Google users ([`docs/TREASURY_ACCOUNT.md`](docs/TREASURY_ACCOUNT.md)). Next: an employer treasury that is a passkey wallet (needs a registry redeploy), and API keys as limited treasury signers ("balance mode" in `API.md`).
+Done during the hackathon and no longer future work: Circle CCTP V2 funding from Base Sepolia, private ZK receipts and the passkey treasury account with an on-chain spending limit all ran live on testnet on 18 December (see the table above).
+
+### Next (January 2027)
+- **Hosted back end and a public status page:** the API, anchor and MCP server on `*.payline.r3ta.xyz`, with `/health` checks shown on the site, so judges and integrators can see uptime.
+- **Employer treasury on a passkey wallet:** today the employer signs payroll with a Stellar wallet. Next, the treasury itself is the OpenZeppelin smart account already deployed on testnet, so a finance lead approves a payroll run with a fingerprint and the daily spending limit is checked on chain (needs a registry redeploy, [`docs/TREASURY_ACCOUNT.md`](docs/TREASURY_ACCOUNT.md)).
+- **API keys as limited on-chain signers ("balance mode"):** an API key becomes a signer on the treasury account with its own spending cap, so a leaked key can only spend up to that cap, enforced by the contract rather than by our server.
+- **Publish the SDKs:** `@payline/sdk` on npm, then a Python SDK generated from the same `openapi.yaml`.
+- **Proof of income from payslips:** reuse the private-receipt circuit so a payee can prove "paid at least ₦X a month for N months" to a landlord or lender, without revealing the employer, the exact amount or the bank account.
+
+### Later (towards mainnet)
+- **A licensed off-ramp partner in place of the Nomba sandbox:** a SEP-24/31 anchor or a regulated partner that takes USDC and pays the bank itself, so Payline never holds naira, with KYC through SEP-12 and real bank confirmations on every receipt.
+- **Scheduled payroll:** the employer approves a monthly budget once, and a spending policy on the treasury account lets each month's run go out on the set day, within that budget and to payees who already accepted.
+- **Best-rate routing across anchors:** ask several SEP-38 anchors for a firm quote and take the best one, with every receipt still showing the gap to the CBN rate.
+- **Statutory deductions:** PAYE tax and pension worked out in plain code and shown as separate receipt lines, never folded into the rate.
+- **Agent policies on chain:** each agent gets its own smart account with a daily cap and an allowlist of bank accounts, so the limits hold even if the agent's key is stolen.
+- **More corridors:** Ghana (cedi) and Kenya (shilling and M-Pesa) through local anchors, on the same contract and receipts.
+- **More funding chains:** Solana Devnet and Ethereum Sepolia through CCTP, then mainnet, with a funding screen in the dashboard.
+- **Accounting exports:** payroll and payout receipts straight into Xero and QuickBooks, in addition to today's CSV.
+- **An independent audit** of the contracts and the money path before any mainnet launch.
 
 ## License
 
