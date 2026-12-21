@@ -115,6 +115,9 @@ function apiClients(env: NodeJS.ProcessEnv): string[] {
   throw new ConfigError("ANCHOR_API_CLIENTS is not set: list the public key (G...) of the API's API_ANCHOR_CLIENT_SECRET");
 }
 
+/** Railway, or NODE_ENV=production: the anchor is on a host, not a laptop. */
+const hosted = (env: NodeJS.ProcessEnv) => env["NODE_ENV"] === "production" || Boolean(env["RAILWAY_ENVIRONMENT"]?.trim());
+
 export function readConfig(env: NodeJS.ProcessEnv = process.env): AnchorConfig {
   if ((env["STELLAR_NETWORK"] ?? "testnet") !== "testnet") throw new ConfigError("Payline runs on Stellar testnet only");
   const contractId = required(env, "PAYLINE_CONTRACT_ID");
@@ -126,10 +129,16 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AnchorConfig {
 
   const sep10JwtSecret = required(env, "SEP10_JWT_SECRET");
   if (Buffer.byteLength(sep10JwtSecret) < 32) throw new ConfigError("SEP10_JWT_SECRET must be at least 32 bytes");
-  const baseUrl = (env["ANCHOR_BASE_URL"]?.trim() || "http://localhost:8787").replace(/\/+$/, "");
+  const givenBaseUrl = env["ANCHOR_BASE_URL"]?.trim();
+  // On a host the localhost default would make SEP-10's home domain wrong for every wallet, silently.
+  if (!givenBaseUrl && hosted(env)) throw new ConfigError("ANCHOR_BASE_URL is not set: on a host it must be the anchor's public https URL");
+  const baseUrl = (givenBaseUrl || "http://localhost:8787").replace(/\/+$/, "");
   let homeDomain: string;
+  let publicHost: boolean;
   try {
-    homeDomain = new URL(baseUrl).host;
+    const parsed = new URL(baseUrl);
+    homeDomain = parsed.host;
+    publicHost = parsed.protocol === "https:" && !["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname);
   } catch {
     throw new ConfigError("ANCHOR_BASE_URL is not a URL");
   }
@@ -139,6 +148,15 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AnchorConfig {
   const nombaAccount = env["NOMBA_ACCOUNT_ID"]?.trim();
   const nombaParts = [nombaId, nombaSecret, nombaAccount].filter(Boolean).length;
   if (nombaParts !== 0 && nombaParts !== 3) throw new ConfigError("set all of NOMBA_CLIENT_ID, NOMBA_CLIENT_SECRET and NOMBA_ACCOUNT_ID, or none");
+
+  const sandboxAssumePaidAfterSeconds = integer(env, "SANDBOX_ASSUME_PAID_AFTER_SECONDS", 0, 0, 3600);
+  if (sandboxAssumePaidAfterSeconds > 0) {
+    // Assuming a transfer paid is only for the public sandbox, which cannot report status.
+    if (nombaParts === 3) throw new ConfigError("SANDBOX_ASSUME_PAID_AFTER_SECONDS must be 0 when Nomba credentials are set: the bank reports real status");
+    if (publicHost && env["ANCHOR_ALLOW_SANDBOX_ASSUME_PAID"]?.trim() !== "true") {
+      throw new ConfigError("SANDBOX_ASSUME_PAID_AFTER_SECONDS is set on a public anchor; set ANCHOR_ALLOW_SANDBOX_ASSUME_PAID=true to confirm this sandbox-only setting");
+    }
+  }
 
   const config: AnchorConfig = {
     databaseUrl: required(env, "DATABASE_URL"),
@@ -160,8 +178,21 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AnchorConfig {
     port: integer(env, env["ANCHOR_PORT"]?.trim() ? "ANCHOR_PORT" : "PORT", 8787, 1, 65_535),
     baseUrl,
     homeDomain,
-    sandboxAssumePaidAfterSeconds: integer(env, "SANDBOX_ASSUME_PAID_AFTER_SECONDS", 0, 0, 3600),
+    sandboxAssumePaidAfterSeconds,
   };
+  // Each key does one job; one leaked key must not do another's.
+  const roles = [
+    ["ANCHOR_SECRET", config.anchor],
+    ["SETTLER_SECRET", config.settler],
+    ["SEP10_SIGNING_SECRET", config.sep10SigningKey],
+  ] as const;
+  for (let i = 0; i < roles.length; i++) {
+    for (let j = i + 1; j < roles.length; j++) {
+      const [a, ka] = roles[i] ?? [];
+      const [b, kb] = roles[j] ?? [];
+      if (ka && kb && ka.publicKey() === kb.publicKey()) throw new ConfigError(`${a} and ${b} must be different keys`);
+    }
+  }
   const proofSecret = env["PROOF_SECRET"]?.trim();
   if (proofSecret && Buffer.byteLength(proofSecret) < 32) throw new ConfigError("PROOF_SECRET must be at least 32 bytes");
   if (proofSecret && proofSecret === bankRefSecret) throw new ConfigError("PROOF_SECRET must differ from BANK_REF_SECRET");

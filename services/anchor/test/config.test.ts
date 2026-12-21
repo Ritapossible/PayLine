@@ -79,6 +79,28 @@ describe("anchor config for a deployment", () => {
     expect(readConfig({ ...base(), ANCHOR_RETENTION_DAYS: "0" }).retentionDays).toBe(0);
   });
 
+  it("needs its public URL on a host", () => {
+    expect(() => readConfig({ ...base(), RAILWAY_ENVIRONMENT: "production" })).toThrow(/ANCHOR_BASE_URL is not set/);
+    expect(() => readConfig({ ...base(), NODE_ENV: "production" })).toThrow(/ANCHOR_BASE_URL is not set/);
+    expect(readConfig({ ...base(), RAILWAY_ENVIRONMENT: "production", ANCHOR_BASE_URL: "https://anchor.example.com" }).homeDomain).toBe("anchor.example.com");
+  });
+
+  it("assumes sandbox transfers paid only without bank credentials, and on a public URL only when told to", () => {
+    const assume = { SANDBOX_ASSUME_PAID_AFTER_SECONDS: "60" };
+    expect(readConfig({ ...base(), ...assume }).sandboxAssumePaidAfterSeconds).toBe(60);
+    const nomba = { NOMBA_CLIENT_ID: "id", NOMBA_CLIENT_SECRET: "secret", NOMBA_ACCOUNT_ID: "acct" };
+    expect(() => readConfig({ ...base(), ...assume, ...nomba })).toThrow(/must be 0 when Nomba credentials are set/);
+    const pub = { ANCHOR_BASE_URL: "https://anchor.example.com" };
+    expect(() => readConfig({ ...base(), ...assume, ...pub })).toThrow(/ANCHOR_ALLOW_SANDBOX_ASSUME_PAID=true/);
+    expect(readConfig({ ...base(), ...assume, ...pub, ANCHOR_ALLOW_SANDBOX_ASSUME_PAID: "true" }).sandboxAssumePaidAfterSeconds).toBe(60);
+  });
+
+  it("needs a different key for each job", () => {
+    const env = base();
+    expect(() => readConfig({ ...env, SETTLER_SECRET: env["ANCHOR_SECRET"] })).toThrow(/ANCHOR_SECRET and SETTLER_SECRET must be different/);
+    expect(() => readConfig({ ...env, SEP10_SIGNING_SECRET: env["SETTLER_SECRET"] })).toThrow(/SETTLER_SECRET and SEP10_SIGNING_SECRET must be different/);
+  });
+
   it("refuses anything but testnet", () => {
     expect(() => readConfig({ ...base(), STELLAR_NETWORK: "public" })).toThrow(/testnet only/);
   });
