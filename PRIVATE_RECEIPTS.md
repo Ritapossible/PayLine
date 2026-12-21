@@ -131,10 +131,10 @@ it never appears on a command line, in shell history or in a log. The steps:
    `packages/zk/build/ceremony/payline_receipt_0000.zkey`. Publish its SHA-256.
 2. **Each contributor, in turn, on their own machine:**
    `pnpm -F @payline/zk trusted-setup contribute <previous.zkey> <next.zkey> "<name>"`,
-   then publish the printed contribution hash and the output's SHA-256, pass the
-   output on, and delete nothing but keep nothing secret (there is nothing to
-   keep: the randomness never left the process). Use independent people and
-   machines; one honest contributor is enough.
+   then publish the printed contribution hash and the output's SHA-256, and pass
+   the output on. There is no secret to keep or destroy: the randomness never
+   left the process. Use independent people and machines; one honest
+   contributor is enough.
 3. **Coordinator:** announce in advance a public beacon nobody can predict (for
    example a drand round or a block hash at a stated future height), then
    `pnpm -F @payline/zk trusted-setup beacon <last.zkey> <final.zkey> <beacon hex> 10`.
