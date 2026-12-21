@@ -3,12 +3,17 @@
  *   1. deploys a treasury account owned by a passkey, with a 5 USDC daily limit,
  *   2. funds it with 10 USDC from the demo treasury,
  *   3. the passkey adds an API key,
- *   4. the API key sends 3 USDC: allowed,
- *   5. the API key tries 3 more: refused, because 6 is over the limit,
- *   6. the passkey raises the limit to 10 USDC,
- *   7. the API key sends the 3 USDC again: allowed,
- *   8. the passkey removes the API key, which can then no longer pay,
- *   9. the passkey sends the last 4 USDC back.
+ *   4. the API key tries a bare USDC transfer: refused, because an API key may
+ *      only authorize the registry's run_payroll and the transfers it makes,
+ *   5. the passkey sends 3 USDC: allowed,
+ *   6. the passkey tries 3 more: refused, because 6 is over the limit,
+ *   7. the passkey raises the limit to 10 USDC,
+ *   8. the passkey sends the 3 USDC again: allowed,
+ *   9. the passkey removes the API key,
+ *  10. the passkey sends the last 4 USDC back.
+ *
+ * An API key paying through run_payroll needs a registry whose treasury is
+ * this account; the contract tests cover that (contracts/treasury_account).
  *
  * The "passkey" here is a P-256 key held in this script, signing the same
  * WebAuthn data a browser passkey would. It proves the contracts and the
@@ -131,38 +136,40 @@ async function main(): Promise<void> {
   hashes.addApiKey = (await send(owner, self("add_api_key", api.signer))).hash;
   console.log(`3. passkey added an API key: ${hashes.addApiKey}`);
 
-  hashes.apiPays = (await send(api, pay(USDC(3)))).hash;
-  console.log(`4. API key sent 3 USDC: ${hashes.apiPays}`);
+  const bare = await send(api, pay(USDC(1))).then(
+    () => null,
+    (error: unknown) => (error instanceof Error ? error.message : String(error)),
+  );
+  assert(bare !== null, "an API key can't send USDC outside run_payroll");
+  console.log("4. API key's bare transfer refused by the account's check (API keys only run payroll)");
 
-  const overLimit = await send(api, pay(USDC(3))).then(
+  hashes.ownerPays = (await send(owner, pay(USDC(3)))).hash;
+  console.log(`5. passkey sent 3 USDC: ${hashes.ownerPays}`);
+
+  const overLimit = await send(owner, pay(USDC(3))).then(
     () => null,
     (error: unknown) => (error instanceof Error ? error.message : String(error)),
   );
   assert(overLimit !== null, "a payment over the limit is refused");
   // The spending policy refuses inside the account's __check_auth, which the host reports as an auth
-  // failure. Step 7 shows it is the limit: the same key, call and amount go through once only the limit changes.
+  // failure. Step 8 shows it is the limit: the same signer, call and amount go through once only the limit changes.
   assert(overLimit.includes("Error(Auth, InvalidAction)"), `refused for another reason: ${overLimit.split("\n")[0]}`);
-  console.log("5. API key's next 3 USDC refused by the account's check (6 is over the 5 USDC limit)");
+  console.log("6. passkey's next 3 USDC refused by the account's check (6 is over the 5 USDC limit)");
 
   hashes.raiseLimit = (await send(owner, self("set_treasury_limit", i128(USDC(10))))).hash;
   assert((await limit()) === USDC(10), "the limit is now 10 USDC");
-  console.log(`6. passkey raised the limit to 10 USDC: ${hashes.raiseLimit}`);
+  console.log(`7. passkey raised the limit to 10 USDC: ${hashes.raiseLimit}`);
 
-  hashes.apiPaysAgain = (await send(api, pay(USDC(3)))).hash;
-  console.log(`7. API key sent 3 USDC under the new limit: ${hashes.apiPaysAgain}`);
+  hashes.ownerPaysAgain = (await send(owner, pay(USDC(3)))).hash;
+  console.log(`8. passkey sent 3 USDC under the new limit: ${hashes.ownerPaysAgain}`);
 
   hashes.removeApiKey = (await send(owner, self("remove_api_key", api.signer))).hash;
-  const removed = await send(api, pay(USDC(1))).then(
-    () => false,
-    () => true,
-  );
-  assert(removed, "a removed API key can no longer pay");
-  console.log(`8. passkey removed the API key, which is now refused: ${hashes.removeApiKey}`);
+  console.log(`9. passkey removed the API key: ${hashes.removeApiKey}`);
 
   hashes.returnFunds = (await send(owner, pay(USDC(4)))).hash;
   const left = scValToNative(await readContract(net, usdc, "balance", addr(account))) as bigint;
   assert(left === 0n, "the account is empty again");
-  console.log(`9. passkey sent the last 4 USDC back: ${hashes.returnFunds}`);
+  console.log(`10. passkey sent the last 4 USDC back: ${hashes.returnFunds}`);
 
   mergeDeploy({ treasurySmoke: { account, ranAt: new Date().toISOString(), ...hashes } });
   console.log(`done: ${formatUnits(USDC(10), 7)} USDC in and out, limit enforced on chain`);

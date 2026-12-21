@@ -32,6 +32,8 @@ The verifiers and policies are deployed once (`pnpm deploy:treasury-kit`) and sh
 
 A call that matches none of these is refused. The wallet has no general `execute` and no upgrade function.
 
+**API keys can only run payroll.** When the owner passkey has not signed, the account's `__check_auth` first checks the shape of what is being authorized: the first call must be `run_payroll` on the registry the wallet was set up with, and every other call a USDC `transfer` made by that run. Anything else, including a bare USDC `transfer` to any address, is refused with contract error 4105 (`PayrollOnly`), before signatures or the limit are looked at. A leaked API key can therefore only pay what `run_payroll` pays: payee destinations that only each payee's owner can set. The owner passkey can still send USDC directly, within the same limit.
+
 ## The spending limit
 
 The limit is a **treasury-level** control: a ceiling on how much USDC can leave this one wallet in a rolling window (one day, 17,280 ledgers, by default), whichever signer approved it. It is **not** a per-employee cap and **not** a monthly payout budget for any payee. Those would be a separate feature in the registry, and nobody has asked for it.
@@ -39,7 +41,7 @@ The limit is a **treasury-level** control: a ceiling on how much USDC can leave 
 Things to know:
 
 - **The owner can change it.** The owner passkey can raise or lower the limit at any time (`set_treasury_limit`, under the owner admin rule). So the limit protects against an API key or a mistake, not against the owner.
-- **Every transfer counts.** A USDC `transfer` out of the wallet counts whether it comes straight from a signer or from inside `run_payroll`. A payroll run that would go over the limit fails as a whole, with no partial payment. Other token calls (`approve`, `burn` and so on) are refused under the USDC rule.
+- **Every transfer counts.** A USDC `transfer` out of the wallet counts whether it comes straight from the owner passkey or from inside `run_payroll`. A payroll run that would go over the limit fails as a whole, with no partial payment. Other token calls (`approve`, `burn` and so on) are refused under the USDC rule.
 - **At most 815 transfers per window.** OpenZeppelin's policy keeps one history entry per transfer in the window and stops at 815, the most that fits in one ledger entry. A payroll of 50 payees uses at most 50.
 - **Refusals have codes.** Going over the limit is contract error 3221. PayLine's API reports it as `over_wallet_limit`.
 
@@ -58,16 +60,26 @@ On a wallet, people can accept invites, set where their pay goes, and change the
 ## What is not built
 
 - **An employer treasury that is a passkey wallet.** The contract supports it: the payroll and USDC rules are written for `run_payroll`. But the deployed registry's treasury is a plain Stellar account, and the registry has no way to switch it (on purpose: no admin path redirects money). Using a passkey treasury needs a registry deployment with the wallet as its treasury.
-- **API keys on a wallet ("balance mode").** The contract can add an API key signer that pays within the limit, and `pnpm smoke:treasury-account` tests that. The API and the site do not offer it. API payouts are still funded per payout by deposit (`API.md`, "Funding modes").
+- **API keys on a wallet ("balance mode").** The contract can add an API key signer that runs payroll within the limit (contract tests), and `pnpm smoke:treasury-account` checks on chain that such a key can't send a bare transfer. The API and the site do not offer it. API payouts are still funded per payout by deposit (`API.md`, "Funding modes").
 - **Sending USDC out of a personal wallet.** A passkey wallet can receive USDC, but the site has no screen to send it on. The site says so where people choose their USDC wallet.
-- **Recovery.** The wallet has one owner passkey. If that passkey is lost, and it was not synced by the person's password manager (iCloud Keychain, Google Password Manager and others sync passkeys), the wallet cannot sign again. The employer can invite a new address.
-- **Origin binding on chain.** The browser only lets a passkey sign for PayLine's own site, and the API checks the origin when a wallet is made. The on-chain verifier does not check the origin or `rpId`; it checks the challenge, the flags and the signature.
+- **Recovery in the app.** The contract has an optional guardian (see "Recovery" below), but the API and the site don't offer it yet. Without a guardian, a lost owner passkey that was not synced by the person's password manager (iCloud Keychain, Google Password Manager and others sync passkeys) means the wallet cannot sign again; the employer can invite a new address.
+- **Origin binding on chain.** The browser only lets a passkey sign for PayLine's own site, and the API checks the origin when a wallet is made. The on-chain verifier does not check the origin or `rpIdHash`; it checks the challenge, the flags and the signature. OpenZeppelin's `stellar-accounts` 0.8.0 WebAuthn check has no setting for an expected `rpIdHash`, and adding one in PayLine's verifier would change its deploy arguments or key format. A passkey is scoped to its relying party by the authenticator itself, so this is defence in depth, not the main control.
+
+## Recovery
+
+The owner passkey can name a guardian account with `set_guardian(Some(address))` (any Stellar account or contract except the wallet, the registry and the USDC token), or remove it with `set_guardian(None)`.
+
+1. The guardian calls `start_recovery(new_owner)` with a new passkey signer. Nothing changes yet. The new owner can't be the current owner or an API key.
+2. For 48 hours (`RECOVERY_DELAY_LEDGERS`, 34,560 ledgers) the owner passkey can call `cancel_recovery()`. Removing the guardian also cancels it. `recovery()` shows the pending one; the `recovery_started` event announces it.
+3. After that the guardian calls `finish_recovery()`. The new passkey replaces the old one on all three rules. The rules, policies, API keys and spending limit (and what was already spent in the window) are unchanged.
+
+The guardian can never spend, add keys or change the limit. The trade-off is the usual one: a compromised guardian can take the wallet over if the owner does not cancel within 48 hours, so watch for `recovery_started`.
 
 ## Testing
 
 | What | Where |
 |---|---|
-| The contracts: rules, signers, limit refusals, limit changes, refused calls | `cargo test` in `contracts/treasury_account` (CI job `treasury-account`) |
+| The contracts: rules, signers, limit refusals, limit changes, refused calls, API keys limited to payroll, guardian recovery | `cargo test` in `contracts/treasury_account` (CI job `treasury-account`) |
 | Client helpers: rule ids, digests, passkey signature data, DER to low-S | `packages/stellar/test/treasury-account.test.ts` |
 | API: wallet creation, assertion checks, one wallet per person, signing an invite with passkey entries, refused and changed entries, the limit change, error codes | `services/api/test/passkey-wallets.test.ts` |
 | Browser signing with a software passkey | `apps/web/src/lib/passkey.test.ts` |

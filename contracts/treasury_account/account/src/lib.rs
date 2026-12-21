@@ -30,8 +30,22 @@
 //! partial payment.
 //!
 //! An API key ("balance mode") is a server-held Ed25519 key that can run
-//! payroll on its own, but only within the limit. Only the owner passkey can
-//! add or remove API keys, change the limit or change the rules.
+//! payroll on its own, but only within the limit, and **only payroll**: when
+//! the owner passkey has not signed, `__check_auth` refuses any auth entry
+//! that is not a `run_payroll` call on the configured registry followed by
+//! the USDC transfers that call makes (`TreasuryError::PayrollOnly`). So a
+//! leaked API key can't send USDC to an address of its choosing; payroll
+//! only pays destinations that each payee's owner set. Only the owner passkey
+//! can add or remove API keys, change the limit or change the rules, and only
+//! the owner passkey can send USDC directly.
+//!
+//! ## Recovery
+//!
+//! The owner passkey may name a guardian (`set_guardian`). The guardian can
+//! start replacing a lost owner passkey (`start_recovery`), which can finish
+//! only after `RECOVERY_DELAY_LEDGERS` (48 hours), and which the owner passkey
+//! can cancel until then (`cancel_recovery`). The guardian can't spend, and
+//! the rules, policies and limit stay as they were.
 #![no_std]
 
 mod contract;

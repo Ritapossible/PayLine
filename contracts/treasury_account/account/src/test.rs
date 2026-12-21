@@ -14,7 +14,7 @@ use p256::ecdsa::{Signature as P256Sig, SigningKey as P256Key};
 use soroban_sdk::{
     auth::{Context, ContractContext},
     contract, contractimpl, map,
-    testutils::{Address as _, Ledger as _},
+    testutils::{Address as _, Ledger as _, MockAuth, MockAuthInvoke},
     token::{StellarAssetClient, TokenClient},
     vec,
     xdr::{
@@ -541,22 +541,58 @@ fn owner_and_api_key_share_one_budget() {
 }
 
 #[test]
-fn a_direct_transfer_counts_against_the_same_limit() {
+fn an_api_key_cannot_send_usdc_outside_payroll() {
     let mut t = T::new();
     let api = Key::api(22);
     t.add_api_key(&api);
     let (_, _, usdc_rule) = t.rules();
     let to = Address::generate(&t.e);
 
-    let inv = t.transfer_invocation(&to, 70 * USDC);
+    // A bare transfer signed by an API key is refused, even within the limit.
+    let inv = t.transfer_invocation(&to, 10 * USDC);
     t.authorize(inv, &[usdc_rule], &[&api]);
+    let res = TokenClient::new(&t.e, &t.usdc).try_transfer(&t.account, &to, &(10 * USDC));
+    assert!(res.is_err(), "an API key sent USDC outside payroll");
+    assert_eq!(t.balance(&to), 0);
+    assert_eq!(t.client().treasury_limit().cached_total_spent, 0);
+
+    // Payroll with the same key still works.
+    let legs = t.legs(&[10 * USDC]);
+    assert!(t.run_payroll(&api, &legs));
+}
+
+#[test]
+fn the_owner_can_transfer_directly_within_the_same_limit() {
+    let mut t = T::new();
+    let (_, _, usdc_rule) = t.rules();
+    let to = Address::generate(&t.e);
+
+    let inv = t.transfer_invocation(&to, 70 * USDC);
+    t.authorize(inv, &[usdc_rule], &[&owner()]);
     TokenClient::new(&t.e, &t.usdc).transfer(&t.account, &to, &(70 * USDC));
 
     let inv = t.transfer_invocation(&to, 31 * USDC);
-    t.authorize(inv, &[usdc_rule], &[&api]);
+    t.authorize(inv, &[usdc_rule], &[&owner()]);
     let over = TokenClient::new(&t.e, &t.usdc).try_transfer(&t.account, &to, &(31 * USDC));
     assert!(over.is_err());
     assert_eq!(t.balance(&to), 70 * USDC);
+}
+
+#[test]
+fn a_signed_payroll_entry_cannot_be_used_for_a_transfer_outside_the_run() {
+    let mut t = T::new();
+    let api = Key::api(22);
+    t.add_api_key(&api);
+    let thief = Address::generate(&t.e);
+    // The API key signs a payroll tree whose only transfer goes to the thief,
+    // but the transfer is then made on its own, not by the registry.
+    let legs = vec![&t.e, (thief.clone(), 10 * USDC)];
+    let ids = t.payroll_rule_ids(&legs);
+    let inv = t.payroll_invocation(&legs);
+    t.authorize(inv, &ids, &[&api]);
+    let res = TokenClient::new(&t.e, &t.usdc).try_transfer(&t.account, &thief, &(10 * USDC));
+    assert!(res.is_err());
+    assert_eq!(t.balance(&thief), 0);
 }
 
 #[test]
@@ -761,16 +797,36 @@ fn refusal_reasons_are_the_expected_ones() {
     ];
     assert_eq!(refusal(&t, over, &[payroll, usdc], &api), code(3221));
 
-    // Anything but transfer under the USDC rule: NotAllowed.
+    // An API key alone: anything but run_payroll and its transfers is
+    // PayrollOnly, before any signature or rule is looked at.
+    let bare = std::vec![transfer_context(&t, "transfer", USDC)];
+    assert_eq!(refusal(&t, bare, &[usdc], &api), code(4105));
+    let approve = std::vec![payroll_context(&t), transfer_context(&t, "approve", USDC)];
+    assert_eq!(refusal(&t, approve, &[payroll, usdc], &api), code(4105));
+    let other_fn = std::vec![Context::Contract(ContractContext {
+        contract: t.registry.clone(),
+        fn_name: Symbol::new(&t.e, "remove_payee"),
+        args: Vec::new(&t.e),
+    })];
+    assert_eq!(refusal(&t, other_fn, &[payroll], &api), code(4105));
+    let payroll_second = std::vec![transfer_context(&t, "transfer", USDC), payroll_context(&t)];
+    assert_eq!(
+        refusal(&t, payroll_second, &[usdc, payroll], &api),
+        code(4105)
+    );
+    assert_eq!(refusal(&t, std::vec![], &[], &api), code(4105));
+
+    // The owner passkey: anything but transfer under the USDC rule is
+    // NotAllowed by the spending policy.
     let approve = std::vec![transfer_context(&t, "approve", USDC)];
-    assert_eq!(refusal(&t, approve, &[usdc], &api), code(3223));
+    assert_eq!(refusal(&t, approve, &[usdc], &owner()), code(3223));
 
     // The payroll rule picked for a USDC call: UnvalidatedContext.
     let wrong = std::vec![transfer_context(&t, "transfer", USDC)];
-    assert_eq!(refusal(&t, wrong, &[payroll], &api), code(3002));
+    assert_eq!(refusal(&t, wrong, &[payroll], &owner()), code(3002));
 
-    // An API key alone on the admin rule: the owner passkey is missing, and
-    // that rule needs all its signers, so UnvalidatedContext.
+    // An API key alone on the admin rule: refused as PayrollOnly (without
+    // that check, the missing owner passkey would make it UnvalidatedContext).
     let admin_call = Context::Contract(ContractContext {
         contract: t.account.clone(),
         fn_name: Symbol::new(&t.e, "set_treasury_limit"),
@@ -778,7 +834,7 @@ fn refusal_reasons_are_the_expected_ones() {
     });
     assert_eq!(
         refusal(&t, std::vec![admin_call.clone()], &[admin], &api),
-        code(3002)
+        code(4105)
     );
 
     // A key that is on no rule at all: UnauthorizedSigner.
@@ -786,8 +842,160 @@ fn refusal_reasons_are_the_expected_ones() {
     let pay = std::vec![payroll_context(&t)];
     assert_eq!(refusal(&t, pay, &[payroll], &stranger), code(3016));
 
+    // The owner passkey with a bare transfer: accepted.
+    let bare = std::vec![transfer_context(&t, "transfer", USDC)];
+    assert_eq!(refusal(&t, bare, &[usdc], &owner()), None);
+
     // The owner passkey on the admin rule: accepted.
     assert_eq!(refusal(&t, std::vec![admin_call], &[admin], &owner()), None);
+}
+
+// ---------------------------------------------------------------- recovery
+
+impl T {
+    fn set_guardian(&mut self, guardian: Option<Address>) {
+        let (admin, _, _) = self.rules();
+        let inv = self.self_invocation("set_guardian", std::vec![scval(&self.e, guardian.clone())]);
+        self.authorize(inv, &[admin], &[&owner()]);
+        self.client().set_guardian(&guardian);
+    }
+
+    fn as_guardian(&self, guardian: &Address, name: &str, args: Vec<Val>) {
+        let e = &self.e;
+        e.mock_auths(&[MockAuth {
+            address: guardian,
+            invoke: &MockAuthInvoke {
+                contract: &self.account,
+                fn_name: name,
+                args,
+                sub_invokes: &[],
+            },
+        }]);
+    }
+
+    fn start_recovery(&self, guardian: &Address, new_owner: &Signer) -> bool {
+        self.as_guardian(
+            guardian,
+            "start_recovery",
+            (new_owner.clone(),).into_val(&self.e),
+        );
+        self.client().try_start_recovery(new_owner).is_ok()
+    }
+
+    fn finish_recovery(&self, guardian: &Address) -> Result<(), Error> {
+        self.as_guardian(guardian, "finish_recovery", ().into_val(&self.e));
+        match self.client().try_finish_recovery() {
+            Ok(_) => Ok(()),
+            Err(Ok(err)) => Err(err),
+            Err(Err(invoke)) => panic!("unexpected invoke error {invoke:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_guardian_replaces_a_lost_owner_passkey_after_48_hours() {
+    let mut t = T::new();
+    let guardian = Address::generate(&t.e);
+    t.set_guardian(Some(guardian.clone()));
+    assert_eq!(t.client().guardian(), Some(guardian.clone()));
+    let spent = t.legs(&[30 * USDC]);
+    assert!(t.run_payroll(&owner(), &spent));
+
+    let new_owner = Key::passkey(13);
+    let new_signer = new_owner.signer(&t);
+    assert!(t.start_recovery(&guardian, &new_signer));
+    let pending = t.client().recovery().unwrap();
+    assert_eq!(pending.new_owner, new_signer);
+    assert_eq!(pending.ready_at, 1_000 + crate::RECOVERY_DELAY_LEDGERS);
+
+    t.e.ledger()
+        .set_sequence_number(1_000 + crate::RECOVERY_DELAY_LEDGERS - 1);
+    assert_eq!(
+        t.finish_recovery(&guardian),
+        Err(Error::from_contract_error(4110))
+    );
+    t.e.ledger()
+        .set_sequence_number(1_000 + crate::RECOVERY_DELAY_LEDGERS);
+    assert_eq!(t.finish_recovery(&guardian), Ok(()));
+    assert_eq!(t.client().recovery(), None);
+    assert_eq!(t.client().treasury_config().owner, new_signer);
+
+    // The new passkey pays, the old one can't, and the limit is unchanged.
+    let legs = t.legs(&[USDC]);
+    assert!(!t.run_payroll(&owner(), &legs));
+    assert!(t.run_payroll(&new_owner, &legs));
+    let limit = t.client().treasury_limit();
+    assert_eq!(limit.spending_limit, LIMIT);
+
+    // The new passkey is the owner on the admin rule too.
+    let (admin, _, _) = t.rules();
+    let inv = t.self_invocation("set_treasury_limit", std::vec![scval(&t.e, 200 * USDC)]);
+    t.authorize(inv, &[admin], &[&new_owner]);
+    t.client().set_treasury_limit(&(200 * USDC));
+    assert_eq!(t.client().treasury_limit().spending_limit, 200 * USDC);
+}
+
+#[test]
+fn the_owner_can_cancel_a_recovery() {
+    let mut t = T::new();
+    let guardian = Address::generate(&t.e);
+    t.set_guardian(Some(guardian.clone()));
+    let new_signer = Key::passkey(13).signer(&t);
+    assert!(t.start_recovery(&guardian, &new_signer));
+    assert!(
+        !t.start_recovery(&guardian, &new_signer),
+        "one recovery at a time"
+    );
+
+    let (admin, _, _) = t.rules();
+    let inv = t.self_invocation("cancel_recovery", std::vec![]);
+    t.authorize(inv, &[admin], &[&owner()]);
+    t.client().cancel_recovery();
+    assert_eq!(t.client().recovery(), None);
+
+    t.e.ledger()
+        .set_sequence_number(1_000 + crate::RECOVERY_DELAY_LEDGERS);
+    assert_eq!(
+        t.finish_recovery(&guardian),
+        Err(Error::from_contract_error(4109))
+    );
+    assert_eq!(t.client().treasury_config().owner, owner().signer(&t));
+}
+
+#[test]
+fn only_the_guardian_starts_a_recovery_and_only_the_owner_sets_one() {
+    let mut t = T::new();
+    let new_signer = Key::passkey(13).signer(&t);
+    let stranger = Address::generate(&t.e);
+    assert!(
+        !t.start_recovery(&stranger, &new_signer),
+        "no guardian is set"
+    );
+
+    let guardian = Address::generate(&t.e);
+    t.set_guardian(Some(guardian.clone()));
+    assert!(!t.start_recovery(&stranger, &new_signer));
+
+    // The new owner can't be the current owner or an API key.
+    let api = Key::api(22);
+    t.add_api_key(&api);
+    assert!(!t.start_recovery(&guardian, &owner().signer(&t)));
+    assert!(!t.start_recovery(&guardian, &api.signer(&t)));
+
+    // An API key can't set a guardian.
+    let (admin, _, _) = t.rules();
+    let inv = t.self_invocation(
+        "set_guardian",
+        std::vec![scval(&t.e, Some(stranger.clone()))],
+    );
+    t.authorize(inv, &[admin], &[&api]);
+    assert!(t.client().try_set_guardian(&Some(stranger)).is_err());
+    assert_eq!(t.client().guardian(), Some(guardian.clone()));
+
+    // Removing the guardian ends a pending recovery.
+    assert!(t.start_recovery(&guardian, &new_signer));
+    t.set_guardian(None);
+    assert_eq!(t.client().recovery(), None);
 }
 
 // ------------------------------------------------------- encoding vectors
