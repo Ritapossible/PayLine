@@ -210,7 +210,7 @@ describe.skipIf(!url)("settler retries, refunds and support", () => {
     chain.failTo.set(stuck, () => new ChainOpFailed("refund failed on-chain", "cc".repeat(32)));
     await settler().tick(); // the oldest 20, all stuck
     await settler().tick(); // the good one is next, not starved
-    const { rows } = await db.query<{ disposition: string; n: number }>("select disposition, count(*)::int as n from deposits group by disposition order by disposition");
+    const { rows } = await db.query<{ disposition: string; n: number }>("select disposition, count(*)::int as n from deposits group by disposition order by disposition collate "C"");
     expect(rows).toEqual([
       { disposition: "refund_failed", n: 20 },
       { disposition: "refunded", n: 1 },
