@@ -1,11 +1,11 @@
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadEnvFile } from "../src/config.js";
 import { createDb, migrate, type Db } from "../src/db/index.js";
 import { healthReport } from "../src/health.js";
 import { WorkerLock } from "../src/leader.js";
-import { WorkerHealth, runParts, runTick } from "../src/worker.js";
+import { WorkerHealth, runParts, runTick, startWatchdog } from "../src/worker.js";
 
 loadEnvFile(resolve(dirname(fileURLToPath(import.meta.url)), "../../.."));
 const url = process.env["TEST_DATABASE_URL"];
@@ -46,6 +46,67 @@ describe("worker tick", () => {
       () => leader,
     );
     expect(ran).toEqual(["a"]);
+  });
+
+  it("counts only stages that finished without an error as progress", async () => {
+    let now = new Date("2026-12-21T10:00:00Z");
+    const health = new WorkerHealth(() => now);
+    health.role = "leader";
+    health.leaderSince = now;
+    await runTick([{ name: "deposits", run: () => Promise.resolve() }], health, () => undefined);
+    const progress = health.lastProgressAt;
+    now = new Date(now.getTime() + 5_000);
+    await runTick([{ name: "deposits", run: () => Promise.reject(new Error("Horizon down")) }], health, () => undefined);
+    expect(health.lastProgressAt).toEqual(progress);
+    expect(health.stalledForMs()).toBe(5_000);
+    health.role = "standby";
+    expect(health.stalledForMs()).toBeNull();
+  });
+
+  it("exits the process once the leader has made no progress for the stale time, even while a stage hangs", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-21T10:00:00Z") });
+    try {
+      const health = new WorkerHealth();
+      health.role = "leader";
+      health.leaderSince = new Date();
+      const exits: number[] = [];
+      const logs: string[] = [];
+      const stop = startWatchdog({ health, staleAfterMs: 60_000, everyMs: 1_000, log: (m) => logs.push(m), exit: (code) => exits.push(code) });
+      // A stage that never returns: the tick never ends, the watchdog still fires.
+      void runTick([{ name: "settler", run: () => new Promise(() => undefined) }], health, () => undefined);
+      await vi.advanceTimersByTimeAsync(59_000);
+      expect(exits).toEqual([]);
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(exits).toEqual([1]);
+      expect(logs.join("\n")).toMatch(/no progress for 6\ds.*exiting so the host restarts it/);
+      // It exits once, not on every look.
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(exits).toEqual([1]);
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("leaves a worker that keeps making progress, and a standby, alone", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-21T10:00:00Z") });
+    try {
+      const health = new WorkerHealth();
+      const exits: number[] = [];
+      const stop = startWatchdog({ health, staleAfterMs: 60_000, everyMs: 1_000, log: () => undefined, exit: (code) => exits.push(code) });
+      health.role = "standby";
+      await vi.advanceTimersByTimeAsync(120_000);
+      health.role = "leader";
+      health.leaderSince = new Date();
+      for (let i = 0; i < 5; i++) {
+        await runTick([{ name: "deposits", run: () => Promise.resolve() }], health, () => undefined);
+        await vi.advanceTimersByTimeAsync(50_000);
+      }
+      expect(exits).toEqual([]);
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("runs every part of a stage, then reports each failure", async () => {

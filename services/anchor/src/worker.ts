@@ -27,7 +27,11 @@ export class WorkerHealth {
   /** When the last tick started and finished (finished: every stage ran, whatever its outcome). */
   lastTickStartedAt: Date | null = null;
   lastTickAt: Date | null = null;
-  /** The last time any stage finished: the worker is making progress. */
+  /**
+   * The last time any stage finished without an error: the worker is making
+   * progress. A stage that keeps failing (say, Horizon unreachable) is not
+   * progress, so a worker where every stage fails goes stale too.
+   */
   lastProgressAt: Date | null = null;
   readonly #stages = new Map<string, StageHealth>();
   readonly #now: () => Date;
@@ -49,7 +53,14 @@ export class WorkerHealth {
         ? { lastOkAt: at, lastErrorAt: before?.lastErrorAt ?? null, lastError: before?.lastError ?? null, lastMs: outcome.ms, consecutiveErrors: 0 }
         : { lastOkAt: before?.lastOkAt ?? null, lastErrorAt: at, lastError: outcome.error, lastMs: outcome.ms, consecutiveErrors: (before?.consecutiveErrors ?? 0) + 1 },
     );
-    this.lastProgressAt = at;
+    if (outcome.ok) this.lastProgressAt = at;
+  }
+
+  /** How long since the leader last made progress (since it became leader, if it never has); null when not leading. */
+  stalledForMs(): number | null {
+    if (this.role !== "leader") return null;
+    const since = this.lastProgressAt ?? this.leaderSince;
+    return since ? this.#now().getTime() - since.getTime() : null;
   }
 
   stages(): Record<string, StageHealth> {
@@ -109,4 +120,34 @@ export async function runParts(stage: string, parts: readonly (readonly [string,
     }
   }
   if (failed.length) throw new Error(`${stage}: ${failed.join("; ")}`);
+}
+
+export interface WatchdogOptions {
+  readonly health: WorkerHealth;
+  /** ANCHOR_WORKER_STALE_SECONDS, in milliseconds. */
+  readonly staleAfterMs: number;
+  readonly log: (message: string) => void;
+  /** Ends the process; the host's restart policy (Railway: on failure) starts it again. */
+  readonly exit: (code: number) => void;
+  /** How often to look (default a tenth of staleAfterMs, at most 30 s). */
+  readonly everyMs?: number;
+}
+
+/**
+ * Exits the process when the leader has made no progress for `staleAfterMs`.
+ * A health check does not restart a running service on Railway, and a stage
+ * can hang on a call with no timeout, which no tick would ever notice: this
+ * timer runs beside the ticks, so it fires even then. Returns a stop function.
+ */
+export function startWatchdog(o: WatchdogOptions): () => void {
+  const every = o.everyMs ?? Math.min(30_000, Math.max(1_000, Math.floor(o.staleAfterMs / 10)));
+  const timer = setInterval(() => {
+    const stalled = o.health.stalledForMs();
+    if (stalled === null || stalled <= o.staleAfterMs) return;
+    clearInterval(timer);
+    o.log(`worker made no progress for ${Math.round(stalled / 1000)}s (ANCHOR_WORKER_STALE_SECONDS is ${Math.round(o.staleAfterMs / 1000)}); exiting so the host restarts it`);
+    o.exit(1);
+  }, every);
+  timer.unref();
+  return () => clearInterval(timer);
 }

@@ -9,7 +9,7 @@ export interface HealthReport {
 export interface HealthOptions {
   readonly db: Queryable;
   readonly worker: WorkerHealth;
-  /** The leader is unhealthy once no stage has finished for this long. */
+  /** The leader is unhealthy once no stage has finished without an error for this long. */
   readonly staleAfterMs: number;
   readonly cursorName: string;
 }
@@ -17,8 +17,10 @@ export interface HealthOptions {
 /**
  * What /health reports. A standby (or the HTTP side before the worker starts)
  * is healthy if the database answers. The leader is also unhealthy (503) when
- * no worker stage has finished within `staleAfterMs`, so the host restarts a
- * stuck worker. The counts are things a person should look at.
+ * no worker stage has finished without an error within `staleAfterMs`. That
+ * is for monitoring: a host such as Railway does not restart a running
+ * service for a failing health check, so the worker's own watchdog
+ * (startWatchdog) exits instead. The counts are things a person should look at.
  */
 export async function healthReport(o: HealthOptions): Promise<HealthReport> {
   let counts: Record<string, unknown>;

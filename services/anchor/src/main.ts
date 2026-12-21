@@ -15,7 +15,7 @@ import { healthReport } from "./health.js";
 import { WorkerLock } from "./leader.js";
 import { Retention } from "./retention.js";
 import { createRuntime } from "./runtime.js";
-import { WorkerHealth, runTick, type Stage } from "./worker.js";
+import { WorkerHealth, runTick, startWatchdog, type Stage } from "./worker.js";
 
 const log = (message: string) => console.log(`${new Date().toISOString()} ${message}`);
 
@@ -68,6 +68,9 @@ if (!controller.signal.aborted) {
     { name: "retention", run: () => retention.tick() },
   ];
 
+  // A stuck stage never ends its tick, so staleness is watched from a timer of its own.
+  const stopWatchdog = startWatchdog({ health, staleAfterMs: config.workerStaleMs, log, exit: (code) => process.exit(code) });
+  controller.signal.addEventListener("abort", stopWatchdog, { once: true });
   while (!controller.signal.aborted) {
     // Another process may hold the lock the moment ours is gone: never act without it.
     if (!(await lock.verify())) {
@@ -78,6 +81,7 @@ if (!controller.signal.aborted) {
     await runTick(stages, health, log, () => lock.held);
     await pause();
   }
+  stopWatchdog();
 }
 
 log("stopping");
