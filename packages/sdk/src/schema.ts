@@ -11,7 +11,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Liveness check */
+        /**
+         * Health check, with the database and the worker
+         * @description Checks Postgres (503 when it does not answer within 2 seconds). On the copy that holds the worker lock, `worker.loops` says when each worker loop (payout sync, payroll sync, funding sync, webhook delivery) last finished a pass; on other copies `worker.leader` is false.
+         */
         get: operations["health"];
         put?: never;
         post?: never;
@@ -980,9 +983,32 @@ export interface components {
         StellarAccount: string;
         /** @constant */
         Settlement: "Live Stellar Testnet settlement · sandbox bank payout";
+        Health: {
+            ok: boolean;
+            /** @enum {string} */
+            database: "up" | "down";
+            worker: null | {
+                leader: boolean;
+                /** Format: date-time */
+                leader_since: string | null;
+                loops: {
+                    [key: string]: {
+                        passes: number;
+                        /** Format: date-time */
+                        last_started_at: string | null;
+                        /** Format: date-time */
+                        last_ok_at: string | null;
+                        /** Format: date-time */
+                        last_error_at: string | null;
+                        last_error: string | null;
+                    };
+                };
+            };
+            network?: components["schemas"]["Network"];
+        };
         Error: {
             /** @enum {string} */
-            code: "invalid_request" | "unauthorized" | "invalid_key" | "forbidden" | "not_found" | "quote_expired" | "identity_in_use" | "identity_conflict" | "quote_used" | "reference_used" | "account_not_found" | "invalid_amount" | "over_payment_limit" | "over_daily_limit" | "over_wallet_limit" | "payer_busy" | "too_many_keys" | "too_many_endpoints" | "burn_already_linked" | "invalid_claim" | "receipt_not_paid" | "receipt_not_committed" | "claim_not_provable" | "private_proofs_unavailable" | "rate_check_failed" | "rate_limited" | "upstream_error" | "bank_unavailable" | "anchor_unavailable" | "sign_in_unavailable" | "chain_unavailable" | "destination_changed" | "transaction_expired" | "transaction_mismatch" | "payee_not_ready" | "treasury_short" | "bank_account_unknown" | "internal";
+            code: "invalid_request" | "unauthorized" | "invalid_key" | "forbidden" | "not_found" | "quote_expired" | "identity_in_use" | "identity_conflict" | "quote_used" | "reference_used" | "account_not_found" | "invalid_amount" | "over_payment_limit" | "over_daily_limit" | "over_wallet_limit" | "payer_busy" | "too_many_keys" | "too_many_endpoints" | "burn_already_linked" | "invalid_claim" | "receipt_not_paid" | "receipt_not_committed" | "claim_not_provable" | "private_proofs_unavailable" | "rate_check_failed" | "rate_limited" | "upstream_error" | "bank_unavailable" | "anchor_unavailable" | "sign_in_unavailable" | "chain_unavailable" | "destination_changed" | "transaction_expired" | "transaction_mismatch" | "payee_not_ready" | "treasury_short" | "bank_account_unknown" | "x402_unavailable" | "internal";
             message: string;
             network?: components["schemas"]["Network"];
         };
@@ -1641,17 +1667,22 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The server is up. */
+            /** @description The server and its database are up. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        /** @constant */
-                        ok: true;
-                        network?: components["schemas"]["Network"];
-                    };
+                    "application/json": components["schemas"]["Health"];
+                };
+            };
+            /** @description The database does not answer. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Health"];
                 };
             };
         };

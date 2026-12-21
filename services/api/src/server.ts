@@ -18,6 +18,7 @@ import { registerX402Routes } from "./routes-x402.js";
 import { RateLimiter } from "./rate-limit.js";
 import { registerWebhookRoutes } from "./routes-webhooks.js";
 import type { WebhookService } from "./webhooks.js";
+import type { WorkerStatus } from "./worker.js";
 import type { X402Service } from "./x402.js";
 
 export interface ServerOptions {
@@ -49,6 +50,8 @@ export interface ServerOptions {
   readonly limiter?: RateLimiter;
   /** Trust X-Forwarded-For from a proxy in front (a hop count behind Railway and the like), so limits count real callers. */
   readonly trustProxy?: boolean | number | readonly string[];
+  /** The background worker's state, reported by /health. */
+  readonly worker?: WorkerStatus;
   readonly logger?: boolean;
 }
 
@@ -143,7 +146,45 @@ export function buildServer(o: ServerOptions): FastifyInstance {
   });
   app.setNotFoundHandler((_request, reply) => reply.status(404).send({ code: "not_found", message: "no such endpoint" }));
 
-  app.get("/health", () => ({ ok: true }));
+  // Liveness for the host: the database answers (503 when it does not), and on the copy that runs
+  // the worker, when each of its loops last finished a pass.
+  app.get("/health", async (_request, reply) => {
+    let dbUp = false;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([
+        o.db.query("select 1"),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error("database check timed out")), 2_000);
+        }),
+      ]);
+      dbUp = true;
+    } catch (error) {
+      app.log.warn({ err: error }, "health: database check failed");
+    } finally {
+      clearTimeout(timer);
+    }
+    const w = o.worker?.snapshot();
+    const worker = w
+      ? {
+          leader: w.leader,
+          leader_since: w.leaderSince?.toISOString() ?? null,
+          loops: Object.fromEntries(
+            Object.entries(w.loops).map(([name, l]) => [
+              name,
+              {
+                passes: l.passes,
+                last_started_at: l.lastStartedAt?.toISOString() ?? null,
+                last_ok_at: l.lastOkAt?.toISOString() ?? null,
+                last_error_at: l.lastErrorAt?.toISOString() ?? null,
+                last_error: l.lastError,
+              },
+            ]),
+          ),
+        }
+      : null;
+    return reply.status(dbUp ? 200 : 503).send({ ok: dbUp, database: dbUp ? "up" : "down", worker });
+  });
 
   app.get("/.well-known/stellar.toml", (_request, reply) =>
     reply

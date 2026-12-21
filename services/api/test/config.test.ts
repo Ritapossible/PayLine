@@ -27,6 +27,27 @@ describe("API config for a deployment", () => {
     expect(() => readConfig({ ...base(), PORT: "not-a-port" })).toThrow(ConfigError);
   });
 
+  it("on a host, requires API_BASE_URL and ANCHOR_URL instead of defaulting to localhost", () => {
+    const hosted = { ...base(), API_BASE_URL: "https://api.payline.test", ANCHOR_URL: "https://anchor.payline.test" };
+    for (const flag of [{ NODE_ENV: "production" }, { RAILWAY_ENVIRONMENT: "production" }]) {
+      expect(readConfig({ ...hosted, ...flag }).anchorUrl).toBe("https://anchor.payline.test");
+      expect(() => readConfig({ ...hosted, ...flag, API_BASE_URL: "" })).toThrow(/API_BASE_URL is not set/);
+      expect(() => readConfig({ ...hosted, ...flag, ANCHOR_URL: " " })).toThrow(/ANCHOR_URL is not set/);
+    }
+    // Locally the defaults still apply.
+    expect(readConfig(base())).toMatchObject({ baseUrl: "http://localhost:8788", anchorUrl: "http://localhost:8787" });
+  });
+
+  it("reads the database timeouts, with defaults", () => {
+    expect(readConfig(base())).toMatchObject({ dbConnectTimeoutMs: 10_000, dbStatementTimeoutMs: 30_000 });
+    expect(readConfig({ ...base(), DATABASE_STATEMENT_TIMEOUT_MS: "5000", DATABASE_CONNECT_TIMEOUT_MS: "2000" })).toMatchObject({
+      dbConnectTimeoutMs: 2_000,
+      dbStatementTimeoutMs: 5_000,
+    });
+    expect(() => readConfig({ ...base(), DATABASE_STATEMENT_TIMEOUT_MS: "0" })).toThrow(ConfigError);
+    expect(() => readConfig({ ...base(), DATABASE_CONNECT_TIMEOUT_MS: "soon" })).toThrow(ConfigError);
+  });
+
   it("refuses anything but testnet", () => {
     expect(() => readConfig({ ...base(), STELLAR_NETWORK: "public" })).toThrow(/testnet only/);
   });

@@ -65,19 +65,23 @@ paths:
     get:
       tags: [Service]
       operationId: health
-      summary: Liveness check
+      summary: Health check, with the database and the worker
+      description: >-
+        Checks Postgres (503 when it does not answer within 2 seconds). On the copy that holds the
+        worker lock, `worker.loops` says when each worker loop (payout sync, payroll sync, funding
+        sync, webhook delivery) last finished a pass; on other copies `worker.leader` is false.
       security: []
       responses:
         "200":
-          description: The server is up.
+          description: The server and its database are up.
           content:
             application/json:
-              schema:
-                type: object
-                required: [ok]
-                properties:
-                  ok: { type: boolean, const: true }
-                  network: { $ref: "#/components/schemas/Network" }
+              schema: { $ref: "#/components/schemas/Health" }
+        "503":
+          description: The database does not answer.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
 
   /.well-known/stellar.toml:
     get:
@@ -1446,6 +1450,33 @@ components:
       type: string
       const: Live Stellar Testnet settlement · sandbox bank payout
 
+    Health:
+      type: object
+      required: [ok, database, worker]
+      properties:
+        ok: { type: boolean }
+        database: { type: string, enum: [up, down] }
+        worker:
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [leader, leader_since, loops]
+              properties:
+                leader: { type: boolean }
+                leader_since: { type: [string, "null"], format: date-time }
+                loops:
+                  type: object
+                  additionalProperties:
+                    type: object
+                    required: [passes, last_started_at, last_ok_at, last_error_at, last_error]
+                    properties:
+                      passes: { type: integer }
+                      last_started_at: { type: [string, "null"], format: date-time }
+                      last_ok_at: { type: [string, "null"], format: date-time }
+                      last_error_at: { type: [string, "null"], format: date-time }
+                      last_error: { type: [string, "null"] }
+        network: { $ref: "#/components/schemas/Network" }
+
     Error:
       type: object
       required: [code, message]
@@ -1490,6 +1521,7 @@ components:
             - payee_not_ready
             - treasury_short
             - bank_account_unknown
+            - x402_unavailable
             - internal
         message: { type: string }
         network: { $ref: "#/components/schemas/Network" }

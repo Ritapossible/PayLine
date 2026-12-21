@@ -22,6 +22,7 @@ import { RpcRegistry } from "./registry.js";
 import { PrivyVerifier } from "./privy.js";
 import { buildServer } from "./server.js";
 import { WebhookService } from "./webhooks.js";
+import type { WorkerStatus } from "./worker.js";
 import { X402_NETWORK, X402Service } from "./x402.js";
 
 /** Single-use SEP-10 challenges, kept in `sep10_challenges`. Old rows are pruned as new ones arrive. */
@@ -61,8 +62,44 @@ export interface Runtime {
   http(logger: boolean): FastifyInstance;
 }
 
-export async function createRuntime(config: ApiConfig): Promise<Runtime> {
-  const db = createDb(config.databaseUrl);
+/**
+ * Runs `init` on first use and keeps its success. A failure is remembered for
+ * `retryAfterMs`, so a dependency that is down is not asked again on every
+ * request, and then tried again.
+ */
+export function lazyInit(init: () => Promise<void>, retryAfterMs: number, now: () => number = Date.now): () => Promise<void> {
+  let done = false;
+  let running: Promise<void> | null = null;
+  let failed: { at: number; error: unknown } | null = null;
+  return () => {
+    if (done) return Promise.resolve();
+    if (running) return running;
+    if (failed && now() - failed.at < retryAfterMs) return Promise.reject(failed.error);
+    running = init().then(
+      () => {
+        done = true;
+        failed = null;
+        running = null;
+      },
+      (error: unknown) => {
+        failed = { at: now(), error };
+        running = null;
+        throw error;
+      },
+    );
+    return running;
+  };
+}
+
+export interface RuntimeOptions {
+  /** The worker's state, reported by /health. */
+  readonly worker?: WorkerStatus;
+  readonly log?: (message: string) => void;
+}
+
+export async function createRuntime(config: ApiConfig, options: RuntimeOptions = {}): Promise<Runtime> {
+  const log = options.log ?? ((message: string) => console.log(`${new Date().toISOString()} ${message}`));
+  const db = createDb(config.databaseUrl, { connectTimeoutMs: config.dbConnectTimeoutMs, statementTimeoutMs: config.dbStatementTimeoutMs });
   const sep10 = new Sep10({
     claim: claimChallenge(db),
     horizon: new Horizon.Server(HORIZON_URL),
@@ -76,13 +113,13 @@ export async function createRuntime(config: ApiConfig): Promise<Runtime> {
   const privy = config.privyAppId ? new PrivyVerifier({ appId: config.privyAppId }) : undefined;
   const auth = new Authenticator(privy ? { db, sep10, privy } : { db, sep10 });
 
-  const found = await discoverAnchor(config.anchorUrl);
+  // The anchor's stellar.toml is read at the first call that needs it, not at start: the API
+  // starts and serves while the anchor is down, and anchor calls answer anchor_unavailable meanwhile.
   const anchor = new AnchorClient({
     baseUrl: config.anchorUrl,
     key: config.anchorClientKey,
     networkPassphrase: Networks.TESTNET,
-    anchorSigningKey: found.signingKey,
-    homeDomain: found.homeDomain,
+    discover: () => discoverAnchor(config.anchorUrl),
     usdcAsset: `stellar:USDC:${config.usdcIssuer}`,
   });
   const payouts = new PayoutService({ db, anchor, contractId: config.contractId });
@@ -92,13 +129,26 @@ export async function createRuntime(config: ApiConfig): Promise<Runtime> {
   // Proofs read the tree straight from the chain, since a cached path would point at an old root.
   const privateProofs = config.proofSecret ? { tree: chainReceipts, prover: new SnarkjsProver(), secretKey: config.proofSecret } : undefined;
 
+  // Likewise the x402 facilitator: x402 routes answer 503 x402_unavailable until it has been reached once.
   const resourceServer = new x402ResourceServer(new HTTPFacilitatorClient({ url: config.facilitatorUrl })).register(X402_NETWORK, new ExactStellarScheme());
-  await resourceServer.initialize();
-  if (!resourceServer.getSupportedKind(2, X402_NETWORK, "exact")) throw new Error(`the facilitator at ${config.facilitatorUrl} does not support exact payments on ${X402_NETWORK}`);
+  const facilitatorReady = lazyInit(async () => {
+    try {
+      await resourceServer.initialize();
+      if (!resourceServer.getSupportedKind(2, X402_NETWORK, "exact")) throw new Error(`it does not support exact payments on ${X402_NETWORK}`);
+    } catch (error) {
+      log(`x402 facilitator at ${config.facilitatorUrl} not ready: ${error instanceof Error ? error.message : String(error)}`);
+      throw error;
+    }
+  }, 10_000);
+  facilitatorReady().then(
+    () => log(`x402 facilitator at ${config.facilitatorUrl} ready`),
+    () => undefined,
+  );
   const x402 = new X402Service({
     db,
     payouts,
     server: resourceServer,
+    ready: facilitatorReady,
     usdcContract: new Asset("USDC", config.usdcIssuer).contractId(Networks.TESTNET),
     limits: { perPaymentKobo: config.agentCapPerPaymentKobo, perDayKobo: config.agentCapPerDayKobo },
     accountRefSecret: config.accountRefSecret,
@@ -112,7 +162,7 @@ export async function createRuntime(config: ApiConfig): Promise<Runtime> {
     receipts,
     anchor,
     referenceRate: cachedRate(() => fetchCbnUsdRate(), 10 * 60_000),
-    log: (message) => console.log(`${new Date().toISOString()} ${message}`),
+    log,
   });
 
   const passkeyWallets = config.passkey
@@ -123,7 +173,7 @@ export async function createRuntime(config: ApiConfig): Promise<Runtime> {
         registryContractId: config.contractId,
         usdcIssuer: config.usdcIssuer,
         allowedOrigin: passkeyOrigins(config.corsOrigins),
-        log: (message) => console.log(`${new Date().toISOString()} ${message}`),
+        log,
       })
     : undefined;
 
@@ -137,7 +187,7 @@ export async function createRuntime(config: ApiConfig): Promise<Runtime> {
         receiver: new RpcStellarReceiver({ rpcUrl: config.rpcUrl, relayer: config.cctp.relayer }),
         maxFeeUnits: config.cctp.maxFeeUnits,
         minFinality: config.cctp.minFinality,
-        log: (message) => console.log(`${new Date().toISOString()} ${message}`),
+        log,
       })
     : undefined;
 
@@ -164,6 +214,7 @@ export async function createRuntime(config: ApiConfig): Promise<Runtime> {
         reserves: { reader: chainReceipts, contractId: config.contractId },
         ...(funding ? { funding } : {}),
         ...(passkeyWallets ? { passkeyWallets } : {}),
+        ...(options.worker ? { worker: options.worker } : {}),
         logger,
       }),
   };

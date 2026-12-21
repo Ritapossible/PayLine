@@ -29,6 +29,31 @@ describe("AnchorClient", () => {
     expect(fake.calls.filter((x) => x === "POST /auth")).toHaveLength(1);
   });
 
+  it("reads the anchor's identity lazily, so it can start while the anchor is down, and tries again after a failure", async () => {
+    fake.reset();
+    let calls = 0;
+    let up = false;
+    const lazy = new AnchorClient({
+      baseUrl: ANCHOR_URL,
+      key: Keypair.random(),
+      networkPassphrase: Networks.TESTNET,
+      discover: () => {
+        calls++;
+        return up ? Promise.resolve({ signingKey: fake.signingKey.publicKey(), homeDomain: ANCHOR_HOME }) : Promise.reject(new Error("connection refused"));
+      },
+      usdcAsset: USDC_ASSET,
+      fetch: fake.fetch,
+    });
+    expect(calls).toBe(0);
+    const error = await lazy.createQuote({ amountKobo: 5_000_000n, bankCode: "058", accountNumber: "0123456789" }).catch((e: unknown) => e);
+    expect(error).toMatchObject({ code: "anchor_unavailable", status: 0 });
+    expect((error as AnchorError).transient).toBe(true);
+    up = true;
+    await expect(lazy.createQuote({ amountKobo: 5_000_000n, bankCode: "058", accountNumber: "0123456789" })).resolves.toMatchObject({ amountKobo: 5_000_000n });
+    await lazy.createQuote({ amountKobo: 5_000_000n, bankCode: "058", accountNumber: "0123456789" });
+    expect(calls).toBe(2);
+  });
+
   it("reports an unreachable anchor as transient", async () => {
     const down = client(fake.signingKey.publicKey(), () => Promise.reject(new TypeError("fetch failed")));
     const error = await down.getPayout("po_x").catch((e: unknown) => e);

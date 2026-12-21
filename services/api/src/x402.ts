@@ -62,6 +62,12 @@ export interface X402ServiceOptions {
   readonly accountRefSecret: string;
   /** Public URL of the endpoint, shown in the 402. */
   readonly resourceUrl: string;
+  /**
+   * Resolves once the resource server knows the facilitator (its supported
+   * kinds). Until then every call answers 503 x402_unavailable, so the API can
+   * start and serve everything else while the facilitator is unreachable.
+   */
+  readonly ready?: () => Promise<void>;
   readonly now?: () => Date;
 }
 
@@ -102,6 +108,13 @@ export class X402Service {
    * against the limits, settles once, and answers with the payout.
    */
   async handle(request: X402Request, paymentHeader: string | undefined): Promise<X402Outcome> {
+    if (this.#o.ready) {
+      try {
+        await this.#o.ready();
+      } catch {
+        throw new ApiError("x402_unavailable", "x402 payments are unavailable just now: the payment facilitator cannot be reached; try again shortly");
+      }
+    }
     if (!StrKey.isValidEd25519PublicKey(request.refundTo)) throw new ApiError("invalid_request", "refund_to must be a G... Stellar address (your agent's wallet)");
     const { limits } = this.#o;
     if (request.amountKobo > limits.perPaymentKobo) {
