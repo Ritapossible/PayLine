@@ -61,7 +61,7 @@ export async function healthReport(o: HealthOptions): Promise<HealthReport> {
     stages: Object.fromEntries(
       Object.entries(w.stages()).map(([name, s]) => [
         name,
-        { last_ok_at: s.lastOkAt?.toISOString() ?? null, last_error_at: s.lastErrorAt?.toISOString() ?? null, last_error: s.lastError, consecutive_errors: s.consecutiveErrors, last_ms: s.lastMs },
+        { last_ok_at: s.lastOkAt?.toISOString() ?? null, last_error_at: s.lastErrorAt?.toISOString() ?? null, last_error: s.lastError === null ? null : "failed", consecutive_errors: s.consecutiveErrors, last_ms: s.lastMs },
       ]),
     ),
   });
