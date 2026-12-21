@@ -178,6 +178,12 @@ describe.skipIf(!url)("keyless routes for agents", () => {
 
     const anchorId = [...h.anchor.payouts.keys()][0] ?? "";
     h.anchor.move(anchorId, { status: "paid", deposit_tx: "d".repeat(64), receipt_tx: "e".repeat(64), bank_reference: "API-TRANSFER-1" });
+    // Polling by id reads the anchor at most every few seconds per payout, so it cannot flood the anchor.
+    const reads = () => h.anchor.calls.filter((c) => c.startsWith("GET /payouts/")).length;
+    const readsBefore = reads();
+    for (let i = 0; i < 5; i++) expect((await h.app.inject({ method: "GET", url: `/v1/x402/payouts/${id}` })).json()).toMatchObject({ status: "awaiting_funds" });
+    expect(reads()).toBe(readsBefore);
+    await h.db.query("update payouts set synced_at = now() - interval '1 minute' where id = $1", [id]);
     const after = await h.app.inject({ method: "GET", url: `/v1/x402/payouts/${id}/receipt` });
     expect(after.json()).toMatchObject({
       status: "paid",

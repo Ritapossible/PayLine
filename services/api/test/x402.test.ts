@@ -245,6 +245,29 @@ describe.skipIf(!url)("x402 payouts for agents", () => {
       expect(over.json()).toMatchObject({ code: "over_daily_limit", message: "this bank account has reached the agent limit of ₦100000.00 per 24 hours on testnet" });
     });
 
+    it("counts the verified paying wallet, not refund_to, so naming someone else's wallet uses up nothing of theirs", async () => {
+      // An attacker pays from its own wallet up to its cap, naming the victim's wallet as refund_to.
+      const victim = Keypair.random().publicKey();
+      const attacker = Keypair.random().publicKey();
+      agent = victim;
+      expect((await pay({ amount_ngn: "50000", reference: "x1" }, attacker)).statusCode).toBe(200);
+      expect((await pay({ amount_ngn: "50000", reference: "x2", account_number: "0123456780" }, attacker)).statusCode).toBe(200);
+      // The victim, paying from its own wallet with its own refund_to, still has its whole allowance.
+      expect((await pay({ amount_ngn: "50000", reference: "v1", account_number: "0123456781" }, victim)).statusCode).toBe(200);
+    });
+
+    it("leaves an unpaid 402 alone until its deadline, and follows it once a payment arms it", async () => {
+      const r = await required(body({ reference: "slow-1" }));
+      const row = async () =>
+        (await h.db.query<{ next_sync_at: Date; funds_deadline: Date }>("select next_sync_at, funds_deadline from payouts where id = $1", [r.payout.id])).rows[0];
+      const unpaid = await row();
+      expect(unpaid?.next_sync_at.getTime()).toBeGreaterThan(unpaid?.funds_deadline.getTime() ?? Infinity);
+      expect(await h.payouts.syncDue()).toBe(0);
+      expect((await call(body({ reference: "slow-1" }), sign(r.accepts[0] as PaymentRequirements, Keypair.random().publicKey()))).statusCode).toBe(200);
+      expect((await row())?.next_sync_at.getTime()).toBeLessThanOrEqual(Date.now());
+      expect(await h.payouts.syncDue()).toBe(1);
+    });
+
     it("holds the cap when payments race", async () => {
       // Three wallets pay the same bank account at once: the account's daily cap admits two.
       const prepared = [];

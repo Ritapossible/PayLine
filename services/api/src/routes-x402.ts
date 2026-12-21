@@ -9,6 +9,9 @@ import type { ReceiptReader } from "./chain-receipts.js";
 import { receiptWithProof } from "./receipts.js";
 import type { X402Service } from "./x402.js";
 
+/** How stale the public x402 read may be before it asks the anchor again. */
+export const PUBLIC_READ_MAX_AGE_MS = 5_000;
+
 export interface X402RoutesOptions {
   readonly x402: X402Service;
   readonly payouts: PayoutService;
@@ -78,7 +81,8 @@ export function registerX402Routes(app: FastifyInstance, o: X402RoutesOptions): 
     await o.limiter.hitIp("read", ip);
     const stored = await o.payouts.stored(id);
     if (!stored?.createdByAgent) throw new ApiError("not_found", "no such payout");
-    return o.payouts.getPayout(stored.organizationId, stored.id);
+    // Read from the anchor at most every few seconds per payout, however often agents poll; the worker keeps it current too.
+    return o.payouts.getPayout(stored.organizationId, stored.id, { maxAgeMs: PUBLIC_READ_MAX_AGE_MS });
   };
 
   app.get<{ Params: { id: string } }>("/v1/x402/payouts/:id", async (request) => payoutBody(await agentPayout(request.params.id, request.ip), o.contractId));

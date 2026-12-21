@@ -1286,7 +1286,7 @@ paths:
         transfer and repeat the same request with `PAYMENT-SIGNATURE`
         (`X-PAYMENT` for v1 clients): `200` once settled, `202` while a
         settlement is in flight. Limits (per payout and per 24 hours, for the
-        paying wallet, the refund wallet and the bank account) are enforced in
+        verified paying wallet and the bank account) are enforced in
         code. 30 creations a minute per caller.
       security: []
       parameters:

@@ -33,7 +33,7 @@ const DAY_MS = 24 * 60 * 60_000;
 export interface AgentLimits {
   /** Largest single payout, in kobo. */
   readonly perPaymentKobo: bigint;
-  /** Most per rolling 24 hours, in kobo, for each paying wallet, each refund wallet and each bank account. */
+  /** Most per rolling 24 hours, in kobo, for each paying wallet and each bank account. */
   readonly perDayKobo: bigint;
 }
 
@@ -137,8 +137,9 @@ export class X402Service {
         throw new ApiError("quote_expired", "this payout's quote has expired; use a new reference");
       }
     } else {
-      // Checked before any quote exists, so an agent over its limit costs nothing. The payer is checked again once known.
-      await this.#checkDaily(request.amountKobo, { agent: request.refundTo, accountRef });
+      // Checked before any quote exists, so a bank account over its limit costs nothing. The paying wallet is
+      // checked once a payment names it: refund_to is chosen by the caller, so it is no identity to count against.
+      await this.#checkDaily(request.amountKobo, { accountRef });
       quote = await this.#o.payouts.createQuote(organizationId, {
         amountKobo: request.amountKobo,
         bankCode: request.bankCode,
@@ -233,32 +234,38 @@ export class X402Service {
       throw new ApiError("quote_expired", "this payout's quote has expired; use a new reference");
     }
     return withTransaction(this.#o.db, async (client) => {
-      const keys = [`x402:payer:${payer}`, `x402:agent:${request.refundTo}`, `x402:account:${accountRef.toString("hex")}`].sort();
+      const keys = [`x402:payer:${payer}`, `x402:account:${accountRef.toString("hex")}`].sort();
       for (const key of keys) await client.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [key]);
-      await this.#checkDaily(request.amountKobo, { payer, agent: request.refundTo, accountRef }, client);
+      await this.#checkDaily(request.amountKobo, { payer, accountRef }, client);
+      // Armed: the worker follows it at the usual pace from now on.
       const marked = await client.query(
-        "update payouts set x402_state = 'settling', x402_payer = $2, x402_at = now() where id = $1 and x402_state is null",
+        "update payouts set x402_state = 'settling', x402_payer = $2, x402_at = now(), next_sync_at = now() where id = $1 and x402_state is null",
         [payout.id, payer],
       );
       return marked.rowCount === 1;
     });
   }
 
-  async #checkDaily(amountKobo: bigint, who: { payer?: string; agent: string; accountRef: Buffer }, q: Pick<Db, "query"> = this.#o.db): Promise<void> {
+  /**
+   * The 24-hour totals for the paying wallet (verified by the facilitator, so
+   * it is the agent's real identity) and the bank account. The refund wallet
+   * is not counted: any caller can name any wallet there, so counting it would
+   * let one agent use up another's allowance.
+   */
+  async #checkDaily(amountKobo: bigint, who: { payer?: string; accountRef: Buffer }, q: Pick<Db, "query"> = this.#o.db): Promise<void> {
     const since = new Date(this.#now().getTime() - DAY_MS);
-    const { rows } = await q.query<{ payer: string; agent: string; account: string }>(
+    const { rows } = await q.query<{ payer: string; account: string }>(
       `select
          coalesce(sum(p.amount_kobo) filter (where p.x402_payer = $2), 0)::text as payer,
-         coalesce(sum(p.amount_kobo) filter (where p.created_by_agent = $3), 0)::text as agent,
-         coalesce(sum(p.amount_kobo) filter (where q.account_ref = $4), 0)::text as account
+         coalesce(sum(p.amount_kobo) filter (where q.account_ref = $3), 0)::text as account
        from payouts p join quotes q on q.id = p.quote_id
        where p.x402_state is not null and p.x402_at > $1`,
-      [since, who.payer ?? null, who.agent, who.accountRef],
+      [since, who.payer ?? null, who.accountRef],
     );
     const used = rows[0];
     const cap = this.#o.limits.perDayKobo;
     const over = (spent: string | undefined) => BigInt(spent ?? "0") + amountKobo > cap;
-    if (over(used?.payer) || over(used?.agent)) {
+    if (over(used?.payer)) {
       throw new ApiError("over_daily_limit", `this wallet has reached the agent limit of ${naira(cap)} per 24 hours on testnet`);
     }
     if (over(used?.account)) throw new ApiError("over_daily_limit", `this bank account has reached the agent limit of ${naira(cap)} per 24 hours on testnet`);

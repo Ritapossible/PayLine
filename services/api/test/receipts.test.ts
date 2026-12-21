@@ -250,6 +250,8 @@ describe.skipIf(!url)("receipts with on-chain proof", () => {
       refundTx: null,
       ledger: 901,
     });
+    // The public read asks the anchor at most every few seconds per payout: let that time pass.
+    await h.db.query("update payouts set synced_at = now() - interval '1 minute' where id = $1", [payout.id]);
     const r = await h.app.inject({ method: "GET", url: `/v1/x402/payouts/${payout.id}/receipt` });
     expect(r.json<ReceiptBody>()).toMatchObject({ status: "paid", on_chain: { state: "verified", mismatches: [] } });
   });

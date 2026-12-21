@@ -40,10 +40,13 @@ const CSV_COLUMNS = [
   "receipt_tx", "refund_tx", "bank_reference", "network",
 ] as const;
 
-/** One CSV field: quoted when needed, and never read as a formula by a spreadsheet. */
+/**
+ * One CSV field: quoted when needed, and text is never read as a formula by a
+ * spreadsheet. Numbers are written as they are: a negative gap must stay a number.
+ */
 export function csvField(value: string | number | null): string {
   let text = value === null ? "" : String(value);
-  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  if (typeof value === "string" && /^[=+\-@\t\r]/.test(text)) text = `'${text}`;
   return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 

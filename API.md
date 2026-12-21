@@ -196,7 +196,7 @@ Dashboard calls send `Authorization: Bearer <Privy access token or Stellar sign-
 
 - `POST /v1/payouts` requires `reference`; the same key and reference always returns the same payout. Other POSTs accept an `Idempotency-Key` header.
 - Errors are `{ "code": "...", "message": "..." }` with these codes: `invalid_request` (400), `unauthorized` (401), `invalid_key` (401), `forbidden` (403), `not_found` (404), `quote_expired` (410), `reference_used` (409), `quote_used` (409), `identity_in_use` (409), `identity_conflict` (409), `account_not_found` (422), `invalid_amount` (422, below the minimum or above the maximum; the message says which), `too_many_keys` (422), `too_many_endpoints` (422, at most 10 active webhook endpoints), `over_payment_limit` (422), `over_daily_limit` (422), `payer_busy` (409, x402: this wallet has another payment settling), `over_wallet_limit` (422, a passkey wallet's daily spending limit), `rate_limited` (429), `upstream_error` (502), `bank_unavailable` (503), `anchor_unavailable` (503), `sign_in_unavailable` (503), `x402_unavailable` (503, the x402 facilitator cannot be reached yet; everything else still works).
-- Testnet limits: ₦50,000 a payout and ₦100,000 per rolling 24 hours for x402 (each for the paying wallet, the refund wallet and the bank account); per-key daily limits for API keys, set by the owner.
+- Testnet limits: ₦50,000 a payout and ₦100,000 per rolling 24 hours for x402 (each for the paying wallet, as the facilitator verified it, and the bank account); per-key daily limits for API keys, set by the owner.
 
 ## Webhooks
 
@@ -225,7 +225,9 @@ Any 2xx within 10 seconds acknowledges. Anything else is retried with exponentia
 
 Repeating the request returns the same payout and never settles twice (`202` while a settlement is in flight). A facilitator that does not answer leaves `x402.state: unknown`; the payment still counts toward the limits and the anchor's watcher decides.
 
-Limits are plain code, never a prompt: the per-payout cap and the refund wallet's and bank account's 24-hour totals before any quote exists; the paying wallet's, refund wallet's and bank account's totals again, under locks, before settling. A wallet settles one payment at a time (`payer_busy` otherwise; retry when it settles).
+Limits are plain code, never a prompt: the per-payout cap and the bank account's 24-hour total before any quote exists; the paying wallet's and bank account's totals again, under locks, before settling. The paying wallet is the one the facilitator verified, not `refund_to`, which any caller can set to any wallet. A wallet settles one payment at a time (`payer_busy` otherwise; retry when it settles).
+
+An unpaid 402 is cheap: its payout is read from the anchor once, after its deadline, unless a payment arms it first. `GET /v1/x402/payouts/{id}` asks the anchor at most every 5 seconds per payout; between those reads it answers from the last state stored.
 
 ## MCP server
 
