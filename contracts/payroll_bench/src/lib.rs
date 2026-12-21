@@ -1,9 +1,17 @@
-//! Benchmark contract for sizing `run_payroll`.
+//! Benchmark contract for sizing `run_payroll`. **Benchmark only: never
+//! deploy it beyond testnet, and never authorize it from a real treasury.**
 //!
-//! It does the same storage and token work per payee as the real payroll
-//! call: one USDC transfer to the payee's wallet and one receipt write, plus a
+//! It does similar storage and token work per payee as the real payroll call:
+//! one USDC transfer to the payee's wallet and one receipt write, plus a
 //! single aggregated transfer of all naira legs to the anchor. It holds no
 //! funds and has no admin; it exists only to measure resource use on testnet.
+//!
+//! It has none of the registry's protections: whoever calls `run` chooses the
+//! token, the wallets and the amounts, and the USDC moves out of any
+//! `treasury` that authorizes the call. It also does less than the real call
+//! (no payee or destination reads, no oracle, a smaller receipt, no fee leg),
+//! so its numbers are not the registry's: the real 50-leg budget is
+//! measured in `payline_registry/src/test_budget.rs`.
 #![no_std]
 
 use soroban_sdk::{
