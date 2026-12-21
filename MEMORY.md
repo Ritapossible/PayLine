@@ -85,6 +85,8 @@ Full Orbit asks for something built with what Stellar shipped in 2026: post-quan
 - Receipts are **append-only**. Nobody can edit or delete them, including us.
 - Trust note for the README: the contract records the reference rate Payline supplies; anyone can re-fetch the CBN page for that date and compare the hash. Since 21 Dec the contract also checks the CBN rate and every executed rate against an on-chain SEP-40 oracle rate (5% bands, docs/ORACLE.md); the naira feed is Payline-published from CoinGecko on testnet, and an independent naira oracle is future work.
 
+- Bank proof (21 Dec): Reclaim zk-fetch in Builder mode (`RECLAIM_ORG_SECRET`, anchor only), attestor path (`useTee: false`; the TEE path fails behind a TLS-intercepting proxy). The attestor signs only 2xx answers, so refusals are not proved. Nomba has no idempotency, so the proved call is the transfer: one attempt, never resent. `payline_bank_proof` is immutable and bound to one registry; a new registry or attestor key means a new deploy (docs/BANK_PROOF.md).
+
 ### Naira rails (testnet)
 - **Our own sandbox anchor** (`services/anchor`): SEP-10 login, SEP-38 quotes (`GET /prices`, `POST /quote`, `GET /quote/:id`), a payout watcher. Built to the Stellar spec so a licensed anchor can replace it.
 - **Bank payout (decided 15 Dec): Nomba's sandbox** (`sandbox.nomba.com`), behind the `BankRail` interface in `packages/bank-rail`. Its public sandbox needs no account, key or KYC: bank list (633 banks), name lookup and transfers all work, and every transfer gets Nomba's own transaction id. Proof is saved under `bankRail` in `deploy/testnet.json` by `pnpm smoke:bank`. No real money moves.

@@ -223,7 +223,7 @@ describe.skipIf(!url)("payroll at the anchor", () => {
   });
 
   it("pays the bank only after a matching receipt, then marks the receipt paid", async () => {
-    const { quote, leg } = await quotedLeg();
+    const { quote } = await quotedLeg();
     const chain = new FakeChain();
     const s = settler(chain);
     await s.tick();
@@ -233,8 +233,8 @@ describe.skipIf(!url)("payroll at the anchor", () => {
     chain.receipts.set("42:1", receiptFor(quote.id));
     await s.tick();
     const [paid] = await legsOfRun(db, API, 42n);
-    expect(paid).toMatchObject({ status: "paid", usdcWallet: wallet, bankReference: "tr-1", receiptLedger: 1000 });
-    expect(rail.sent[0]).toMatchObject({ reference: leg.id, amountKobo: 9_681_429n, accountNumber: "0123456789", accountName: "ADA OKAFOR" });
+    expect(paid).toMatchObject({ status: "paid", usdcWallet: wallet, bankReference: "tr-1", receiptLedger: 1000, transferRef: "pl-pr-42-1" });
+    expect(rail.sent[0]).toMatchObject({ reference: "pl-pr-42-1", proofSource: { kind: "payroll", runId: 42n, payeeId: 1 }, amountKobo: 9_681_429n, accountNumber: "0123456789", accountName: "ADA OKAFOR" });
     expect(chain.ops.map((o) => o.call)).toEqual(["registry.mark_bank_paid"]);
   });
 

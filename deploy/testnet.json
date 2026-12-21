@@ -79,30 +79,38 @@
     }
   },
   "anchor": {
-    "checkedAt": "2026-12-21T11:01:27.447Z",
+    "checkedAt": "2026-12-21T12:12:22.375Z",
     "account": "GDF6AAMXSE2SQTUMVHO7BWFPLXVEHTUJDNX6C3HE3LO5Y7UJ2YMBAS6U",
     "bankRail": "nomba public sandbox",
     "paid": {
-      "payout": "po_01MAC45QX6C19KR2XSVDH45K01",
+      "payout": "po_01MAC879PD4HETVR0P82N0ZMQ5",
       "amountNgn": "1500.00",
       "totalUsdc": "1.0903975",
-      "depositAddress": "MDF6AAMXSE2SQTUMVHO7BWFPLXVEHTUJDNX6C3HE3LO5Y7UJ2YMBAAAAAAAAAAAD7VWQM",
-      "depositTx": "3ca64ab9e72a9a8223ff511c4f135dfeb2838bb63478f1b1ba4ff9904495a22f",
-      "recordTx": "79a7b9bd71bcbb0eab206ab497a47f50d66e1e38e741cb64eb2f524f54158ee3",
-      "nombaId": "API-TRANSFER-613BB-96777c02-c8e6-4515-a7e7-20e5cbdd4430",
+      "depositAddress": "MDF6AAMXSE2SQTUMVHO7BWFPLXVEHTUJDNX6C3HE3LO5Y7UJ2YMBAAAAAAAAAAAD5VOBI",
+      "depositTx": "7a1e88a098515ac3ea0786cc21db85eff163483653790f16031ddd28f8e9b73e",
+      "recordTx": "102458cab4d5256032a9e1c02ff054f7216701a59b303db8e72991e58d754df9",
+      "nombaId": "API-TRANSFER-613BB-241aa7b8-cd00-426c-b15d-22dbda7237c3",
       "bankStatus": "PENDING_BILLING",
-      "gapBps": 100
+      "gapBps": 100,
+      "transferRef": "pl-po-1005",
+      "bankProof": {
+        "tx": "215fcd6d403d030da52f40631cf2e50b585dc30faab5f532b2287a90ab08853e",
+        "claimId": "8634495cee1368f1b720e099561b440f3a9d350f12f3503f31cdc695f9923067",
+        "transferId": "API-TRANSFER-613BB-241aa7b8-cd00-426c-b15d-22dbda7237c3",
+        "status": "PENDING_BILLING",
+        "attestor": "0x244897572368eadf65bfbc5aec98d8e5443a9072"
+      }
     },
     "bankRefused": {
-      "payout": "po_01MAC460WYA5K60A7JAHYHKR2G",
-      "depositTx": "fa750572a64ae4b91d4ea6c7de552aff83d0c113da9568a24fc536a48a43a597",
-      "refundTx": "6dd91fbca6667ab4159aabb74b3707e7be7ffbcffa3ba5fb18a6197b702b6ebb",
+      "payout": "po_01MAC87W1ACZ7619WJFX52SSDG",
+      "depositTx": "045721b984878edda9db44ab008f496eef00767470cc171b527cf06905c57ef0",
+      "refundTx": "d95bf63ea99ab4cb3b94d47a6dd9590c071b4208c0d8bcea1d7828402d377867",
       "receipt": "Refunded"
     },
     "wrongAmount": {
-      "payout": "po_01MAC46MABPXNK4GRTEFB0TH7Y",
-      "depositTx": "1927284bf756bcb69a60cf126777eb06d633631644c1b9ca0afe3a6043f9511c",
-      "refundTx": "fb73462596d5bcd773fc688f181ffaccdf83d69e198041218ad1f2130e7c759a"
+      "payout": "po_01MAC88F9YJV4EJZ03EM5DPZZ2",
+      "depositTx": "3d25df07f8eaf77a5d8ed260ee9522c591c1a386b641a0ffaa5d714a46db5053",
+      "refundTx": "00da759815a2604566c7fcd7bd25484bd31129e66465039d76f1a4f5366e361a"
     }
   },
   "api": {
@@ -213,5 +221,16 @@
     "decimals": 14,
     "resolution": 600,
     "source": "CoinGecko usd-coin in NGN and USD"
+  },
+  "bankProof": {
+    "contractId": "CCRCOL2E2XGRGFDRSD6UK7FMIZ3EIPCPFTMYKF6HTERY65IAWSQ5WLJN",
+    "wasmHash": "47269527d87260a60f9c5514d0bd45246798103ad5c443444da1296a22ba2c79",
+    "deployTx": "5cd28454c15f94f5d3af9cbe5ca37b1541ecbf96523f95f6d3a391676f91ce56",
+    "deployedAt": "2026-12-21T12:10:38.340Z",
+    "registry": "CA6XG37G3RV6QJ64WYXHUSII752MTRTDM2OR4T3FEH5ABZTXULM6LLKL",
+    "attestors": [
+      "0x244897572368eadf65bfbc5aec98d8e5443a9072"
+    ],
+    "endpoint": "https://sandbox.nomba.com/v2/transfers/bank"
   }
 }

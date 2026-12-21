@@ -17,6 +17,7 @@
     "@payline/shared": "workspace:*",
     "@payline/stellar": "workspace:*",
     "@payline/zk": "workspace:*",
+    "@reclaimprotocol/zk-fetch": "2.2.0",
     "@stellar/stellar-sdk": "^17.5.0",
     "fastify": "5.12.9",
     "jose": "6.3.1",

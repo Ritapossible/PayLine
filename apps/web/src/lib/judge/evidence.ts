@@ -167,6 +167,21 @@ export const ATTACKS: readonly Attack[] = [
   },
 ];
 
+/**
+ * The zkTLS bank proof from the anchor's live run (docs/BANK_PROOF.md):
+ * Payout(1005)'s Nomba transfer, sent through Reclaim's attestor and checked
+ * on chain by payline_bank_proof.
+ */
+export const BANK_PROOF = {
+  contractId: "CCRCOL2E2XGRGFDRSD6UK7FMIZ3EIPCPFTMYKF6HTERY65IAWSQ5WLJN",
+  deployTx: "5cd28454c15f94f5d3af9cbe5ca37b1541ecbf96523f95f6d3a391676f91ce56",
+  payoutId: 1005n,
+  transferRef: "pl-po-1005",
+  recordTx: "102458cab4d5256032a9e1c02ff054f7216701a59b303db8e72991e58d754df9",
+  proveTx: "215fcd6d403d030da52f40631cf2e50b585dc30faab5f532b2287a90ab08853e",
+  attestor: "0x244897572368eadf65bfbc5aec98d8e5443a9072",
+} as const;
+
 /** The proof and claim from the private-receipt run, for the live verify_receipt_proof check. */
 export const PRIVATE_RECEIPT = {
   contractId: REGISTRY.contractId,

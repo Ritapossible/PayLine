@@ -1,5 +1,5 @@
 import { Asset, Horizon, Networks, rpc, scValToNative } from "@stellar/stellar-sdk";
-import { NombaRail, type BankRail } from "@payline/bank-rail";
+import { NOMBA_TRANSFER_ENDPOINT, NombaRail, ProvingRail, type BankRail } from "@payline/bank-rail";
 import { fetchCbnUsdRate, type ReferenceRate } from "@payline/shared";
 import { HORIZON_URL, RPC_URL } from "@payline/stellar";
 import { Chain } from "./chain.js";
@@ -16,6 +16,8 @@ import { SepTransactions } from "./sep/transactions.js";
 import type { FastifyInstance } from "fastify";
 import { OracleCheck } from "./oracle-check.js";
 import { RatePublisher } from "./rate-publisher.js";
+import { BankProofSubmitter } from "./bank-proofs.js";
+import { reclaimProver } from "./reclaim-prover.js";
 
 export interface Runtime {
   readonly db: Db;
@@ -31,6 +33,8 @@ export interface Runtime {
   readonly referenceRate: () => Promise<ReferenceRate>;
   /** Publishes the naira's market price to Payline's feed, when RATE_FEED_* are set. */
   readonly ratePublisher: RatePublisher | null;
+  /** Puts zkTLS bank proofs on chain, when RECLAIM_ORG_SECRET and BANK_PROOF_CONTRACT_ID are set. */
+  readonly bankProofs: BankProofSubmitter | null;
   /** Builds the HTTP server (SEP-10, SEP-38, payouts). Not listening until the caller says so. */
   readonly http: (logger?: boolean) => FastifyInstance;
 }
@@ -74,7 +78,10 @@ export async function createRuntime(config: AnchorConfig, log: (message: string)
   }
   if (mismatch.length || !guard) throw new Error(`refusing to start: ${mismatch.join("; ")}`);
 
-  const rail = new NombaRail(config.nomba ? { credentials: config.nomba } : {});
+  const nomba = new NombaRail(config.nomba ? { credentials: config.nomba } : {});
+  // With a Reclaim org token, transfers go through the zkTLS attestor and come back with a signed proof.
+  const rail: BankRail = config.bankProof ? new ProvingRail(nomba, reclaimProver({ orgToken: config.bankProof.reclaimOrgToken }), log) : nomba;
+  if (config.bankProof) await checkBankProofContract(chain, config, log);
   // Sandbox only: applies only while the rail cannot check status (no Nomba account). See sandbox.ts.
   const assumeMs = config.sandboxAssumePaidAfterSeconds * 1000;
   const sandboxAssume = assumeMs > 0 && !rail.canQueryStatus ? { sandboxAssumePaidAfterMs: assumeMs } : {};
@@ -174,8 +181,22 @@ export async function createRuntime(config: AnchorConfig, log: (message: string)
     payroll,
     referenceRate: rates,
     ratePublisher: config.rateFeed ? new RatePublisher({ ...config.rateFeed, log }) : null,
+    bankProofs: config.bankProof
+      ? new BankProofSubmitter({ db, chain, contractId: config.bankProof.contractId, submitter: config.settler, log })
+      : null,
     http,
   };
+}
+
+/** The proof contract must check receipts in the same registry the anchor writes them to. */
+async function checkBankProofContract(chain: Chain, config: AnchorConfig, log: (message: string) => void): Promise<void> {
+  if (!config.bankProof) return;
+  const raw = await chain.read(config.settler.publicKey(), config.bankProof.contractId, "config", []);
+  if (!raw) throw new Error("payline_bank_proof returned no config");
+  const proof = scValToNative(raw) as { registry: string; endpoint: string };
+  if (proof.registry !== config.contractId) throw new Error("refusing to start: BANK_PROOF_CONTRACT_ID reads receipts from another registry");
+  if (proof.endpoint !== NOMBA_TRANSFER_ENDPOINT) throw new Error(`refusing to start: BANK_PROOF_CONTRACT_ID proves ${proof.endpoint}, not ${NOMBA_TRANSFER_ENDPOINT}`);
+  log(`bank transfers are proved with zkTLS (payline_bank_proof ${config.bankProof.contractId})`);
 }
 
 /** Caches the CBN rate; concurrent callers share one fetch, and a failed fetch is not cached. */

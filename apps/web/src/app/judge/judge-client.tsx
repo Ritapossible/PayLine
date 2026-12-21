@@ -5,10 +5,11 @@ import { ArrowUpRight, Check, CircleAlert, Loader2, Play, ShieldCheck, Terminal 
 import { MarketingNav } from "@/components/marketing/nav";
 import { Section, SectionIntro, SiteFooter } from "@/components/marketing/blocks";
 import { Badge, Button, Card, CopyButton, Eyebrow, Mono, Notice, cx } from "@/components/ui";
-import { ATTACKS, contractUrl, FLOWS, REGISTRY, txUrl, type Attack, type EvidenceLink } from "@/lib/judge/evidence";
+import { ATTACKS, BANK_PROOF, contractUrl, FLOWS, REGISTRY, txUrl, type Attack, type EvidenceLink } from "@/lib/judge/evidence";
 import { TAMPER_TEXT, TAMPERS, type Tamper, type ZkCheckResult } from "@/lib/judge/zk-check";
 import type { AgentCapResult } from "@/lib/judge/agent-cap";
 import type { ReservesResult } from "@/lib/judge/reserves";
+import type { BankProofResult } from "@/lib/judge/bank-proof";
 import { SETTLEMENT_LABEL } from "@/lib/types";
 import { LiveDemo } from "../demo/live-demo";
 
@@ -51,6 +52,17 @@ async function runReserves(): Promise<Check<ReservesResult>> {
   try {
     const res = await fetch("/api/judge/reserves", { cache: "no-store" });
     const body = await getJson<ReservesResult>(res);
+    if (!res.ok) return { state: "failed", message: body.error?.message ?? `The check answered ${res.status}.` };
+    return { state: "done", result: body };
+  } catch {
+    return { state: "failed", message: "Couldn't reach the check. Is the network up?" };
+  }
+}
+
+async function runBankProof(): Promise<Check<BankProofResult>> {
+  try {
+    const res = await fetch("/api/judge/bank-proof", { cache: "no-store" });
+    const body = await getJson<BankProofResult>(res);
     if (!res.ok) return { state: "failed", message: body.error?.message ?? `The check answered ${res.status}.` };
     return { state: "done", result: body };
   } catch {
@@ -183,6 +195,53 @@ function ReservesPanel({ check, onRun }: { check: Check<ReservesResult>; onRun: 
   );
 }
 
+function BankProofPanel({ check, onRun }: { check: Check<BankProofResult>; onRun: () => void }) {
+  const r = check.state === "done" ? check.result : null;
+  return (
+    <Card className="p-6 lg:p-8">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <Mark ok={r ? r.amountsMatch : check.state === "failed" ? false : null} running={check.state === "running"} />
+          <p className="font-medium">
+            {r
+              ? r.amountsMatch
+                ? `Nomba accepted ₦${r.provedNgn} for ${r.payout}, proved with zkTLS and checked on chain`
+                : "The proved amount differs from the receipt"
+              : "Did the bank really accept the transfer the receipt paid for?"}
+          </p>
+        </div>
+        <Button variant="secondary" size="sm" onClick={onRun} busy={check.state === "running"} disabled={check.state === "running"}>
+          <Play className="size-3.5" aria-hidden /> Read it now
+        </Button>
+      </div>
+      {check.state === "failed" && <p className="mt-3 text-sm text-bad">{check.message}</p>}
+      <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Figure label="Nomba answered" value={r ? `${r.code} ${r.description}` : "…"} note={r ? `status ${r.status}` : undefined} />
+        <Figure label="Proved amount" value={r ? `₦${r.provedNgn}` : "…"} note={r ? `receipt says ₦${r.receiptNgn}` : undefined} />
+        <Figure label="Signed by" value={r ? `${r.attestor.slice(0, 10)}…` : "…"} note={r ? `Reclaim attestor, seen ${shortTime(r.observedAt)}` : undefined} />
+        <Figure label="Read at ledger" value={r ? r.latestLedger.toLocaleString("en") : "…"} note={r ? `proved at ledger ${r.provedAtLedger.toLocaleString("en")}` : undefined} />
+      </div>
+      {r && (
+        <p className="mt-4 flex min-w-0 items-center gap-1 text-sm text-muted">
+          Transfer <Mono className="truncate text-xs">{r.transferId}</Mono>
+          <CopyButton value={r.transferId} label="Copy the Nomba transfer id" />
+        </p>
+      )}
+      <p className="mt-5 text-sm text-muted">
+        The anchor sends the Nomba transfer through Reclaim&apos;s zkTLS attestor, which sees the encrypted session and signs what Nomba answered. payline_bank_proof rebuilds the request from the on-chain receipt (the reference <Mono>{BANK_PROOF.transferRef}</Mono> and the naira amount), checks the attestor&apos;s signature, and only then stores the proof. The account number stays out of the claim. This proves the sandbox bank accepted the transfer, not that it settled; the Nomba sandbox never reports a final status.
+      </p>
+      <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-sm">
+        <a href={txUrl(BANK_PROOF.proveTx)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 underline-offset-4 hover:underline">
+          prove_transfer transaction <ArrowUpRight className="size-3.5" aria-hidden />
+        </a>
+        <a href={contractUrl(BANK_PROOF.contractId)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 underline-offset-4 hover:underline">
+          payline_bank_proof <Mono>{BANK_PROOF.contractId.slice(0, 8)}…</Mono> <ArrowUpRight className="size-3.5" aria-hidden />
+        </a>
+      </div>
+    </Card>
+  );
+}
+
 function AttackCard({ attack, n, children, onRun, busy }: { attack: Attack; n: number; children?: ReactNode; onRun?: () => void; busy?: boolean }) {
   return (
     <Card className="flex flex-col p-6">
@@ -235,6 +294,7 @@ export function JudgeClient() {
   const [zk, setZk] = useState(idleZk);
   const [cap, setCap] = useState<Check<AgentCapResult>>({ state: "idle" });
   const [reserves, setReserves] = useState<Check<ReservesResult>>({ state: "idle" });
+  const [bankProof, setBankProof] = useState<Check<BankProofResult>>({ state: "idle" });
   const [running, setRunning] = useState(false);
 
   async function checkZk() {
@@ -253,9 +313,14 @@ export function JudgeClient() {
     setReserves(await runReserves());
   }
 
+  async function checkBankProof() {
+    setBankProof({ state: "running" });
+    setBankProof(await runBankProof());
+  }
+
   async function runAll() {
     setRunning(true);
-    await Promise.all([checkZk(), checkCap(), checkReserves()]);
+    await Promise.all([checkZk(), checkCap(), checkReserves(), checkBankProof()]);
     setRunning(false);
   }
 
@@ -269,7 +334,7 @@ export function JudgeClient() {
           <Eyebrow>For judges</Eyebrow>
           <h1 className="mt-3 max-w-3xl text-4xl font-semibold tracking-tight sm:text-5xl sm:leading-[1.05]">Five ways to cheat PayLine. All refused, on-chain or in code.</h1>
           <p className="mt-5 max-w-2xl text-lg text-muted">
-            One click runs the checks that can run live: the contract verifying a private receipt proof, the hosted API refusing an agent over its cap, and the contract's own count of what the anchor owes against what it holds. Every flow below ran end to end on Stellar testnet, with each transaction linked.
+            One click runs the checks that can run live: the contract verifying a private receipt proof, the hosted API refusing an agent over its cap, the contract's own count of what the anchor owes against what it holds, and a zkTLS proof that the bank accepted a payout. Every flow below ran end to end on Stellar testnet, with each transaction linked.
           </p>
           <div className="mt-8 flex flex-wrap items-center gap-3">
             <Button size="lg" onClick={runAll} busy={running} disabled={running}>
@@ -314,6 +379,13 @@ export function JudgeClient() {
           <SectionIntro eyebrow="Proof of reserves" title={<>What the anchor owes, read from the contract</>} body="Read live from payline_registry over Soroban RPC. Nothing is signed or written." />
           <div className="mt-10">
             <ReservesPanel check={reserves} onRun={checkReserves} />
+          </div>
+        </Section>
+
+        <Section id="bank-proof" className="pt-0">
+          <SectionIntro eyebrow="zkTLS bank proof" title={<>The bank&apos;s answer, signed and checked on chain</>} body="Read live from payline_bank_proof and payline_registry over Soroban RPC. Nothing is signed or written." />
+          <div className="mt-10">
+            <BankProofPanel check={bankProof} onRun={checkBankProof} />
           </div>
         </Section>
 

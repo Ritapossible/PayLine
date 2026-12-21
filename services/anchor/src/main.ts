@@ -41,6 +41,7 @@ while (!controller.signal.aborted) {
     await runtime.ratePublisher?.tick();
     await runtime.settler.tick();
     await runtime.payroll.tick();
+    await runtime.bankProofs?.tick();
   } catch (error) {
     log(`tick failed: ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -52,3 +53,5 @@ await app.close();
 await lock.query("select pg_advisory_unlock($1)", [LOCK_WORKER]).catch(() => undefined);
 lock.release();
 await runtime.db.end();
+// zk-fetch can keep its attestor connection open after the last proof.
+process.exit(0);

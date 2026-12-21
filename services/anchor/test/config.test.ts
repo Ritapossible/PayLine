@@ -45,6 +45,15 @@ describe("anchor config for a deployment", () => {
     expect(() => readConfig({ ...env, ...feed, RATE_FEED_SECRET: env["SETTLER_SECRET"] })).toThrow(/its own key/);
   });
 
+  it("proves bank transfers only with both a Reclaim org token and the proof contract", () => {
+    expect(readConfig(base()).bankProof).toBeUndefined();
+    const proof = { RECLAIM_ORG_SECRET: "rorg_test_not_a_real_token", BANK_PROOF_CONTRACT_ID: "CBNM2GO7XL2QZQUQRPIXTKCWBGCJO2O7G45O4EGGU76Q2TFDXFN5HUDP" };
+    expect(readConfig({ ...base(), ...proof }).bankProof).toEqual({ reclaimOrgToken: proof.RECLAIM_ORG_SECRET, contractId: proof.BANK_PROOF_CONTRACT_ID });
+    expect(() => readConfig({ ...base(), RECLAIM_ORG_SECRET: proof.RECLAIM_ORG_SECRET })).toThrow(/both/);
+    expect(() => readConfig({ ...base(), ...proof, RECLAIM_ORG_SECRET: "token" })).toThrow(/org token/);
+    expect(() => readConfig({ ...base(), ...proof, BANK_PROOF_CONTRACT_ID: "nope" })).toThrow(/contract address/);
+  });
+
   it("refuses anything but testnet", () => {
     expect(() => readConfig({ ...base(), STELLAR_NETWORK: "public" })).toThrow(/testnet only/);
   });

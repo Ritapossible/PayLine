@@ -17,6 +17,7 @@
     "deploy:registry": "tsx scripts/deploy-registry.ts",
     "smoke:registry": "tsx scripts/smoke-registry.ts",
     "deploy:treasury-kit": "tsx scripts/deploy-treasury-kit.ts",
+    "deploy:bank-proof": "tsx scripts/deploy-bank-proof.ts",
     "smoke:treasury-account": "tsx scripts/smoke-treasury-account.ts",
     "smoke:bank": "tsx scripts/smoke-bank-rail.ts",
     "smoke:anchor": "pnpm -F @payline/anchor smoke",

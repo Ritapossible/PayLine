@@ -66,6 +66,8 @@ export interface PayoutRow {
   readonly recordTx: string | null;
   readonly bankProvider: string | null;
   readonly bankTransferId: string | null;
+  /** The reference the bank transfer was sent with; null for transfers sent with the payout id. */
+  readonly transferRef: string | null;
   readonly bankStatus: string | null;
   readonly bankReference: string | null;
   readonly refundTx: string | null;
@@ -202,6 +204,7 @@ export function toPayout(r: Row): PayoutRow {
     recordTx: optStr(r["record_tx"]),
     bankProvider: optStr(r["bank_provider"]),
     bankTransferId: optStr(r["bank_transfer_id"]),
+    transferRef: optStr(r["transfer_ref"]),
     bankStatus: optStr(r["bank_status"]),
     bankReference: optStr(r["bank_reference"]),
     refundTx: optStr(r["refund_tx"]),
@@ -304,6 +307,7 @@ export interface PayoutChanges {
   recordTx?: string;
   bankProvider?: string;
   bankTransferId?: string | null;
+  transferRef?: string;
   bankStatus?: string;
   bankReference?: string;
   refundTx?: string;
@@ -317,6 +321,7 @@ const COLUMN: Record<keyof PayoutChanges, string> = {
   recordTx: "record_tx",
   bankProvider: "bank_provider",
   bankTransferId: "bank_transfer_id",
+  transferRef: "transfer_ref",
   bankStatus: "bank_status",
   bankReference: "bank_reference",
   refundTx: "refund_tx",

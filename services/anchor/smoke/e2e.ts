@@ -42,8 +42,10 @@ const { rows: locked } = await lock.query<{ ok: boolean }>("select pg_try_adviso
 assert(locked[0]?.ok, "another anchor worker is running; stop it first");
 
 async function work(): Promise<void> {
+  await runtime.ratePublisher?.tick();
   await pollDeposits({ db: runtime.db, horizon: runtime.horizon, anchorAccount: config.anchor.publicKey(), usdcIssuer: config.usdcIssuer, log });
   await runtime.settler.tick();
+  await runtime.bankProofs?.tick();
 }
 
 async function until(id: string, statuses: PayoutStatus[], seconds = 120): Promise<PayoutRow> {
@@ -90,6 +92,37 @@ assert(BigInt(String(receiptA["executed_rate"])) === quoteA.executedRate, "contr
 assert(Number(receiptA["status"]) === ReceiptStatus.Settled, "receipt should stay Settled until the bank confirms");
 log(`receipt on-chain (${doneA.recordTx ?? ""}), Nomba ${doneA.bankStatus ?? ""} ${doneA.bankTransferId}`);
 
+// A2. With RECLAIM_ORG_SECRET set, the transfer went through Reclaim's attestor and its signed claim goes on chain.
+let bankProofA: { tx: string; claimId: string; transferId: string; status: string; attestor: string } | null = null;
+if (config.bankProof) {
+  console.log("A2. the bank's answer, proved with zkTLS and checked on chain");
+  let row: { bank_proof_tx: string | null; bank_proof_error: string | null } | undefined;
+  for (let i = 0; i < 20; i++) {
+    await work();
+    ({ rows: [row] } = await runtime.db.query<{ bank_proof_tx: string | null; bank_proof_error: string | null }>(
+      "select bank_proof_tx, bank_proof_error from payouts where id = $1",
+      [doneA.id],
+    ));
+    if (row?.bank_proof_tx || row?.bank_proof_error) break;
+    await sleep(3000);
+  }
+  assert(!row?.bank_proof_error, `bank proof refused: ${row?.bank_proof_error ?? ""}`);
+  assert(row?.bank_proof_tx, "the transfer has no bank proof on chain");
+  const raw = await runtime.chain.read(config.settler.publicKey(), config.bankProof.contractId, "proof", [payoutSource(doneA.muxId)]);
+  const onChain = (raw ? scValToNative(raw) : null) as { transfer_id: string; status: string; amount_kobo: bigint; claim_id: Uint8Array; attestor: Uint8Array } | null;
+  assert(onChain, "payline_bank_proof holds no proof for the payout");
+  assert(onChain.transfer_id === doneA.bankTransferId, "the proved transfer is not the one the anchor recorded");
+  assert(onChain.amount_kobo === quoteA.amountKobo, "the proved amount differs from the receipt");
+  bankProofA = {
+    tx: row.bank_proof_tx,
+    claimId: Buffer.from(onChain.claim_id).toString("hex"),
+    transferId: onChain.transfer_id,
+    status: onChain.status,
+    attestor: `0x${Buffer.from(onChain.attestor).toString("hex")}`,
+  };
+  log(`proof on chain (${bankProofA.tx}): Nomba ${bankProofA.status} ${bankProofA.transferId}, signed by ${bankProofA.attestor}`);
+}
+
 // B. Bank refuses: the USDC comes back and the receipt says refunded
 console.log("B. bank refuses (Nomba insufficient-balance test account)");
 const quoteB = await runtime.quotes.createQuote({ amountKobo: parseNgn("1000"), bankCode: "058", accountNumber: "0000000451" });
@@ -132,6 +165,7 @@ mergeDeploy({
       nombaId: doneA.bankTransferId,
       bankStatus: doneA.bankStatus,
       gapBps: quoteA.gapBps,
+      ...(bankProofA ? { transferRef: `pl-po-${doneA.muxId}`, bankProof: bankProofA } : {}),
     },
     bankRefused: { payout: doneB.id, depositTx: depositB, refundTx: doneB.refundTx, receipt: "Refunded" },
     wrongAmount: { payout: payoutC.id, depositTx: depositC, refundTx: strayRefund },
@@ -142,3 +176,5 @@ console.log("saved to deploy/testnet.json (anchor)");
 await lock.query("select pg_advisory_unlock($1)", [LOCK_WORKER]);
 lock.release();
 await runtime.db.end();
+// zk-fetch keeps its attestor connection open; the smoke is done.
+process.exit(0);

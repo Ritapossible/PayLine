@@ -33,6 +33,12 @@ export interface AnchorConfig {
    * (docs/ORACLE.md) with its own key, which can do nothing else.
    */
   readonly rateFeed?: { readonly publisher: Keypair; readonly contractId: string; readonly intervalMs: number };
+  /**
+   * Off unless set: Nomba transfers go through Reclaim's zkTLS attestor, and
+   * each accepted transfer's signed claim is checked on chain by
+   * payline_bank_proof (docs/BANK_PROOF.md).
+   */
+  readonly bankProof?: { readonly reclaimOrgToken: string; readonly contractId: string };
 }
 
 export class ConfigError extends Error {
@@ -123,6 +129,14 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AnchorConfig {
     const shared = [config.anchor, config.settler, config.sep10SigningKey].some((k) => k.publicKey() === publisher.publicKey());
     if (shared) throw new ConfigError("RATE_FEED_SECRET must be its own key, not the anchor, settler or SEP-10 key");
     withFeed = { ...withProofs, rateFeed: { publisher, contractId: feedId, intervalMs: integer(env, "RATE_FEED_INTERVAL_MS", 600_000, 60_000, 3_600_000) } };
+  }
+  const orgToken = env["RECLAIM_ORG_SECRET"]?.trim();
+  const proofContract = env["BANK_PROOF_CONTRACT_ID"]?.trim();
+  if (Boolean(orgToken) !== Boolean(proofContract)) throw new ConfigError("set both RECLAIM_ORG_SECRET and BANK_PROOF_CONTRACT_ID, or neither");
+  if (orgToken && proofContract) {
+    if (!orgToken.startsWith("rorg_")) throw new ConfigError("RECLAIM_ORG_SECRET is not a Reclaim Builder org token (rorg_...)");
+    if (!StrKey.isValidContract(proofContract)) throw new ConfigError("BANK_PROOF_CONTRACT_ID is not a contract address");
+    withFeed = { ...withFeed, bankProof: { reclaimOrgToken: orgToken, contractId: proofContract } };
   }
   return nombaParts === 3
     ? { ...withFeed, nomba: { clientId: nombaId ?? "", clientSecret: nombaSecret ?? "", accountId: nombaAccount ?? "" } }

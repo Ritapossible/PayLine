@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { ATTACKS, FLOWS, PRIVATE_RECEIPT, REGISTRY } from "./evidence";
+import { ATTACKS, BANK_PROOF, FLOWS, PRIVATE_RECEIPT, REGISTRY } from "./evidence";
 
 // deploy/testnet.json is what the live smoke runs wrote; this page must show the same.
 const deploy = JSON.parse(readFileSync(fileURLToPath(new URL("../../../../../deploy/testnet.json", import.meta.url)), "utf8"));
@@ -47,6 +47,14 @@ describe("judge evidence matches deploy/testnet.json", () => {
   });
 
   it("carries the private receipt's proof and claim unchanged", () => {
+    expect(BANK_PROOF.contractId).toBe(deploy.bankProof.contractId);
+    expect(BANK_PROOF.deployTx).toBe(deploy.bankProof.deployTx);
+    expect(BANK_PROOF.attestor).toBe(deploy.bankProof.attestors[0]);
+    const paid = deploy.anchor.paid;
+    expect(BANK_PROOF.transferRef).toBe(paid.transferRef);
+    expect(BANK_PROOF.transferRef).toBe(`pl-po-${BANK_PROOF.payoutId}`);
+    expect(BANK_PROOF.recordTx).toBe(paid.recordTx);
+    expect(BANK_PROOF.proveTx).toBe(paid.bankProof.tx);
     expect(PRIVATE_RECEIPT.contractId).toBe(deploy.privateReceipt.contractId);
     expect(PRIVATE_RECEIPT.proof).toEqual(deploy.privateReceipt.proof);
     expect(PRIVATE_RECEIPT.claim).toEqual(deploy.privateReceipt.claim);

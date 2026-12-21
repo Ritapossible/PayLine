@@ -1,0 +1,28 @@
+{
+  "claimData": {
+    "provider": "http",
+    "parameters": "{\"body\":\"{\\\"amount\\\":1500,\\\"accountNumber\\\":\\\"{{accountNumber}}\\\",\\\"accountName\\\":\\\"{{accountName}}\\\",\\\"bankCode\\\":\\\"{{bankCode}}\\\",\\\"merchantTxRef\\\":\\\"pl-po-900001\\\",\\\"senderName\\\":\\\"Payline\\\",\\\"narration\\\":\\\"Payline payout\\\"}\",\"headers\":{\"Accept\":\"application/json\",\"Content-Type\":\"application/json\",\"User-Agent\":\"reclaim/0.0.1\"},\"method\":\"POST\",\"responseMatches\":[{\"type\":\"regex\",\"value\":\"\\\"code\\\":\\\"(?<code>[0-9]{2,3})\\\",\\\"description\\\":\\\"(?<description>[A-Z_]{1,40})\\\"(?:,\\\"status\\\":true,\\\"data\\\":[{]\\\"id\\\":\\\"(?<transfer_id>API-TRANSFER-[0-9A-Za-z-]{1,80})\\\",\\\"status\\\":\\\"(?<status>[A-Z_]{1,32})\\\",\\\"type\\\":\\\"transfer\\\",\\\"amount\\\":(?<amount>[0-9]{1,12}(?:[.][0-9]{1,2})?),)?\"}],\"responseRedactions\":[],\"url\":\"https://sandbox.nomba.com/v2/transfers/bank\"}",
+    "owner": "0x17f3f0b9379d27e44018b3fea51092d13cf465ff",
+    "timestampS": 1797854364,
+    "context": "{\"contextAddress\":\"0x0000000000000000000000000000000000000000\",\"contextMessage\":\"payline:pl-po-900001\",\"extractedParameters\":{\"amount\":\"1500\",\"code\":\"00\",\"description\":\"SUCCESS\",\"status\":\"PENDING_BILLING\",\"transfer_id\":\"API-TRANSFER-613BB-56fd9c42-e9ee-4593-99bd-65599cdd2731\"},\"providerHash\":\"0xc0810fa77d85436da98b02710219792b4b15c278e9a4117c93cb7220133a4df0\"}",
+    "identifier": "0xa1df4a5a7b46262dc130d31c4c157fbbce1ba35674b0d53eefb87224a656cddb",
+    "epoch": 1
+  },
+  "identifier": "0xa1df4a5a7b46262dc130d31c4c157fbbce1ba35674b0d53eefb87224a656cddb",
+  "signatures": [
+    "0xc33a76e5a0f2c52a2c58fac520159900f728c0aa2575164880a92ef2c98ef4383dbb4ce15766ffb985b6b592ab7d521e80e529ef9825fec7389c5b25b117bf2c1c"
+  ],
+  "extractedParameterValues": {
+    "amount": "1500",
+    "code": "00",
+    "description": "SUCCESS",
+    "status": "PENDING_BILLING",
+    "transfer_id": "API-TRANSFER-613BB-56fd9c42-e9ee-4593-99bd-65599cdd2731"
+  },
+  "witnesses": [
+    {
+      "id": "0x244897572368eadf65bfbc5aec98d8e5443a9072",
+      "url": "wss://attestor.reclaimprotocol.org/ws"
+    }
+  ]
+}

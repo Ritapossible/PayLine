@@ -1,5 +1,5 @@
 import { Asset, Keypair, nativeToScVal, xdr } from "@stellar/stellar-sdk";
-import { BankRailError, type BankRail, type TransferResult } from "@payline/bank-rail";
+import { BankRailError, provedReference, type BankRail, type ReceiptRef, type TransferResult } from "@payline/bank-rail";
 import { ORACLE_ERRORS, RegistryError, payoutRecord, payoutSource, registryErrorCode } from "@payline/stellar";
 import { big, type Db } from "./db/index.js";
 import { Chain, ChainBusy, SimulationRefused } from "./chain.js";
@@ -160,14 +160,19 @@ export class Settler {
    */
   async #sendToBank(payout: PayoutRow): Promise<void> {
     const quote = await this.#quote(payout);
+    // The reference comes from the on-chain receipt, so a bank proof can be checked against it.
+    const proofSource: ReceiptRef = { kind: "payout", payoutId: payout.muxId };
+    const transferRef = provedReference(proofSource);
     const sending = await transition(this.#o.db, payout.id, "settled", "paying_bank", {
       bankProvider: this.#o.rail.provider,
       bankStatus: SENDING,
+      transferRef,
     });
     let result: TransferResult;
     try {
       result = await this.#o.rail.sendTransfer({
-        reference: payout.id,
+        reference: transferRef,
+        proofSource,
         amountKobo: quote.amountKobo,
         bankCode: quote.bankCode,
         accountNumber: quote.accountNumber,
@@ -185,12 +190,15 @@ export class Settler {
       await updateBankStatus(this.#o.db, payout.id, "paying_bank", UNKNOWN);
       throw error;
     }
-    await this.#o.db.query("update payouts set bank_transfer_id = $2, bank_status = $3, updated_at = now() where id = $1", [
+    await this.#o.db.query("update payouts set bank_transfer_id = $2, bank_status = $3, bank_proof = $4, updated_at = now() where id = $1", [
       payout.id,
       result.providerId,
       result.providerStatus,
+      result.proof === undefined ? null : JSON.stringify(result.proof),
     ]);
-    this.#o.log?.(`${payout.id}: sent to ${result.provider}, ${result.providerStatus} (${result.providerId ?? "no id yet"})`);
+    this.#o.log?.(
+      `${payout.id}: sent to ${result.provider}, ${result.providerStatus} (${result.providerId ?? "no id yet"})${result.proof ? ", with a zkTLS proof" : ""}`,
+    );
     await this.#onBankResult({ ...sending, bankTransferId: result.providerId, bankStatus: result.providerStatus }, result);
   }
 
@@ -215,7 +223,7 @@ export class Settler {
       }
       return; // pending; with no status check available it stays pending
     }
-    const result = await this.#o.rail.getTransfer(payout.id);
+    const result = await this.#o.rail.getTransfer(payout.transferRef ?? payout.id);
     await this.#onBankResult(payout, result);
   }
 

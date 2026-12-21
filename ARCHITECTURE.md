@@ -33,6 +33,7 @@ The employer and agents never touch bank rails directly. USDC settles on-chain f
 | Component | Path | Job |
 |---|---|---|
 | Contract | `contracts/payline_registry` | Payees, owner-only destinations, the payroll run, append-only receipts |
+| Bank proof contract | `contracts/payline_bank_proof` | Checks a Reclaim zkTLS claim of Nomba's answer against a registry receipt and stores it; immutable, no admin ([docs/BANK_PROOF.md](docs/BANK_PROOF.md)) |
 | Web app | `apps/web` | Next.js landing page, employer dashboard, payee app, developer settings and public receipt pages. Signs in with a Stellar wallet (Freighter, SEP-10) and signs prepared transactions in the wallet; a sample mode shows clearly labelled in-memory data with nothing on-chain |
 | Payout API | `services/api` | Sign-in (Privy email/Google or Stellar SEP-10, one account), organizations, API keys, banks and name checks, quotes and payouts through the anchor (SEP-10 + SEP-38 client), status sync, event outbox, x402 for agents with limits in code, keyless agent routes with per-caller rate limits, signed webhooks with retries, receipts checked against the contract, `openapi.yaml` held against the routes in CI |
 | MCP server | `services/mcp` | Six tools over the API's keyless routes, streamable HTTP or stdio; holds no wallet and signs nothing |
@@ -182,6 +183,10 @@ The treasury can be funded with USDC from Base Sepolia or Ethereum Sepolia throu
 ## Private receipts
 
 Optional and additive: a paid receipt can be committed to an on-chain Poseidon Merkle tree (depth 16) whose leaf the contract computes from the stored receipt, and the holder of a secret can then prove with Groth16 that a receipt in the tree has a rate, fee and naira amount inside chosen bands, a given CBN date and a gap below a bound, without naming the payee, payout or bank account. The contract verifies with Stellar's BN254 host functions and hashes with its Poseidon permutation. The anchor commits paid payouts when `PROOF_SECRET` is set; `GET /v1/receipts/{id}/private-proof` proves. Design, what stays public, trusted setup and the testnet walkthrough: `PRIVATE_RECEIPTS.md`.
+
+## Bank proof
+
+Optional: with `RECLAIM_ORG_SECRET` and `BANK_PROOF_CONTRACT_ID` set, the anchor wraps the Nomba rail in `ProvingRail` (`packages/bank-rail/src/bank-proof.ts`). Each transfer for a receipt is sent once through Reclaim's attestor with the reference `pl-po-<payout>` or `pl-pr-<run>-<payee>`, and the signed claim is stored on the payout or leg. A worker step (`services/anchor/src/bank-proofs.ts`) submits it to `payline_bank_proof.prove_transfer`, which reads the receipt from the registry, rebuilds the claim, recovers the attestor and stores the proof. Best effort: a payout is paid whether or not its proof is on chain. Design and limits: [docs/BANK_PROOF.md](docs/BANK_PROOF.md).
 
 ## Rate receipt
 

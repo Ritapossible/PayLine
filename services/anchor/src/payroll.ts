@@ -4,7 +4,7 @@
 // only after reading that leg's receipt on-chain and finding it matches the
 // quote exactly. Registration alone never moves money.
 import { Address, Asset, Keypair, Networks, StrKey, scValToNative, type Transaction, type xdr } from "@stellar/stellar-sdk";
-import { BankRailError, type BankRail, type TransferResult } from "@payline/bank-rail";
+import { BankRailError, provedReference, type BankRail, type ReceiptRef, type TransferResult } from "@payline/bank-rail";
 import { newId } from "@payline/shared";
 import { RegistryError, ReceiptStatus, payrollSource, registryErrorCode, scv } from "@payline/stellar";
 import { big, withTransaction, type Db, type Queryable } from "./db/index.js";
@@ -46,6 +46,8 @@ export interface PayrollLegRow {
   readonly receiptLedger: number | null;
   readonly bankProvider: string | null;
   readonly bankTransferId: string | null;
+  /** The reference the bank transfer was sent with; null for transfers sent with the leg id. */
+  readonly transferRef: string | null;
   readonly bankStatus: string | null;
   readonly bankReference: string | null;
   readonly refundTx: string | null;
@@ -70,6 +72,7 @@ export function toLeg(r: Row): PayrollLegRow {
     receiptLedger: r["receipt_ledger"] === null || r["receipt_ledger"] === undefined ? null : Number(r["receipt_ledger"]),
     bankProvider: optStr(r["bank_provider"]),
     bankTransferId: optStr(r["bank_transfer_id"]),
+    transferRef: optStr(r["transfer_ref"]),
     bankStatus: optStr(r["bank_status"]),
     bankReference: optStr(r["bank_reference"]),
     refundTx: optStr(r["refund_tx"]),
@@ -156,6 +159,7 @@ export interface LegChanges {
   receiptLedger?: number;
   bankProvider?: string;
   bankTransferId?: string | null;
+  transferRef?: string;
   bankStatus?: string;
   bankReference?: string;
   refundTx?: string;
@@ -167,6 +171,7 @@ const LEG_COLUMN: Record<keyof LegChanges, string> = {
   receiptLedger: "receipt_ledger",
   bankProvider: "bank_provider",
   bankTransferId: "bank_transfer_id",
+  transferRef: "transfer_ref",
   bankStatus: "bank_status",
   bankReference: "bank_reference",
   refundTx: "refund_tx",
@@ -333,11 +338,19 @@ export class PayrollSettler {
   /** settled -> paying_bank, status first so a crash mid-call never sends twice. */
   async #sendToBank(leg: PayrollLegRow): Promise<void> {
     const quote = await this.#quote(leg);
-    const sending = await transitionLeg(this.#o.db, leg.id, "settled", "paying_bank", { bankProvider: this.#o.rail.provider, bankStatus: SENDING });
+    // The reference comes from the on-chain receipt, so a bank proof can be checked against it.
+    const proofSource: ReceiptRef = { kind: "payroll", runId: leg.runId, payeeId: leg.payeeId };
+    const transferRef = provedReference(proofSource);
+    const sending = await transitionLeg(this.#o.db, leg.id, "settled", "paying_bank", {
+      bankProvider: this.#o.rail.provider,
+      bankStatus: SENDING,
+      transferRef,
+    });
     let result: TransferResult;
     try {
       result = await this.#o.rail.sendTransfer({
-        reference: leg.id,
+        reference: transferRef,
+        proofSource,
         amountKobo: quote.amountKobo,
         bankCode: quote.bankCode,
         accountNumber: quote.accountNumber,
@@ -354,10 +367,11 @@ export class PayrollSettler {
       await setBankStatus(this.#o.db, leg.id, "paying_bank", UNKNOWN);
       throw error;
     }
-    await this.#o.db.query("update payroll_legs set bank_transfer_id = $2, bank_status = $3, updated_at = now() where id = $1", [
+    await this.#o.db.query("update payroll_legs set bank_transfer_id = $2, bank_status = $3, bank_proof = $4, updated_at = now() where id = $1", [
       leg.id,
       result.providerId,
       result.providerStatus,
+      result.proof === undefined ? null : JSON.stringify(result.proof),
     ]);
     await this.#onBankResult({ ...sending, bankTransferId: result.providerId, bankStatus: result.providerStatus }, result);
   }
@@ -380,7 +394,7 @@ export class PayrollSettler {
       }
       return;
     }
-    await this.#onBankResult(leg, await this.#o.rail.getTransfer(leg.id));
+    await this.#onBankResult(leg, await this.#o.rail.getTransfer(leg.transferRef ?? leg.id));
   }
 
   async #onBankResult(leg: PayrollLegRow, result: TransferResult): Promise<void> {

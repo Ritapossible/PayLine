@@ -127,6 +127,7 @@ The contract flows above ran again on 21 December against the current contract, 
 | Contract review fixes | Live: the contract was redeployed with them on 18 Dec, and again on 21 Dec with the rate guard |
 | Oracle rate guard | Live on testnet (21 Dec): the contract checks every naira receipt against a SEP-40 oracle rate (Reflector's USDC feed and Payline's naira feed from CoinGecko) and refuses a CBN or executed rate more than 5% off, or a stale price. The naira feed is published by Payline on testnet ([docs/ORACLE.md](docs/ORACLE.md)) |
 | Proof of reserves | Live on testnet (21 Dec): the contract counts what the anchor owes on open naira legs and compares it with the USDC it holds; read it with `reserves()`, `GET /v1/reserves` or on `/judge`. Covers the USDC side; the naira side needs zkTLS |
+| zkTLS bank proof | Live on testnet (21 Dec, `pnpm smoke:anchor`): the anchor sends the Nomba transfer through Reclaim's zkTLS attestor, and `payline_bank_proof` checks the attestor's signature over Nomba's answer and binds it to the receipt's amount and reference. Proves the sandbox bank accepted the transfer, not that it settled; the account stays off chain. Read it on `/judge` ([docs/BANK_PROOF.md](docs/BANK_PROOF.md)) |
 | Treasury funding over Circle CCTP V2 | Live on testnet (18 Dec, `pnpm smoke:funding`): 1 USDC from Base Sepolia to the Stellar treasury with Standard finality, about 22 minutes end to end. Ethereum Sepolia is built and unit tested. Mainnet is refused in code |
 | Private ZK receipts | Live on testnet (21 Dec, `pnpm smoke:private-receipt`): a paid receipt committed on-chain, a Groth16 proof from the API, and `verify_receipt_proof` returning true, and false for a changed bound or another checker's context. Needs `PROOF_SECRET` on the anchor and API ([`PRIVATE_RECEIPTS.md`](PRIVATE_RECEIPTS.md)) |
 | Hosting | Web app live at [payline.r3ta.xyz](https://payline.r3ta.xyz) on Vercel. The API, anchor and MCP server are not hosted yet; the Docker image and steps are ready ([`DEPLOY.md`](DEPLOY.md)), with `api.`, `anchor.` and `mcp.payline.r3ta.xyz` reserved for them |
@@ -182,9 +183,9 @@ The full roadmap, with what each step needs and when it counts as done, is in [`
   - published SDKs
   - proof of income from payslips
 - **Then (Q1 2027), stronger proofs:**
-  - a zkTLS proof that the naira reached the bank, checked by the contract
+  - zkTLS proof of final settlement and of the account (the accepted transfer is proved on testnet since 21 Dec)
   - an independent naira oracle in place of the feed Payline publishes
-- **Built on testnet (21 Dec):** every naira receipt is checked on chain against a SEP-40 oracle rate and refused if it is more than 5% off, and the contract's own count of what the anchor owes is readable by anyone as proof of reserves ([docs/ORACLE.md](docs/ORACLE.md))
+- **Built on testnet (21 Dec):** every naira receipt is checked on chain against a SEP-40 oracle rate and refused if it is more than 5% off, and the contract's own count of what the anchor owes is readable by anyone as proof of reserves ([docs/ORACLE.md](docs/ORACLE.md)); and the bank's answer to each naira transfer is proved with zkTLS and checked by a contract ([docs/BANK_PROOF.md](docs/BANK_PROOF.md))
 - **Later (towards mainnet):**
   - a licensed off-ramp partner over SEP-31 in place of the Nomba sandbox
   - the SEP-1/6/10/12/24/31/38 anchor (built on testnet, [docs/ANCHOR.md](docs/ANCHOR.md)) moved onto that partner

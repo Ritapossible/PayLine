@@ -47,6 +47,8 @@ and saves `RATE_FEED_CONTRACT_ID`. Set it and `RATE_FEED_SECRET` on the anchor,
 which publishes the naira price every ten minutes; without them the price goes
 stale within an hour and the contract refuses naira legs (`docs/ORACLE.md`).
 The anchor refuses to start against a registry without the rate guard.
+A new registry also needs a new `payline_bank_proof` (`pnpm deploy:bank-proof`),
+because the proof contract is bound to one registry.
 
 ## Railway
 
@@ -163,6 +165,8 @@ step on `/demo`, goes on the web host as a server-only variable (no
 | `RATE_FEED_SECRET` | yes, for naira payouts | yes | Publishes the naira's market price to Payline's SEP-40 feed. Its own key (refused if it is the anchor, settler or SEP-10 key): it holds XLM only and can do nothing but publish. Without it the feed goes stale within an hour and the contract refuses every naira leg (`docs/ORACLE.md`) |
 | `RATE_FEED_CONTRACT_ID` | with `RATE_FEED_SECRET` | no | The `payline_rate_feed` contract from `pnpm deploy:registry`; must be the naira feed the registry reads, or the anchor refuses to start |
 | `RATE_FEED_INTERVAL_MS` | no | no | How often the naira price is published (default 600000, ten minutes) |
+| `RECLAIM_ORG_SECRET` | no | yes | zkTLS bank proofs, off when empty: a Reclaim Builder organisation token (`rorg_…`). Set it with `BANK_PROOF_CONTRACT_ID` or not at all. Anchor server only; the host needs outbound access to `wss://attestor.reclaimprotocol.org` (`docs/BANK_PROOF.md`) |
+| `BANK_PROOF_CONTRACT_ID` | with `RECLAIM_ORG_SECRET` | no | The `payline_bank_proof` contract from `pnpm deploy:bank-proof`; the anchor refuses to start if it reads another registry or proves another endpoint |
 | `PROOF_SECRET` | no | yes | Private receipts, off when empty: the anchor commits each paid payout to the contract's private-receipt tree under a holder derived from it (32+ bytes, not `BANK_REF_SECRET`). Set it only on a contract deployed with `commit_receipt`, and never change it once receipts are committed (`PRIVATE_RECEIPTS.md`) |
 | `PASSKEY_RELAYER_SECRET` | no | yes | The passkey wallet relayer: a testnet account that holds XLM only, deploys each person's passkey wallet and pays the fee for what that wallet approves. It is never a signer on any wallet. Empty turns `/v1/passkey-wallet` off |
 | `TREASURY_KIT_WEBAUTHN_VERIFIER` | with the relayer | no | The passkey verifier contract from `pnpm deploy:treasury-kit` |

@@ -48,15 +48,12 @@ The private-receipt circuit is reused so a payee can prove "paid at least ₦X a
 These make more of each receipt checkable by anyone, so that trusting Payline's servers matters less.
 
 ### zkTLS proof that the naira reached the bank
-Today the contract proves the USDC leg, and the bank leg rests on the anchor's word. With a zkTLS attestation (for example from Reclaim Protocol), the anchor proves that the payment partner's own HTTPS API reported a transfer:
-- for this amount
-- to this account
-- with this reference
+Built on testnet (21 Dec): the anchor sends each Nomba transfer through Reclaim Protocol's zkTLS attestor, and `payline_bank_proof` checks the attestor's signature over Nomba's answer, rebuilds the request from the receipt (amount and reference), and stores the proof next to it ([docs/BANK_PROOF.md](docs/BANK_PROOF.md)). The account number is a secret parameter and never appears. What is left:
+- **Final status.** The proof shows the bank accepted the transfer. Proving it settled needs a partner whose status endpoint reports a final status; the Nomba sandbox never does.
+- **The account.** Put a salted hash of the account in the claim, so the contract checks it against the receipt's `bank_ref`.
+- **More than one attestor.** Accept a claim only when several independent attestors sign it.
 
-The attestation reveals no other data from that session. The contract checks the attestation and marks the receipt `bank_proved`.
-
-- **Needs:** a licensed partner whose transfer-status endpoint returns a final status. The Nomba sandbox never does, so this waits for a real partner or a sandbox that settles.
-- **Done when:** a receipt on testnet carries a bank-leg attestation that the contract verified, and changing one digit of the account number makes the check fail.
+- **Done when:** a receipt on testnet carries a proof of the final status that the contract verified, and changing one digit of the account number makes the check fail.
 
 ### An independent naira oracle
 Built on testnet (21 Dec): the contract reads USDC in dollars from Reflector and the naira in dollars from a SEP-40 feed, and refuses any naira receipt whose CBN or executed rate is more than 5% from their ratio ([docs/ORACLE.md](docs/ORACLE.md)). The naira feed is published by Payline from CoinGecko, because no Stellar oracle carries NGN on testnet. Next, that feed comes from someone else: Reflector's FX feed if it adds NGN, or a feed with several independent publishers. The registry reads any SEP-40 feed, so this is a new deploy with a different feed address, not new code.

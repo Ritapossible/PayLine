@@ -1,0 +1,21 @@
+[package]
+name = "payline-bank-proof"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Checks a Reclaim zkTLS proof of the bank partner's answer to a Payline transfer, and records it next to the receipt."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+payline-registry = { path = "../payline_registry" }
+payline-rate-feed = { path = "../payline_rate_feed" }
+k256 = { version = "0.13", default-features = false, features = ["ecdsa", "arithmetic"] }
+sha3 = { version = "0.10", default-features = false }

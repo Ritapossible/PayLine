@@ -38,7 +38,16 @@ export interface TransferRequest {
   readonly accountName: string;
   readonly narration: string;
   readonly senderName: string;
+  /**
+   * The receipt this transfer pays. When set and the rail proves transfers
+   * (ProvingRail), the transfer goes through a zkTLS attestor and the result
+   * carries the proof; `reference` must then be `provedReference(proofSource)`.
+   */
+  readonly proofSource?: ReceiptRef;
 }
+
+/** Which receipt a transfer belongs to, as the registry keys it. */
+export type ReceiptRef = { readonly kind: "payout"; readonly payoutId: bigint } | { readonly kind: "payroll"; readonly runId: bigint; readonly payeeId: number };
 
 /**
  * Where a transfer stands, as reported by the provider. Payline never decides
@@ -56,6 +65,8 @@ export interface TransferResult {
   /** The provider's status string, kept verbatim for receipts and support. */
   readonly providerStatus: string;
   readonly amountKobo: bigint;
+  /** A zkTLS proof of the provider's answer, when the transfer was proved. */
+  readonly proof?: ReclaimProof;
 }
 
 export interface BankRail {
@@ -66,4 +77,19 @@ export interface BankRail {
   resolveAccount(bankCode: string, accountNumber: string, signal?: AbortSignal): Promise<ResolvedAccount>;
   sendTransfer(request: TransferRequest, signal?: AbortSignal): Promise<TransferResult>;
   getTransfer(reference: string, signal?: AbortSignal): Promise<TransferResult>;
+}
+
+/** A Reclaim zkTLS proof as zkFetch returns it (the fields Payline reads). */
+export interface ReclaimProof {
+  readonly claimData: {
+    readonly provider: string;
+    readonly parameters: string;
+    readonly owner: string;
+    readonly timestampS: number;
+    readonly context: string;
+    readonly identifier: string;
+    readonly epoch: number;
+  };
+  readonly signatures: readonly string[];
+  readonly extractedParameterValues: Readonly<Record<string, string>>;
 }
