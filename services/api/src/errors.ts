@@ -37,6 +37,7 @@ export const ERROR_STATUS = {
   upstream_error: 502,
   bank_unavailable: 503,
   anchor_unavailable: 503,
+  anchor_busy: 503,
   sign_in_unavailable: 503,
   chain_unavailable: 503,
   private_proofs_unavailable: 503,
@@ -54,6 +55,8 @@ export class ApiError extends Error {
   constructor(
     readonly code: ErrorCode,
     message: string,
+    /** Sent as Retry-After when set. */
+    readonly retryAfterSeconds: number | null = null,
   ) {
     super(message);
     this.status = ERROR_STATUS[code];

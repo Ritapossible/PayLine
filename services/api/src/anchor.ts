@@ -12,12 +12,14 @@ export class AnchorError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    /** From the anchor's Retry-After header, when it sent one (429). */
+    readonly retryAfterSeconds: number | null = null,
   ) {
     super(message);
   }
-  /** The anchor was unreachable or failed on its side: safe to try again later. */
+  /** The anchor was unreachable, busy (429) or failed on its side: safe to try again later. */
   get transient(): boolean {
-    return this.status === 0 || this.status >= 500;
+    return this.status === 0 || this.status === 429 || this.status >= 500;
   }
 }
 
@@ -288,7 +290,11 @@ export class AnchorClient {
     }).then(parseQuote);
   }
 
-  /** SEP-38 GET /price: indicative, needs no sign-in, creates nothing at the anchor. */
+  /**
+   * SEP-38 GET /price: indicative, creates nothing at the anchor. It needs no
+   * sign-in, but the API sends its token anyway: the anchor then counts it as
+   * its API client, not against the per-address limit every caller shares.
+   */
   async indicativePrice(amountKobo: bigint): Promise<AnchorPrice> {
     const query = new URLSearchParams({
       sell_asset: this.#o.usdcAsset,
@@ -296,7 +302,7 @@ export class AnchorClient {
       buy_amount: formatUnits(amountKobo, NGN_DECIMALS, NGN_DECIMALS),
       context: "sep31",
     });
-    return parsePrice(this.#result(await this.#request("GET", `/sep38/price?${query.toString()}`)));
+    return parsePrice(await this.#authed("GET", `/sep38/price?${query.toString()}`));
   }
 
   /** Idempotent at the anchor: the same reference returns the same payout. */
@@ -416,7 +422,7 @@ export class AnchorClient {
     return value;
   }
 
-  async #request(method: string, path: string, body?: unknown, token?: string): Promise<{ status: number; body: unknown }> {
+  async #request(method: string, path: string, body?: unknown, token?: string): Promise<{ status: number; body: unknown; retryAfter?: number | null }> {
     const headers: Record<string, string> = { accept: "application/json" };
     if (token) headers["authorization"] = `Bearer ${token}`;
     if (body !== undefined) headers["content-type"] = "application/json";
@@ -437,15 +443,15 @@ export class AnchorClient {
     } catch {
       if (res.ok) throw new AnchorError(502, "unexpected_response", "anchor answered with something that is not JSON");
     }
-    return { status: res.status, body: parsed };
+    return { status: res.status, body: parsed, retryAfter: retryAfterSeconds(res.headers.get("retry-after")) };
   }
 
-  #result(res: { status: number; body: unknown }): unknown {
+  #result(res: { status: number; body: unknown; retryAfter?: number | null }): unknown {
     if (res.status >= 200 && res.status < 300) return res.body;
     const b = res.body && typeof res.body === "object" ? (res.body as Json) : {};
     const code = typeof b["code"] === "string" ? b["code"] : "anchor_error";
     const message = typeof b["error"] === "string" ? b["error"] : `anchor answered ${res.status}`;
-    throw new AnchorError(res.status, code, message);
+    throw new AnchorError(res.status, code, message, res.retryAfter ?? null);
   }
 }
 
@@ -454,4 +460,13 @@ function needsSignIn(res: { status: number; body: unknown }): boolean {
   if (res.status === 401) return true;
   if (res.status !== 403 || typeof res.body !== "object" || res.body === null) return false;
   return (res.body as { type?: unknown }).type === "authentication_required";
+}
+
+/** Retry-After in whole seconds (1 to 3600), from a number of seconds or an HTTP date; null when absent or unreadable. */
+export function retryAfterSeconds(header: string | null, now: number = Date.now()): number | null {
+  if (!header) return null;
+  const trimmed = header.trim();
+  const seconds = /^\d+$/.test(trimmed) ? Number(trimmed) : Math.ceil((Date.parse(trimmed) - now) / 1000);
+  if (!Number.isFinite(seconds)) return null;
+  return Math.min(3600, Math.max(1, seconds));
 }

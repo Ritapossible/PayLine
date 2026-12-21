@@ -216,6 +216,7 @@ export async function createRuntime(config: ApiConfig, options: RuntimeOptions =
         baseUrl: config.baseUrl,
         corsOrigins: config.corsOrigins,
         trustProxy: config.trustProxy,
+        keylessQuotesPerMinute: config.keylessQuotesPerMinute,
         payouts: { banks, payouts, contractId: config.contractId, receipts, ...(privateProofs ? { privateProofs } : {}) },
         x402,
         payroll,

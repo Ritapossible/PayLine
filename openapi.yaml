@@ -1596,6 +1596,7 @@ components:
             - upstream_error
             - bank_unavailable
             - anchor_unavailable
+            - anchor_busy
             - sign_in_unavailable
             - chain_unavailable
             - destination_changed

@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { Keypair, StrKey } from "@stellar/stellar-sdk";
 import type { NombaCredentials } from "@payline/bank-rail";
+import { ANCHOR_LIMITS } from "./http/limits.js";
 
 export interface AnchorConfig {
   readonly databaseUrl: string;
@@ -19,6 +20,8 @@ export interface AnchorConfig {
   readonly sep10JwtSecret: string;
   /** SEP-10 accounts of Payline's API (ANCHOR_API_CLIENTS): the only callers of the private routes. */
   readonly apiClients: readonly string[];
+  /** Bank-calling requests per minute for each API client account (ANCHOR_API_CLIENT_PER_MINUTE). */
+  readonly apiClientPerMinute: number;
   /** ANCHOR_TRUST_PROXY: how far to believe X-Forwarded-For for rate limits. */
   readonly trustProxy: boolean | number | readonly string[];
   /** Days unused quotes, SEP-38 quotes and SEP transactions that never got a payout are kept (0: forever). */
@@ -173,6 +176,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AnchorConfig {
     sep10SigningKey: secretKey(env, "SEP10_SIGNING_SECRET"),
     sep10JwtSecret,
     apiClients: apiClients(env),
+    apiClientPerMinute: integer(env, "ANCHOR_API_CLIENT_PER_MINUTE", ANCHOR_LIMITS.bank_api_client, 60, 100_000),
     trustProxy: parseTrustProxy(env["ANCHOR_TRUST_PROXY"]?.trim() || "false"),
     retentionDays: integer(env, "ANCHOR_RETENTION_DAYS", 30, 0, 3650),
     // PORT is what hosting platforms such as Railway set; ANCHOR_PORT wins when both are set.

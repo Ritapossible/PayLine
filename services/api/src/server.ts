@@ -49,6 +49,8 @@ export interface ServerOptions {
   readonly reserves?: { readonly reader: ReservesReader; readonly contractId: string };
   /** Counts requests per caller and group; by default in Postgres, shared by every copy of the API. */
   readonly limiter?: RateLimiter;
+  /** Unpaid x402 payout requests per minute across every caller (API_KEYLESS_QUOTES_PER_MINUTE). */
+  readonly keylessQuotesPerMinute?: number;
   /** Trust X-Forwarded-For from a proxy in front (a hop count behind Railway and the like), so limits count real callers. */
   readonly trustProxy?: boolean | number | readonly string[];
   /** The background worker's state, reported by /health. */
@@ -149,7 +151,10 @@ export function buildServer(o: ServerOptions): FastifyInstance {
   );
 
   app.setErrorHandler((error, _request, reply) => {
-    if (error instanceof ApiError) return reply.status(error.status).send({ code: error.code, message: error.message });
+    if (error instanceof ApiError) {
+      if (error.retryAfterSeconds !== null) void reply.header("retry-after", String(error.retryAfterSeconds));
+      return reply.status(error.status).send({ code: error.code, message: error.message });
+    }
     if (error instanceof Sep10Error) return reply.status(401).send({ code: "unauthorized", message: error.message });
     const fastifyError = error as { validation?: unknown; statusCode?: number; message?: string };
     if (fastifyError.validation || fastifyError.statusCode === 400 || fastifyError.statusCode === 415) {
@@ -207,7 +212,8 @@ export function buildServer(o: ServerOptions): FastifyInstance {
       .send([`NETWORK_PASSPHRASE="${o.networkPassphrase}"`, `SIGNING_KEY="${o.signingKey}"`, `WEB_AUTH_ENDPOINT="${o.baseUrl}/v1/auth/stellar"`, ""].join("\n")),
   );
 
-  const limiter = o.limiter ?? new RateLimiter({ store: new PgRateStore(o.db) });
+  const limiter =
+    o.limiter ?? new RateLimiter({ store: new PgRateStore(o.db), ...(o.keylessQuotesPerMinute === undefined ? {} : { limits: { x402_all: o.keylessQuotesPerMinute } }) });
 
   // Stellar sign-in (SEP-10): GET a challenge for an account, sign it, POST it back for a token.
   // Limited per caller IP: a sign-in creates an organization, and every new organization gets fresh limits.

@@ -194,6 +194,7 @@ step on `/demo`, goes on the web host as a server-only variable (no
 | `BANK_REF_SECRET` | yes | yes | Keys the on-chain bank references (32+ bytes). Never change it once payouts exist |
 | `ANCHOR_BASE_URL` | yes on a host | no | The anchor's public https URL (default `http://localhost:8787`, refused on a host: when `NODE_ENV` is `production` or `RAILWAY_ENVIRONMENT` is set). `stellar.toml`, the SEP-10 issuer and the SEP-24 form links are built from it, so wallets reach the anchor only if it is right |
 | `ANCHOR_API_CLIENTS` | yes | no | Comma-separated public keys (G...) of the API's `API_ANCHOR_CLIENT_SECRET`. Only these SEP-10 accounts may use `/payouts`, `/bank-accounts`, `/payroll` and the `payline_bank_*` quote fields. Locally, with one shared `.env`, it may be left empty: the public key of `API_ANCHOR_CLIENT_SECRET` is used |
+| `ANCHOR_API_CLIENT_PER_MINUTE` | no | no | Requests per minute that make the anchor ask the bank (quotes, bank-account checks), per API client account (default 3000). The API's own SEP-10 requests skip the per-address limits, since it serves every caller from one address; keep this above the API's `API_KEYLESS_QUOTES_PER_MINUTE` |
 | `ANCHOR_TRUST_PROXY` | yes on a host | no | `1` behind Railway's proxy, so the per-address rate limits count the address the proxy saw. Also takes `false` (default), a list of proxy addresses, or `true` |
 | `PORT` | set by the host | no | The port to listen on; `ANCHOR_PORT` wins if both are set |
 | `ANCHOR_PORT` | no | no | Local port (default 8787) |
@@ -234,6 +235,7 @@ step on `/demo`, goes on the web host as a server-only variable (no
 | `ANCHOR_URL` | yes on a host | no | Exactly the anchor's `ANCHOR_BASE_URL`. Required like `API_BASE_URL`. The API reads the anchor's `stellar.toml` at its first anchor call, not at start, so it starts and serves while the anchor is down (anchor calls answer `503 anchor_unavailable` meanwhile) |
 | `NODE_ENV` | set by the image | no | `production` marks a hosted deployment: localhost defaults are refused |
 | `RAILWAY_ENVIRONMENT` | set by Railway | no | Also marks a hosted deployment |
+| `API_KEYLESS_QUOTES_PER_MINUTE` | no | no | Unpaid `POST /v1/x402/payouts` calls per minute across every caller together (default 300): each asks the anchor for a firm quote. Keep it below the anchor's `ANCHOR_API_CLIENT_PER_MINUTE`, so keyless traffic cannot use up what signed-in payouts and payroll share. Over it the API answers `429 rate_limited` |
 | `DATABASE_CONNECT_TIMEOUT_MS` | no | no | How long to wait for a Postgres connection before failing the request (default 10000) |
 | `DATABASE_STATEMENT_TIMEOUT_MS` | no | no | Postgres `statement_timeout` for every statement (default 30000; migrations are exempt) |
 | `PORT` | set by the host | no | The port to listen on; `API_PORT` wins if both are set |

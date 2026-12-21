@@ -54,6 +54,7 @@ export function registerX402Routes(app: FastifyInstance, o: X402RoutesOptions): 
       // x402 v2 sends PAYMENT-SIGNATURE; v1 clients send X-PAYMENT.
       const header = request.headers["payment-signature"] ?? request.headers["x-payment"];
       if (Array.isArray(header)) throw new ApiError("invalid_request", "send one payment header");
+      if (header === undefined) await o.limiter.hit("x402_all", "all");
       const outcome = await o.x402.handle(
         { amountKobo: parseNgn(b.amount_ngn), bankCode: b.bank_code, accountNumber: b.account_number, reference: b.reference, refundTo: b.refund_to },
         header,

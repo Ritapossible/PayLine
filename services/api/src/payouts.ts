@@ -177,6 +177,10 @@ const toPayout = (r: Row): Payout => ({
 /** Turns an anchor failure into the API's own error. Unknown anchor errors are not passed through verbatim. */
 export function fromAnchor(error: unknown): unknown {
   if (!(error instanceof AnchorError)) return error;
+  if (error.status === 429) {
+    const seconds = error.retryAfterSeconds ?? 30;
+    return new ApiError("anchor_busy", `the payout service is busy; try again in ${seconds} seconds`, seconds);
+  }
   if (error.transient) {
     if (error.code === "bank_unavailable") return new ApiError("bank_unavailable", "the bank provider is unavailable; try again");
     return new ApiError("anchor_unavailable", "the payout service is unavailable; try again");

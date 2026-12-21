@@ -72,6 +72,7 @@ const FRIENDLY: Record<string, string> = {
   rate_limited: "The PayLine API is busy. Try again in a minute.",
   bank_unavailable: "The sandbox bank isn't answering right now. Try again in a minute.",
   anchor_unavailable: "The sandbox anchor isn't answering right now. Try again in a minute.",
+  anchor_busy: "The sandbox anchor is busy. Try again in a minute.",
   upstream_error: "A service PayLine relies on didn't answer. Try again in a minute.",
   account_not_found: "The sandbox bank didn't recognise the demo account, so nothing was paid.",
 };

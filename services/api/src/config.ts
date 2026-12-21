@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { Keypair, StrKey } from "@stellar/stellar-sdk";
+import { PUBLIC_LIMITS } from "./rate-limit.js";
 
 export interface ApiConfig {
   readonly databaseUrl: string;
@@ -31,6 +32,12 @@ export interface ApiConfig {
   readonly contractId: string;
   readonly usdcIssuer: string;
   readonly syncIntervalMs: number;
+  /**
+   * Unpaid x402 payout requests (each a firm quote at the anchor) per minute,
+   * across every caller (API_KEYLESS_QUOTES_PER_MINUTE). Kept below the
+   * anchor's per-API-client limit, so keyless traffic cannot use it all up.
+   */
+  readonly keylessQuotesPerMinute: number;
   /** x402: the facilitator that verifies and settles agents' payments. */
   readonly facilitatorUrl: string;
   /** Soroban RPC, for reading receipts from the contract. */
@@ -185,6 +192,12 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
   const syncIntervalMs = Number(syncRaw);
   if (!Number.isInteger(syncIntervalMs) || syncIntervalMs < 500 || syncIntervalMs > 60_000) throw new ConfigError("API_SYNC_MS must be 500 to 60000");
 
+  const keylessRaw = env["API_KEYLESS_QUOTES_PER_MINUTE"]?.trim() || String(PUBLIC_LIMITS.x402_all);
+  const keylessQuotesPerMinute = Number(keylessRaw);
+  if (!/^[0-9]+$/.test(keylessRaw) || keylessQuotesPerMinute < 1 || keylessQuotesPerMinute > 100_000) {
+    throw new ConfigError("API_KEYLESS_QUOTES_PER_MINUTE must be a whole number from 1 to 100000");
+  }
+
   const facilitatorUrl = (env["FACILITATOR_URL"]?.trim() || "https://x402.org/facilitator").replace(/\/+$/, "");
   url("FACILITATOR_URL", facilitatorUrl);
   const rpcUrl = (env["STELLAR_RPC_URL"]?.trim() || "https://soroban-testnet.stellar.org").replace(/\/+$/, "");
@@ -231,6 +244,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     contractId,
     usdcIssuer,
     syncIntervalMs,
+    keylessQuotesPerMinute,
     facilitatorUrl,
     rpcUrl,
     agentCapPerPaymentKobo,

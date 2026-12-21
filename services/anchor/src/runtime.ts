@@ -19,6 +19,7 @@ import { RatePublisher } from "./rate-publisher.js";
 import { BankProofSubmitter } from "./bank-proofs.js";
 import { reclaimProver } from "./reclaim-prover.js";
 import { requireCurrentRegistry } from "./registry-check.js";
+import { RateLimiter } from "./http/limits.js";
 
 const NETWORK_TIMEOUT_MS = 30_000;
 
@@ -172,6 +173,7 @@ export async function createRuntime(config: AnchorConfig, log: (message: string)
       feeBps: registry.fee_bps,
       logger,
       apiClients: config.apiClients,
+      limiter: new RateLimiter({ limits: { bank_api_client: config.apiClientPerMinute } }),
       trustProxy: config.trustProxy,
       sep: { customers, transactions: sepTransactions },
       ...(health === undefined ? {} : { health }),

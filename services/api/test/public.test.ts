@@ -149,6 +149,30 @@ describe.skipIf(!url)("keyless routes for agents", () => {
     expect(limited.statusCode).toBe(429);
   });
 
+  it("caps unpaid x402 payout requests across every caller, so many addresses cannot use up the anchor's limit", async () => {
+    const limited = await harness({ limits: { x402_all: 2 } });
+    try {
+      const ask = (remoteAddress: string, reference: string, headers: Record<string, string> = {}) =>
+        limited.app.inject({
+          method: "POST",
+          url: "/v1/x402/payouts",
+          remoteAddress,
+          headers,
+          payload: { amount_ngn: "20000", bank_code: "058", account_number: "0123456789", reference, refund_to: Keypair.random().publicKey() },
+        });
+      expect((await ask("10.7.0.1", "cap-1")).statusCode).toBe(402);
+      expect((await ask("10.7.0.2", "cap-2")).statusCode).toBe(402);
+      const third = await ask("10.7.0.3", "cap-3");
+      expect(third.statusCode).toBe(429);
+      expect(third.json()).toMatchObject({ code: "rate_limited" });
+      expect(Number(third.headers["retry-after"])).toBeGreaterThan(0);
+      // A call that carries a payment is not a new quote and is not counted here.
+      expect((await ask("10.7.0.4", "cap-1", { "payment-signature": "not-a-payment" })).statusCode).not.toBe(429);
+    } finally {
+      await limited.close();
+    }
+  });
+
   it("serves an x402 payout's receipt by id, and nothing for other payouts", async () => {
     const agent = Keypair.random().publicKey();
     const created = await h.app.inject({

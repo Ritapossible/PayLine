@@ -25,8 +25,12 @@ export const ANCHOR_LIMITS = {
   bank_ip: 20,
   /** The same routes, per SEP-10 account. */
   bank_account: 10,
-  /** The same routes, per API client account. */
-  bank_api_client: 600,
+  /**
+   * The same routes, per API client account (ANCHOR_API_CLIENT_PER_MINUTE).
+   * The API serves every employer and agent through one account and caps
+   * keyless quotes itself, below this.
+   */
+  bank_api_client: 3000,
 } as const;
 
 export type LimitGroup = keyof typeof ANCHOR_LIMITS;

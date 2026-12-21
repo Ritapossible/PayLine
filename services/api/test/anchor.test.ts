@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { Keypair, Networks } from "@stellar/stellar-sdk";
-import { AnchorClient, AnchorError, parsePayout, parseQuote } from "../src/anchor.js";
+import { AnchorClient, AnchorError, parsePayout, parseQuote, retryAfterSeconds } from "../src/anchor.js";
+import { fromAnchor } from "../src/payouts.js";
 import { ANCHOR_HOME, ANCHOR_URL, FakeAnchor, USDC_ASSET } from "./fake-anchor.js";
 
 describe("AnchorClient", () => {
@@ -52,6 +53,44 @@ describe("AnchorClient", () => {
     await expect(lazy.createQuote({ amountKobo: 5_000_000n, bankCode: "058", accountNumber: "0123456789" })).resolves.toMatchObject({ amountKobo: 5_000_000n });
     await lazy.createQuote({ amountKobo: 5_000_000n, bankCode: "058", accountNumber: "0123456789" });
     expect(calls).toBe(2);
+  });
+
+  it("signs its price requests, so the anchor counts them as the API client's and not per address", async () => {
+    fake.reset();
+    const seen: (string | null)[] = [];
+    const recording: typeof fetch = (input, init) => {
+      if (String(input).includes("/sep38/price")) seen.push(new Headers(init?.headers).get("authorization"));
+      return fake.fetch(input, init);
+    };
+    const c = client(fake.signingKey.publicKey(), recording);
+    await c.indicativePrice(5_000_000n);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatch(/^Bearer /);
+  });
+
+  it("treats the anchor's 429 as busy: transient, with its Retry-After, answered as 503 anchor_busy", async () => {
+    fake.reset();
+    const busy: typeof fetch = (input, init) =>
+      String(input).includes("/auth")
+        ? fake.fetch(input, init)
+        : Promise.resolve(new Response(JSON.stringify({ error: "too many requests", code: "rate_limited" }), { status: 429, headers: { "retry-after": "17" } }));
+    const error = await client(fake.signingKey.publicKey(), busy)
+      .createQuote({ amountKobo: 5_000_000n, bankCode: "058", accountNumber: "0123456789" })
+      .catch((e: unknown) => e);
+    expect(error).toMatchObject({ status: 429, code: "rate_limited", retryAfterSeconds: 17 });
+    expect((error as AnchorError).transient).toBe(true);
+    expect(fromAnchor(error)).toMatchObject({ code: "anchor_busy", status: 503, retryAfterSeconds: 17 });
+    expect(fromAnchor(new AnchorError(429, "rate_limited", "busy"))).toMatchObject({ code: "anchor_busy", retryAfterSeconds: 30 });
+  });
+
+  it("reads Retry-After as seconds or a date, within 1 to 3600 seconds", () => {
+    const now = Date.parse("2026-12-21T12:00:00Z");
+    expect(retryAfterSeconds("12", now)).toBe(12);
+    expect(retryAfterSeconds("0", now)).toBe(1);
+    expect(retryAfterSeconds("999999", now)).toBe(3600);
+    expect(retryAfterSeconds("Mon, 21 Dec 2026 12:00:40 GMT", now)).toBe(40);
+    expect(retryAfterSeconds("soon", now)).toBeNull();
+    expect(retryAfterSeconds(null, now)).toBeNull();
   });
 
   it("reports an unreachable anchor as transient", async () => {

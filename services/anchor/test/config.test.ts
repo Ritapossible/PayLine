@@ -70,6 +70,12 @@ describe("anchor config for a deployment", () => {
     expect(() => readConfig({ ...base(), ANCHOR_API_CLIENTS: "GNOTAKEY" })).toThrow(/not a G... public key/);
   });
 
+  it("lets each API client make 3,000 bank-calling requests a minute unless told otherwise", () => {
+    expect(readConfig(base()).apiClientPerMinute).toBe(3000);
+    expect(readConfig({ ...base(), ANCHOR_API_CLIENT_PER_MINUTE: "5000" }).apiClientPerMinute).toBe(5000);
+    expect(() => readConfig({ ...base(), ANCHOR_API_CLIENT_PER_MINUTE: "10" })).toThrow(ConfigError);
+  });
+
   it("trusts forwarded addresses only as configured", () => {
     expect(readConfig(base()).trustProxy).toBe(false);
     expect(readConfig({ ...base(), ANCHOR_TRUST_PROXY: "1" }).trustProxy).toBe(1);

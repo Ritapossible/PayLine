@@ -48,6 +48,13 @@ describe("API config for a deployment", () => {
     expect(() => readConfig({ ...base(), DATABASE_CONNECT_TIMEOUT_MS: "soon" })).toThrow(ConfigError);
   });
 
+  it("caps unpaid x402 requests at 300 a minute across callers unless told otherwise", () => {
+    expect(readConfig(base()).keylessQuotesPerMinute).toBe(300);
+    expect(readConfig({ ...base(), API_KEYLESS_QUOTES_PER_MINUTE: "50" }).keylessQuotesPerMinute).toBe(50);
+    expect(() => readConfig({ ...base(), API_KEYLESS_QUOTES_PER_MINUTE: "0" })).toThrow(ConfigError);
+    expect(() => readConfig({ ...base(), API_KEYLESS_QUOTES_PER_MINUTE: "lots" })).toThrow(ConfigError);
+  });
+
   it("refuses anything but testnet", () => {
     expect(() => readConfig({ ...base(), STELLAR_NETWORK: "public" })).toThrow(/testnet only/);
   });

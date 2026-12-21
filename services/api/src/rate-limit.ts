@@ -15,6 +15,12 @@ export const PUBLIC_LIMITS = {
   price: 30,
   /** POST /v1/x402/payouts: each call without a payment asks the anchor for a firm quote. */
   x402: 30,
+  /**
+   * The same calls without a payment, across every caller (one bucket):
+   * API_KEYLESS_QUOTES_PER_MINUTE. Many IPs together must not use up the
+   * anchor's limit for the API, which signed-in payouts and payroll share.
+   */
+  x402_all: 300, // a tenth of the anchor's default per-API-client limit (3,000)
   /** Reading x402 payouts and receipts, and public receipts, by id. */
   read: 120,
   /** POST /v1/quotes, per organization: each is a firm quote with a bank name check. */
@@ -159,7 +165,7 @@ export class RateLimiter {
     const count = await this.#store.increment(`${group}:${caller}`, windowStart, this.#windowMs);
     if (count > this.#limits[group]) {
       const seconds = Math.ceil((windowStart + this.#windowMs - now) / 1000);
-      throw new ApiError("rate_limited", `too many requests; try again in ${seconds} seconds`);
+      throw new ApiError("rate_limited", `too many requests; try again in ${seconds} seconds`, seconds);
     }
   }
 
