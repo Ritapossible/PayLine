@@ -73,7 +73,7 @@ async function main(): Promise<void> {
       scv.u64(runId),
       scv.u32(0),
       xdr.ScVal.scvVec([
-        payrollLeg({ payeeId, grossUsdc: gross, expectedNairaBps: 0, expectedBankRef: ref, ngnOut: 0n, quoteId: "" }),
+        payrollLeg({ payeeId, grossUsdc: gross, expectedNairaBps: 0, expectedBankRef: ref, expectedUsdcWallet: owner.publicKey(), ngnOut: 0n, quoteId: "" }),
       ]),
       scv.i128(cbn.rate),
       scv.u32(cbn.rateDateNumber),

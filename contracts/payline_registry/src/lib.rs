@@ -77,7 +77,6 @@ enum DataKey {
     /// The Stellar transaction that delivered a single payout's USDC.
     PayoutDeposit(u64),
     /// The payout a deposit transaction backs, so one deposit backs one receipt.
-    DepositUsed(BytesN<32>),
     /// The bank-proof contract, once an admin requires bank proofs.
     BankProof,
 }
@@ -625,9 +624,10 @@ impl PaylineRegistry {
 
     /// Writes the receipt for a single payout once its USDC has settled.
     ///
-    /// `deposit_tx` is kept (`payout_deposit`) and may back only one payout,
-    /// so anyone can check the receipt against the Stellar transaction it
-    /// names. The contract can't read that transaction itself: the settler is
+    /// `deposit_tx` is kept (`payout_deposit`), so anyone can check the
+    /// receipt against the Stellar transaction it names. One transaction may
+    /// fund several payouts (a batch of payments to several deposit
+    /// addresses), so the same hash may back more than one payout. The contract can't read that transaction itself: the settler is
     /// trusted to name the right one (SECURITY.md, "Trust model").
     pub fn record_payout(env: Env, record: PayoutRecord) -> Result<(), Error> {
         let cfg = config(&env);
@@ -650,9 +650,8 @@ impl PaylineRegistry {
         if env.storage().persistent().has(&key) {
             return Err(Error::PayoutExists);
         }
-        let used_key = DataKey::DepositUsed(record.deposit_tx.clone());
-        if record.deposit_tx.to_array() == [0u8; 32] || env.storage().persistent().has(&used_key) {
-            return Err(Error::DepositReused);
+        if record.deposit_tx.to_array() == [0u8; 32] {
+            return Err(Error::MissingDeposit);
         }
         let executed_rate = math::executed_rate(record.usdc_paid, record.ngn_out)?;
         let gap_bps = math::gap_bps(record.reference_rate, executed_rate)?;
@@ -684,8 +683,6 @@ impl PaylineRegistry {
             },
         );
         bump(&env, &key);
-        env.storage().persistent().set(&used_key, &record.payout_id);
-        bump(&env, &used_key);
         let deposit_key = DataKey::PayoutDeposit(record.payout_id);
         env.storage()
             .persistent()

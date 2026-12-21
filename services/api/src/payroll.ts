@@ -89,8 +89,8 @@ export interface PayeeView {
 }
 
 export type LegStatus = (typeof LEG_STATUSES)[number];
-/** Leg statuses nothing more happens to. */
-const FINAL_LEG = new Set<LegStatus>(["failed", "expired", "paid", "refunded", "needs_support"]);
+/** Leg statuses nothing more happens to. A leg in needs_support is not one: the anchor's operator can retry or refund it. */
+const FINAL_LEG = new Set<LegStatus>(["failed", "expired", "paid", "refunded"]);
 /** How often the worker looks again at a run whose legs are still moving. */
 const CLOSE_CHECK_MS = 15_000;
 /** How long payee and destination reads for listing are reused (writes through the API clear them at once). */
@@ -747,6 +747,7 @@ export class PayrollService {
                   grossUsdc: l.line.grossUsdc,
                   expectedNairaBps: l.destination.nairaBps,
                   expectedBankRef: Buffer.from(l.destination.bankRef, "hex"),
+                  expectedUsdcWallet: l.destination.usdcWallet,
                   ngnOut: l.quote?.amountKobo ?? 0n,
                   quoteId: l.quote?.id ?? "",
                 }),

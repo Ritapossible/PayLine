@@ -719,25 +719,26 @@ fn reference_dates_must_be_plausible() {
 }
 
 #[test]
-fn a_payout_keeps_its_deposit_and_a_deposit_backs_one_payout() {
+fn a_payout_keeps_its_deposit_and_needs_one() {
     let s = setup();
     let record = payout(&s, 7);
     s.client.record_payout(&record);
     assert_eq!(s.client.payout_deposit(&7), Some(record.deposit_tx.clone()));
     assert_eq!(s.client.payout_deposit(&8), None);
 
-    let mut again = payout(&s, 8);
-    again.deposit_tx = record.deposit_tx.clone();
+    let mut missing = payout(&s, 8);
+    missing.deposit_tx = BytesN::from_array(&s.env, &[0; 32]);
     assert_eq!(
-        s.client.try_record_payout(&again),
-        Err(Ok(Error::DepositReused))
-    );
-    again.deposit_tx = BytesN::from_array(&s.env, &[0; 32]);
-    assert_eq!(
-        s.client.try_record_payout(&again),
-        Err(Ok(Error::DepositReused))
+        s.client.try_record_payout(&missing),
+        Err(Ok(Error::MissingDeposit))
     );
     assert_eq!(s.client.reserves().open_receipts, 1);
+
+    // One transaction can pay several deposit addresses, so it may back more than one payout.
+    let mut batch = payout(&s, 9);
+    batch.deposit_tx = record.deposit_tx.clone();
+    s.client.record_payout(&batch);
+    assert_eq!(s.client.payout_deposit(&9), Some(record.deposit_tx.clone()));
 }
 
 // ------------------------------------------------- requiring bank proofs

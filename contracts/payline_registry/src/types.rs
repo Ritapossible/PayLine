@@ -254,8 +254,8 @@ pub enum Error {
     RateOffOracle = 27,
     /// An oracle's price is dated more than a few minutes after the ledger.
     OracleFromFuture = 28,
-    /// This deposit transaction already backs another payout receipt, or is all zeros.
-    DepositReused = 29,
+    /// The deposit transaction hash is all zeros: every payout receipt names the transaction that funded it.
+    MissingDeposit = 29,
     /// The registry requires a final bank proof before `mark_bank_paid`, and
     /// there is none for this receipt with this bank reference.
     BankProofMissing = 30,
