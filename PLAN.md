@@ -95,6 +95,7 @@ No new features after this point. Only the items in this plan and fixes.
 - [x] `@payline/sdk` generated types + client + `verifyWebhook()` (16 Dec, done early): types from `openapi.yaml` with a drift test, payout methods with `PaylineError`, `raw` for every route, Web Crypto `verifyWebhook()` checked against real deliveries; private until we publish
 - [x] README in the judges' order (16 Dec): a quick live check first (an agent pays a bank over x402), a status column on every surface, and what is live, built but not yet run on testnet, and not built, said plainly
 - [ ] Docs page; AGENTS.md
+- [x] `/judge` page (21 Dec): one click runs the live checks (`verify_receipt_proof` on testnet, the API refusing an agent over its cap), five refused attacks, every proven transaction linked; drift test against `deploy/testnet.json`. `ROADMAP.md` written
 - [x] Deploy setup for the API, anchor and MCP server (16 Dec): one `Dockerfile`, `PORT` from the host, proxy hop counts for the rate limits, every setting in `DEPLOY.md`; nothing deployed yet
 - [ ] Web on Vercel (live at https://payline.r3ta.xyz, 19 Dec), API, anchor and MCP server on Railway at `api.`, `anchor.` and `mcp.payline.r3ta.xyz`
 - [ ] Demo video under 3 minutes; check git history for secrets

@@ -1,0 +1,109 @@
+# Payline roadmap
+
+Payline runs on Stellar testnet today, with naira paid out through the Nomba public sandbox. This roadmap covers what comes next, in order, and what each step needs before it can start. Dates are targets, not promises.
+
+> Live Stellar Testnet settlement · sandbox bank payout
+
+## Where it stands (December 2026)
+
+These all ran live on testnet on 18 December. Each one has its transactions on [payline.r3ta.xyz/judge](https://payline.r3ta.xyz/judge) and a command that runs it again:
+
+- payroll through the API
+- an AI agent paying a bank over x402
+- developer payouts with API keys, and refunds
+- a passkey treasury account with an on-chain daily spending limit
+- private receipts proved with zero knowledge and checked by the contract
+- treasury funding from Base Sepolia over Circle CCTP V2
+
+Five ways to cheat Payline are refused, on chain or in plain code: redirecting someone else's pay, overspending a leaked key, tampering with a private receipt, an agent going over its cap, and replaying an x402 payment. Two of these can be checked live from the judge page.
+
+What is still a stand-in:
+
+- **Bank payouts.** The Nomba sandbox takes transfers but never reports a final status, so receipts mark the bank leg as sandbox.
+- **Hosting.** The back end (API, anchor, MCP server) is not hosted yet.
+- **The naira side.** The anchor holding naira is ours, not a licensed partner's.
+
+## Next: January 2027
+
+### Hosted back end and a public status page
+The API, anchor and MCP server will run on one VPS at `api.`, `anchor.` and `mcp.payline.r3ta.xyz`, behind Caddy with automatic TLS. Postgres runs on the same machine, with nightly backups kept off the box. A status page on the site shows each service's `/health`, the latest ledger the anchor has seen, and the demo wallet's balance. This turns on the live payout on `/demo` and `/judge` and the agent-cap check.
+
+### Employer treasury on a passkey wallet
+The OpenZeppelin smart account already on testnet becomes the employer's treasury in the product, not only in the smoke test. A finance lead approves a payroll run with a fingerprint, and the account checks the daily limit itself. This needs a registry redeploy that accepts contract addresses as employers; see [`docs/TREASURY_ACCOUNT.md`](docs/TREASURY_ACCOUNT.md).
+
+### API keys as capped on-chain signers ("balance mode")
+Each API key becomes a signer on the treasury account with its own spending cap. A leaked key can then spend only up to that cap, and the contract enforces it, whatever our server does.
+
+### Publish the SDKs
+`@payline/sdk` goes on npm. A Python SDK follows, generated from the same `openapi.yaml`, with the same drift test.
+
+### Proof of income from payslips
+The private-receipt circuit is reused so a payee can prove "paid at least ₦X a month for N months" to a landlord or lender. The proof reveals nothing about the employer, the exact amount or the bank account.
+
+## Then: stronger proofs (Q1 2027)
+
+These make more of each receipt checkable by anyone, so that trusting Payline's servers matters less.
+
+### zkTLS proof that the naira reached the bank
+Today the contract proves the USDC leg, and the bank leg rests on the anchor's word. With a zkTLS attestation (for example from Reclaim Protocol), the anchor proves that the payment partner's own HTTPS API reported a transfer:
+- for this amount
+- to this account
+- with this reference
+
+The attestation reveals no other data from that session. The contract checks the attestation and marks the receipt `bank_proved`.
+
+- **Needs:** a licensed partner whose transfer-status endpoint returns a final status. The Nomba sandbox never does, so this waits for a real partner or a sandbox that settles.
+- **Done when:** a receipt on testnet carries a bank-leg attestation that the contract verified, and changing one digit of the account number makes the check fail.
+
+### Oracle check on the rate
+Every receipt already shows the rate used and its gap to the CBN official rate. Next, the contract cross-checks the quoted rate against an on-chain oracle before it writes the receipt, and refuses a quote that is further off than the payee's own `max_gap_bps`. The oracle would be Reflector's FX feed if it carries NGN; if not, a second, independent price feed. A wrong or manipulated quote then fails on chain, not only in our code.
+
+- **Done when:** a smoke test proves both cases on testnet:
+  - a quote with a rate pushed outside the band is refused
+  - a fair quote passes
+
+### Proof of reserves for the anchor
+The anchor publishes, on a schedule, a signed statement of:
+- the naira it holds at its partner
+- the USDC it holds on Stellar
+
+The contract stores a hash of each statement. Payees and auditors can then check that outstanding payouts were covered at each point. With zkTLS, the naira balance itself can be proved from the partner's API rather than stated.
+
+## Later: towards mainnet
+
+### A licensed off-ramp partner in place of the Nomba sandbox
+A regulated partner takes USDC and pays the bank itself, so Payline never holds naira. The partner is reached as a Stellar anchor over SEP-31, the way naira anchors such as SlimePay, Linkio or Onafriq work. KYC goes through SEP-12, and every receipt carries a real bank confirmation.
+
+### A full Stellar anchor interface
+`anchor.payline.r3ta.xyz` gains:
+- SEP-1 (stellar.toml)
+- SEP-10 (sign-in)
+- SEP-6 and SEP-24 (deposit and withdrawal)
+- SEP-38 (firm quotes)
+- SEP-31 (cross-border payments)
+
+Any Stellar wallet can then send naira through Payline, not only our own apps.
+
+### Scheduled payroll
+The employer approves a monthly budget once. A spending policy on the treasury account then lets each month's run go out on the set day, within that budget, and only to payees who have already accepted.
+
+### Best-rate routing across anchors
+Payline asks several SEP-38 anchors for a firm quote and takes the best one. Every receipt still shows the gap to the CBN rate.
+
+### Statutory deductions
+PAYE tax and pension are worked out in plain code. Each is a separate receipt line, never folded into the rate.
+
+### Agent policies on chain
+Each agent gets its own smart account with a daily cap and an allowlist of bank accounts. The limits then hold even if the agent's key is stolen. Today's caps are enforced in API code, and this moves them on chain.
+
+### More corridors
+Ghana (cedi) and Kenya (shilling and M-Pesa) through local anchors, on the same contract and receipts.
+
+### More funding chains
+Solana Devnet and Ethereum Sepolia through CCTP, then mainnet, with a funding screen in the dashboard.
+
+### Accounting exports
+Payroll and payout receipts go straight into Xero and QuickBooks, as well as today's CSV.
+
+### An independent audit
+The contracts and the money path are audited before any mainnet launch. Mainnet waits for the audit and the licensed partner; see "Regulation and the mainnet path" in the [README](README.md).

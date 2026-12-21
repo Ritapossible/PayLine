@@ -212,7 +212,7 @@ The MCP server holds no key and no database.
 | --- | --- | --- | --- |
 | `NEXT_PUBLIC_PAYLINE_API_URL` | yes on a host | no | The API's public URL |
 | `NEXT_PUBLIC_PRIVY_APP_ID` | no | no | The same Privy app id as the API's `PRIVY_APP_ID`; empty means wallet-only sign-in |
-| `PAYLINE_API_URL` | no | no | The API's public URL for the live demo's server routes; falls back to `NEXT_PUBLIC_PAYLINE_API_URL` |
+| `PAYLINE_API_URL` | no | no | The API's public URL for the live demo's and /judge's server routes; falls back to `NEXT_PUBLIC_PAYLINE_API_URL` |
 | `LIVE_DEMO_PAYER_SECRET` | for the live demo | **yes** | `S...` secret of the live demo wallet, created by `pnpm setup:testnet` |
 | `LIVE_DEMO_BANK_CODE` | for the live demo | no | Bank code of the Nomba sandbox account the demo pays, such as `058` |
 | `LIVE_DEMO_ACCOUNT_NUMBER` | for the live demo | no | That sandbox account's 10-digit number; shown to visitors masked |
@@ -343,6 +343,15 @@ Limits to know:
 - One live payout runs at a time per instance, so two visitors never race for
   the same USDC.
 - `LIVE_DEMO_DISABLED=1` switches the step off at once if the wallet runs low.
+
+## Judge checks on /judge
+
+`/judge` has two live checks:
+
+- **The private receipt check** asks Soroban testnet RPC to simulate `verify_receipt_proof` on the contract. It needs no key and no settings, and works as soon as the site is up. Answers are cached for 10 minutes.
+- **The agent-cap check** sends the hosted API an x402 payout of ₦50,000.01 and expects `422 over_payment_limit`. Nothing is quoted or paid. It needs `PAYLINE_API_URL` (or `NEXT_PUBLIC_PAYLINE_API_URL`) on the web host. Until that is set, the page says the API isn't connected yet.
+
+The agent-cap route answers only requests from the site itself. It allows 10 checks per visitor every 10 minutes, and gives a fresh answer at most every 15 seconds.
 
 ## Rate limits through the hosted MCP server
 

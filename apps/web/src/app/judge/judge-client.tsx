@@ -1,0 +1,299 @@
+"use client";
+
+import { useState, type ReactNode } from "react";
+import { ArrowUpRight, Check, CircleAlert, Loader2, Play, ShieldCheck, Terminal } from "lucide-react";
+import { MarketingNav } from "@/components/marketing/nav";
+import { Section, SectionIntro, SiteFooter } from "@/components/marketing/blocks";
+import { Badge, Button, Card, CopyButton, Eyebrow, Mono, Notice, cx } from "@/components/ui";
+import { ATTACKS, contractUrl, FLOWS, REGISTRY, txUrl, type Attack, type EvidenceLink } from "@/lib/judge/evidence";
+import { TAMPER_TEXT, TAMPERS, type Tamper, type ZkCheckResult } from "@/lib/judge/zk-check";
+import type { AgentCapResult } from "@/lib/judge/agent-cap";
+import { SETTLEMENT_LABEL } from "@/lib/types";
+import { LiveDemo } from "../demo/live-demo";
+
+type Failure = { error?: { code?: string; message?: string } };
+type Check<T> = { state: "idle" } | { state: "running" } | { state: "done"; result: T } | { state: "failed"; message: string } | { state: "unavailable"; message: string };
+
+async function getJson<T>(res: Response): Promise<T & Failure> {
+  try {
+    return (await res.json()) as T & Failure;
+  } catch {
+    return {} as T & Failure;
+  }
+}
+
+async function runZk(tamper: Tamper): Promise<Check<ZkCheckResult>> {
+  try {
+    const res = await fetch(`/api/judge/zk-check?tamper=${tamper}`, { cache: "no-store" });
+    const body = await getJson<ZkCheckResult>(res);
+    if (!res.ok) return { state: "failed", message: body.error?.message ?? `The check answered ${res.status}.` };
+    return { state: "done", result: body };
+  } catch {
+    return { state: "failed", message: "Couldn't reach the check. Is the network up?" };
+  }
+}
+
+async function runCap(): Promise<Check<AgentCapResult>> {
+  try {
+    const res = await fetch("/api/judge/agent-cap", { method: "POST", cache: "no-store" });
+    const body = await getJson<AgentCapResult>(res);
+    // Not hosted yet is not a failed check: nothing was asked, so nothing was refused or let through.
+    if (res.status === 503) return { state: "unavailable", message: body.error?.message ?? "The hosted API isn't connected yet." };
+    if (!res.ok) return { state: "failed", message: body.error?.message ?? `The check answered ${res.status}.` };
+    return { state: "done", result: body };
+  } catch {
+    return { state: "failed", message: "Couldn't reach the check. Is the network up?" };
+  }
+}
+
+const idleZk = () => Object.fromEntries(TAMPERS.map((t) => [t, { state: "idle" }])) as Record<Tamper, Check<ZkCheckResult>>;
+
+function Mark({ ok, running }: { ok: boolean | null; running?: boolean }) {
+  return (
+    <span
+      className={cx(
+        "grid size-6 shrink-0 place-items-center rounded-full border",
+        running && "border-ink",
+        ok === true && "border-ok bg-ok text-white",
+        ok === false && "border-bad bg-bad text-white",
+        ok === null && !running && "border-line-strong",
+      )}
+      aria-hidden
+    >
+      {running ? <Loader2 className="size-3.5 animate-spin" /> : ok === true ? <Check className="size-3.5" /> : ok === false ? <CircleAlert className="size-3.5" /> : null}
+    </span>
+  );
+}
+
+function CommandLine({ command }: { command: string }) {
+  return (
+    <div className="flex items-center gap-2 rounded-xl bg-canvas px-3 py-2">
+      <Terminal className="size-3.5 shrink-0 text-muted" aria-hidden />
+      <Mono className="min-w-0 flex-1 truncate">{command}</Mono>
+      <CopyButton value={command} label={`Copy ${command}`} />
+    </div>
+  );
+}
+
+function ZkPanel({ checks }: { checks: Record<Tamper, Check<ZkCheckResult>> }) {
+  return (
+    <ul className="mt-4 space-y-2.5">
+      {TAMPERS.map((t) => {
+        const c = checks[t];
+        // The untouched proof should verify; every tampered one should be refused.
+        const expected = t === "none";
+        const ok = c.state === "done" ? c.result.verified === expected : c.state === "failed" ? false : null;
+        return (
+          <li key={t} className="flex items-start gap-3 text-sm">
+            <Mark ok={ok} running={c.state === "running"} />
+            <div className="min-w-0">
+              <p>{TAMPER_TEXT[t]}</p>
+              <p className="text-xs text-muted">
+                {c.state === "done"
+                  ? `verify_receipt_proof returned ${c.result.verified ? "true" : "false"} at ledger ${c.result.latestLedger.toLocaleString("en")}`
+                  : c.state === "failed"
+                    ? c.message
+                    : expected
+                      ? "Expect true"
+                      : "Expect false"}
+              </p>
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function CapPanel({ check }: { check: Check<AgentCapResult> }) {
+  const ok = check.state === "done" ? check.result.state === "refused" : check.state === "failed" ? false : null;
+  return (
+    <div className="mt-4 flex items-start gap-3 text-sm">
+      <Mark ok={ok} running={check.state === "running"} />
+      <div className="min-w-0">
+        <p>Ask the hosted API for an x402 payout of ₦50,000.01</p>
+        <p className="text-xs text-muted">
+          {check.state === "done"
+            ? check.result.state === "refused"
+              ? `Refused with ${check.result.status} ${check.result.code}: ${check.result.message}`
+              : `Unexpected answer: ${check.result.status} ${check.result.code ?? ""} ${check.result.message}`
+            : check.state === "failed" || check.state === "unavailable"
+              ? check.message
+              : "Expect 422 over_payment_limit, before any quote or payment"}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function AttackCard({ attack, n, children, onRun, busy }: { attack: Attack; n: number; children?: ReactNode; onRun?: () => void; busy?: boolean }) {
+  return (
+    <Card className="flex flex-col p-6">
+      <div className="flex items-center justify-between gap-3">
+        <Badge tone="dark">Attack {n}</Badge>
+        <Badge tone={attack.check === "live" ? "info" : "neutral"} dot>
+          {attack.check === "live" ? "Check it live" : "Proven by a live run"}
+        </Badge>
+      </div>
+      <p className="mt-4 font-medium leading-snug">{attack.attempt}</p>
+      <p className="mt-2 text-sm">
+        <span className="font-medium text-ok">Refused by the {attack.refusedBy}.</span> <span className="text-muted">{attack.how}</span>
+      </p>
+      {children}
+      <div className="mt-auto space-y-3 pt-5">
+        {onRun && (
+          <Button variant="secondary" size="sm" onClick={onRun} busy={busy === true} disabled={busy === true}>
+            <Play className="size-3.5" aria-hidden /> Run this check
+          </Button>
+        )}
+        <CommandLine command={attack.command} />
+      </div>
+    </Card>
+  );
+}
+
+function LinkList({ links }: { links: readonly EvidenceLink[] }) {
+  return (
+    <ul className="mt-4 divide-y divide-line/70 text-sm">
+      {links.map((l) => (
+        <li key={l.label + l.short} className="flex items-center justify-between gap-3 py-2">
+          <span className="text-muted">{l.label}</span>
+          {l.href ? (
+            <a href={l.href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-mono text-xs underline-offset-4 hover:underline">
+              {l.short} <ArrowUpRight className="size-3" aria-hidden />
+            </a>
+          ) : (
+            <span className="flex min-w-0 items-center gap-1">
+              <Mono className="truncate text-xs">{l.short}</Mono>
+              <CopyButton value={l.short} label={`Copy ${l.label}`} />
+            </span>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function JudgeClient() {
+  const [zk, setZk] = useState(idleZk);
+  const [cap, setCap] = useState<Check<AgentCapResult>>({ state: "idle" });
+  const [running, setRunning] = useState(false);
+
+  async function checkZk() {
+    setZk(Object.fromEntries(TAMPERS.map((t) => [t, { state: "running" }])) as Record<Tamper, Check<ZkCheckResult>>);
+    const results = await Promise.all(TAMPERS.map(async (t) => [t, await runZk(t)] as const));
+    setZk(Object.fromEntries(results) as Record<Tamper, Check<ZkCheckResult>>);
+  }
+
+  async function checkCap() {
+    setCap({ state: "running" });
+    setCap(await runCap());
+  }
+
+  async function runAll() {
+    setRunning(true);
+    await Promise.all([checkZk(), checkCap()]);
+    setRunning(false);
+  }
+
+  const zkBusy = TAMPERS.some((t) => zk[t].state === "running");
+
+  return (
+    <>
+      <MarketingNav />
+      <main>
+        <Section className="pt-14 sm:pt-20">
+          <Eyebrow>For judges</Eyebrow>
+          <h1 className="mt-3 max-w-3xl text-4xl font-semibold tracking-tight sm:text-5xl sm:leading-[1.05]">Five ways to cheat PayLine. All refused, on-chain or in code.</h1>
+          <p className="mt-5 max-w-2xl text-lg text-muted">
+            One click runs the checks that can run live: the contract verifying a private receipt proof, and the hosted API refusing an agent over its cap. Every flow below ran end to end on Stellar testnet, with each transaction linked.
+          </p>
+          <div className="mt-8 flex flex-wrap items-center gap-3">
+            <Button size="lg" onClick={runAll} busy={running} disabled={running}>
+              <ShieldCheck className="size-4" aria-hidden /> Run the live checks
+            </Button>
+            <a href={contractUrl(REGISTRY.contractId)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-sm underline-offset-4 hover:underline">
+              Contract <Mono>{REGISTRY.contractId.slice(0, 8)}…</Mono> on Stellar Expert <ArrowUpRight className="size-3.5" aria-hidden />
+            </a>
+          </div>
+          <div className="mt-8 max-w-3xl">
+            <Notice>
+              {SETTLEMENT_LABEL}. Test USDC on Stellar testnet; naira goes to the Nomba sandbox, which accepts transfers but never reports a final status, so no real money moves.
+            </Notice>
+          </div>
+        </Section>
+
+        <Section id="attacks" className="pt-0">
+          <SectionIntro eyebrow="Security" title={<>Five attacks, all refused</>} body="Limits live in the contract, the treasury's smart account, or plain code. None live in a prompt." />
+          <div className="mt-10 grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+            {ATTACKS.map((a, i) => {
+              if (a.key === "zk-tamper")
+                return (
+                  <AttackCard key={a.key} attack={a} n={i + 1} onRun={checkZk} busy={zkBusy}>
+                    <ZkPanel checks={zk} />
+                  </AttackCard>
+                );
+              if (a.key === "agent-cap")
+                return (
+                  <AttackCard key={a.key} attack={a} n={i + 1} onRun={checkCap} busy={cap.state === "running"}>
+                    <CapPanel check={cap} />
+                  </AttackCard>
+                );
+              return <AttackCard key={a.key} attack={a} n={i + 1} />;
+            })}
+          </div>
+          <p className="mt-6 max-w-3xl text-sm text-muted">
+            The proof check simulates <Mono>verify_receipt_proof</Mono> against the live contract over Soroban RPC: it reads chain state and needs no signature, so nothing is written. The other three ran live on testnet; their commands rerun them.
+          </p>
+        </Section>
+
+        <Section id="live" className="pt-0">
+          <SectionIntro eyebrow="Live on testnet" title={<>Pay a bank the way an agent does</>} body="A demo wallet makes the full x402 payout for you: 402, sign, retry, settle, receipt, then the sandbox bank." />
+          <div className="mt-10">
+            <LiveDemo />
+          </div>
+        </Section>
+
+        <Section id="proof" className="pt-0">
+          <SectionIntro eyebrow="Proven flows" title={<>Every transaction, linked</>} body="Run on 18 Dec 2026 against the contract above. Each command reruns the flow on testnet." />
+          <div className="mt-10 grid gap-5 md:grid-cols-2">
+            {FLOWS.map((f) => (
+              <Card key={f.key} className="flex flex-col p-6">
+                <p className="font-medium">{f.title}</p>
+                <p className="mt-2 text-sm text-muted">{f.body}</p>
+                <LinkList links={f.links} />
+                <div className="mt-auto pt-4">
+                  <CommandLine command={f.command} />
+                </div>
+              </Card>
+            ))}
+            <Card className="flex flex-col p-6">
+              <p className="font-medium">The contract itself</p>
+              <p className="mt-2 text-sm text-muted">payline_registry: payees, payroll runs, receipts and private receipt proofs.</p>
+              <LinkList
+                links={[
+                  { label: "Contract", href: contractUrl(REGISTRY.contractId), short: `${REGISTRY.contractId.slice(0, 10)}…` },
+                  { label: "Deploy", href: txUrl(REGISTRY.deployTx), short: `${REGISTRY.deployTx.slice(0, 10)}…` },
+                ]}
+              />
+            </Card>
+          </div>
+        </Section>
+
+        <Section id="rerun" className="pt-0">
+          <Card className="p-8 lg:p-10">
+            <Eyebrow>Run it yourself</Eyebrow>
+            <p className="mt-3 text-2xl font-semibold tracking-tight">Every claim on this page reruns from the repo</p>
+            <p className="mt-2 max-w-2xl text-sm text-muted">
+              Clone it, run <Mono>pnpm install</Mono> and <Mono>pnpm setup:testnet</Mono> (it makes fresh testnet keys and funds them from Friendbot), then any command above. The naira leg needs your own Nomba sandbox keys in <Mono>.env</Mono>; the contract, smart account and proof checks do not. Each run writes its hashes to <Mono>deploy/testnet.json</Mono>, and a test fails if this page drifts from that file.
+            </p>
+            <a href="https://github.com/Ritapossible/PayLine" target="_blank" rel="noreferrer" className="mt-5 inline-flex items-center gap-1.5 text-sm font-medium underline-offset-4 hover:underline">
+              github.com/Ritapossible/PayLine <ArrowUpRight className="size-3.5" aria-hidden />
+            </a>
+          </Card>
+        </Section>
+      </main>
+      <SiteFooter />
+    </>
+  );
+}

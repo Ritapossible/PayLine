@@ -172,6 +172,11 @@ export function SiteFooter() {
                 Try the demo
               </Link>
             </li>
+            <li>
+              <Link href="/judge" className="inline-block py-1.5 hover:underline">
+                For judges
+              </Link>
+            </li>
           </ul>
         </div>
         <div>

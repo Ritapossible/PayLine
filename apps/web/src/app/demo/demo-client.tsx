@@ -377,6 +377,13 @@ export function DemoClient() {
             title={<>Watch a real payout settle</>}
             body="The same x402 flow an agent uses, run for you by a demo wallet. Test USDC on Stellar testnet and a sandbox bank, so nothing real moves."
           />
+          <p className="mt-4 text-sm text-muted">
+            Judging the hackathon?{" "}
+            <Link href="/judge" className="font-medium text-ink underline-offset-4 hover:underline">
+              Run the security checks and see every testnet transaction
+            </Link>
+            .
+          </p>
           <div className="mt-10">
             <LiveDemo />
           </div>

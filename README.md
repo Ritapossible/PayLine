@@ -8,6 +8,14 @@
 >
 > Built for [Stellar Hacks: Full Orbit](https://dorahacks.io/hackathon/stellar-hacks-full-orbit/), 14 to 29 December 2026. Work in progress: see [`PLAN.md`](PLAN.md).
 
+## For judges
+
+**[payline.r3ta.xyz/judge](https://payline.r3ta.xyz/judge)** puts the proof on one page:
+
+- **One click runs the live checks.** The contract verifies a private receipt proof on testnet and refuses three tampered copies. The hosted API refuses an agent asking ₦0.01 over its cap.
+- **Five attacks, all refused.** Each is refused by the contract, the treasury's smart account, or plain code, never a prompt: redirecting someone else's pay, overspending a leaked API key, tampering with a private receipt, an agent going over its cap, and replaying an x402 payment.
+- **Every proven transaction, linked.** Payroll, the x402 agent payout, API payouts and a refund, the passkey treasury, the private receipt and the CCTP funding, each with the command that runs it again. A test fails if the page drifts from `deploy/testnet.json`.
+
 ## What it does
 
 At month-end, Nigerian teams that hold dollars convert them by hand on P2P platforms to pay naira salaries. That risks frozen accounts, leaves no proof of the rate used, and gives staff no say in how they are paid.
@@ -161,25 +169,29 @@ This is a testnet prototype. Nomba's sandbox stands in for the bank leg (Paystac
 
 ## Roadmap
 
-Done during the hackathon and no longer future work: Circle CCTP V2 funding from Base Sepolia, private ZK receipts and the passkey treasury account with an on-chain spending limit all ran live on testnet on 18 December (see the table above).
+The full roadmap, with what each step needs and when it counts as done, is in [`ROADMAP.md`](ROADMAP.md). In short:
 
-### Next (January 2027)
-- **Hosted back end and a public status page:** the API, anchor and MCP server on `*.payline.r3ta.xyz`, with `/health` checks shown on the site, so judges and integrators can see uptime.
-- **Employer treasury on a passkey wallet:** today the employer signs payroll with a Stellar wallet. Next, the treasury itself is the OpenZeppelin smart account already deployed on testnet, so a finance lead approves a payroll run with a fingerprint and the daily spending limit is checked on chain (needs a registry redeploy, [`docs/TREASURY_ACCOUNT.md`](docs/TREASURY_ACCOUNT.md)).
-- **API keys as limited on-chain signers ("balance mode"):** an API key becomes a signer on the treasury account with its own spending cap, so a leaked key can only spend up to that cap, enforced by the contract rather than by our server.
-- **Publish the SDKs:** `@payline/sdk` on npm, then a Python SDK generated from the same `openapi.yaml`.
-- **Proof of income from payslips:** reuse the private-receipt circuit so a payee can prove "paid at least ₦X a month for N months" to a landlord or lender, without revealing the employer, the exact amount or the bank account.
-
-### Later (towards mainnet)
-- **A licensed off-ramp partner in place of the Nomba sandbox:** a SEP-24/31 anchor or a regulated partner that takes USDC and pays the bank itself, so Payline never holds naira, with KYC through SEP-12 and real bank confirmations on every receipt.
-- **Scheduled payroll:** the employer approves a monthly budget once, and a spending policy on the treasury account lets each month's run go out on the set day, within that budget and to payees who already accepted.
-- **Best-rate routing across anchors:** ask several SEP-38 anchors for a firm quote and take the best one, with every receipt still showing the gap to the CBN rate.
-- **Statutory deductions:** PAYE tax and pension worked out in plain code and shown as separate receipt lines, never folded into the rate.
-- **Agent policies on chain:** each agent gets its own smart account with a daily cap and an allowlist of bank accounts, so the limits hold even if the agent's key is stolen.
-- **More corridors:** Ghana (cedi) and Kenya (shilling and M-Pesa) through local anchors, on the same contract and receipts.
-- **More funding chains:** Solana Devnet and Ethereum Sepolia through CCTP, then mainnet, with a funding screen in the dashboard.
-- **Accounting exports:** payroll and payout receipts straight into Xero and QuickBooks, in addition to today's CSV.
-- **An independent audit** of the contracts and the money path before any mainnet launch.
+- **Next (January 2027):**
+  - the hosted back end with a public status page
+  - the employer treasury on a passkey wallet
+  - API keys as capped on-chain signers
+  - published SDKs
+  - proof of income from payslips
+- **Then (Q1 2027), stronger proofs:**
+  - a zkTLS proof that the naira reached the bank, checked by the contract
+  - an oracle cross-check on every quoted rate, refused on chain if it is too far off
+  - proof of reserves for the anchor
+- **Later (towards mainnet):**
+  - a licensed off-ramp partner over SEP-31 in place of the Nomba sandbox
+  - a full SEP-1/10/6/24/38/31 anchor
+  - scheduled payroll
+  - best-rate routing across anchors
+  - PAYE and pension lines
+  - agent policies on chain
+  - Ghana and Kenya
+  - more CCTP chains
+  - accounting exports
+  - an independent audit
 
 ## License
 

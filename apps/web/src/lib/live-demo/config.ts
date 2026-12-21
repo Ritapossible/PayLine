@@ -43,7 +43,8 @@ function wholeNaira(raw: string | undefined, fallback: number): number | null {
   return Number(raw.trim());
 }
 
-function apiUrl(env: Env): string | null {
+/** The hosted API's base URL from PAYLINE_API_URL or NEXT_PUBLIC_PAYLINE_API_URL: https, or http on localhost. */
+export function apiUrl(env: Env): string | null {
   const raw = (env.PAYLINE_API_URL ?? env.NEXT_PUBLIC_PAYLINE_API_URL ?? "").trim();
   if (!raw) return null;
   try {

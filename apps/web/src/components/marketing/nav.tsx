@@ -13,6 +13,7 @@ const LINKS = [
   { href: "/agents", label: "Agents" },
   { href: "/developers", label: "Developers" },
   { href: "/demo", label: "Demo" },
+  { href: "/judge", label: "For judges" },
 ];
 
 export function MarketingNav() {
