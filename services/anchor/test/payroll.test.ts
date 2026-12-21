@@ -1,11 +1,12 @@
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { Address, Asset, Keypair, nativeToScVal, scValToNative, xdr, type Transaction } from "@stellar/stellar-sdk";
+import { Address, Asset, Keypair, StrKey, nativeToScVal, scValToNative, xdr, type Transaction } from "@stellar/stellar-sdk";
 import { BankRailError, type Bank, type BankRail, type ResolvedAccount, type TransferRequest, type TransferResult } from "@payline/bank-rail";
 import { bankRef, parseUnits, parseUsdc, type ReferenceRate } from "@payline/shared";
 import { loadEnvFile } from "../src/config.js";
 import { createDb, migrate, type Db } from "../src/db/index.js";
+import { retryLeg } from "../src/support.js";
 import { SimulationRefused } from "../src/chain.js";
 import { pricePayrollLeg } from "../src/pricing.js";
 import { QuoteService } from "../src/quotes.js";
@@ -79,8 +80,9 @@ class FakeChain implements PayrollChain {
     this.#last = `${contractId === CONTRACT ? "registry" : "sac"}.${method}${to ? ` -> ${to}` : ""}`;
     return Promise.resolve({} as Transaction);
   }
-  preparePayment(_signer: Keypair, destination: string, _asset: Asset, amount: bigint): Promise<Transaction> {
-    this.#last = `payment ${amount} -> ${destination}`;
+  preparePayTo(_signer: Keypair, destination: string, _asset: Asset, amount: bigint): Promise<Transaction> {
+    // As Chain.preparePayTo: a contract wallet takes a SAC transfer, a G account a classic payment.
+    this.#last = StrKey.isValidContract(destination) ? `sac.transfer -> ${destination}` : `payment ${amount} -> ${destination}`;
     return Promise.resolve({} as Transaction);
   }
   read(_source: string, _contractId: string, _method: string, args: xdr.ScVal[]): Promise<xdr.ScVal | undefined> {
@@ -272,6 +274,24 @@ describe.skipIf(!url)("payroll at the anchor", () => {
     expect(leg?.status).toBe("needs_support");
     expect(leg?.failure).toMatch(/promises 10000000 kobo/);
     expect(rail.sent).toHaveLength(0);
+  });
+
+  it("waits out RPC trouble on a leg, and an operator can send a stopped leg back", async () => {
+    const { quote } = await quotedLeg();
+    const chain = new FakeChain();
+    chain.read = () => Promise.reject(Object.assign(new Error("Request failed with status code 503"), { response: { status: 503 } }));
+    await settler(chain).tick();
+    let [leg] = await legsOfRun(db, API, 42n);
+    expect(leg).toMatchObject({ status: "awaiting_receipt", attempts: 1 });
+
+    const fixed = new FakeChain();
+    fixed.receipts.set("42:1", receiptFor(quote.id, { ngnOut: 10_000_000n }));
+    await db.query("update payroll_legs set next_attempt_at = null");
+    await settler(fixed).tick();
+    [leg] = await legsOfRun(db, API, 42n);
+    expect(leg).toMatchObject({ status: "needs_support", supportFrom: "awaiting_receipt" });
+    const back = await retryLeg(db, leg?.id ?? "");
+    expect(back.leg).toMatchObject({ status: "awaiting_receipt", attempts: 0, failure: null });
   });
 
   it("refuses a receipt written after its quote expired", async () => {

@@ -8,7 +8,9 @@
     "test": "vitest run",
     "start": "tsx src/main.ts",
     "smoke": "tsx smoke/e2e.ts",
-    "smoke:sep": "tsx smoke/sep.ts"
+    "smoke:sep": "tsx smoke/sep.ts",
+    "support:list": "tsx src/support-cli.ts list",
+    "support:retry": "tsx src/support-cli.ts retry"
   },
   "dependencies": {
     "@fastify/formbody": "8.0.2",

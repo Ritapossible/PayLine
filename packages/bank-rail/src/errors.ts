@@ -39,4 +39,14 @@ export class BankRailError extends Error {
   get retryable(): boolean {
     return this.code === "provider_unavailable";
   }
+
+  /**
+   * For a transfer: whether the provider plainly refused it, so no naira can
+   * have moved and the payer may be refunded. A duplicate reference means a
+   * transfer with that reference already exists; a lost or unreadable answer
+   * may hide an accepted one. Those must be looked up, never refunded.
+   */
+  get transferRefused(): boolean {
+    return this.code === "invalid_request" || this.code === "rejected" || this.code === "insufficient_balance" || this.code === "unauthorized";
+  }
 }
