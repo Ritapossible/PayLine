@@ -52,7 +52,7 @@ The contracts limit what each key can do, but several facts on chain are still o
 
 **Settler** (a hot key on the anchor host). This is the key to watch. It can:
 
-- write a single-payout receipt (`record_payout`) with amounts, rate, quote and bank reference hash of its choosing, as long as the rate passes the oracle guard and the deposit hash backs no other payout. The contract stores the `deposit_tx` it names (`payout_deposit`) but can't read that Stellar transaction, so whether the USDC really arrived is checked by comparing the two off chain;
+- write a single-payout receipt (`record_payout`) with amounts, rate, quote and bank reference hash of its choosing, as long as the rate passes the oracle guard and it names a non-zero deposit hash. One Stellar transaction may fund several payouts, so the same hash may back more than one receipt. The contract stores the `deposit_tx` it names (`payout_deposit`) but can't read that Stellar transaction, so whether the USDC really arrived is checked by comparing the two off chain;
 - mark any `Settled` receipt paid or refunded (`mark_bank_paid`, `mark_refunded`). That also removes it from what the anchor owes in `reserves()`, so a compromised settler can make the anchor's reserves look covered. If the admin has called `set_bank_proof`, marking paid needs a final zkTLS bank proof of the same transfer id; refunds never do;
 - choose the holder when committing a *single payout* receipt for private proofs (`commit_receipt`), because a payout has no payee account on chain. Those proofs are custodial (`PRIVATE_RECEIPTS.md`).
 

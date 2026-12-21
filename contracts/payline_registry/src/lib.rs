@@ -74,9 +74,9 @@ enum DataKey {
     CommittedPayout(u64),
     /// What the anchor owes on receipts still `Settled`.
     Owed,
-    /// The Stellar transaction that delivered a single payout's USDC.
+    /// The Stellar transaction that delivered a single payout's USDC. One
+    /// transaction may fund several payouts, so it is not unique.
     PayoutDeposit(u64),
-    /// The payout a deposit transaction backs, so one deposit backs one receipt.
     /// The bank-proof contract, once an admin requires bank proofs.
     BankProof,
 }
