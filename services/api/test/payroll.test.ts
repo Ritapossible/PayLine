@@ -239,6 +239,35 @@ describe.skipIf(!url)("payroll: payees, bank accounts, runs", () => {
     expect(announced[0]).toMatchObject({ id: run.id, status: "completed", legs: [{ status: "paid", bank_reference: "NMB-1" }, { status: "paid" }] });
   });
 
+  it("closes a run whose naira leg the anchor abandoned, showing it as needs_support; one still in needs_support keeps it open", async () => {
+    const ada = await onboard(owner, ownerToken, 6000);
+    h.registry.balances.set(h.registry.treasury.publicKey(), 1_000n * USDC);
+    const run = (await call<RunBody>("POST", "/v1/payroll-runs", employer, { lines: [{ payee_id: ada.id, gross_usdc: "100" }] })).body;
+    const tx = run.transactions[0] as TxBody;
+    expect((await submit(tx, employer, h.registry.treasury)).body.status).toBe("succeeded");
+    await h.payroll.syncDue();
+    const closed = async () => (await h.db.query<{ closed_at: Date | null }>("select closed_at from payroll_runs where id = $1", [run.id])).rows[0]?.closed_at ?? null;
+    const check = async () => {
+      await h.db.query("update payroll_runs set next_close_check_at = now() - interval '1 second' where id = $1", [run.id]);
+      await h.payroll.syncDue();
+    };
+
+    // Waiting on a person: the operator can still retry or refund it, so the run stays open.
+    h.anchor.moveLeg(BigInt(run.run_id), ada.id, { status: "needs_support", failure: "bank refused 5 times" });
+    await check();
+    expect(await closed()).toBeNull();
+
+    // Abandoned: the anchor never moves it again. It reads as needs_support, and the run closes.
+    h.anchor.moveLeg(BigInt(run.run_id), ada.id, { status: "abandoned", failure: "no receipt on-chain" });
+    const after = (await call<RunBody>("GET", `/v1/payroll-runs/${run.id}`, employer)).body;
+    expect(after.legs[0]).toMatchObject({ status: "needs_support", failure: "no receipt on-chain" });
+    expect(after.status).toBe("needs_support");
+    await check();
+    expect(await closed()).not.toBeNull();
+    const events = await h.db.query<{ data: { payroll_run: RunBody } }>("select data from events where type = 'payroll_run.settled'");
+    expect(events.rows.map((r) => r.data.payroll_run.id)).toEqual([run.id]);
+  });
+
   it("refuses a run the contract would refuse, before anything is signed", async () => {
     const ada = await onboard(owner, ownerToken, 5000);
     const invited = h.registry.seedPayee(Keypair.random().publicKey(), null);

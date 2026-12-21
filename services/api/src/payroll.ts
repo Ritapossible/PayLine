@@ -123,6 +123,12 @@ export interface RunLeg {
   readonly bankReference: string | null;
   readonly refundTx: string | null;
   readonly failure: string | null;
+  /**
+   * Nothing more will happen to this leg. Usually the same as a final status,
+   * but a leg the anchor abandoned shows as needs_support (a person should look
+   * at it) and is still final: the anchor never moves it again, so the run closes.
+   */
+  readonly final: boolean;
 }
 
 export interface PayrollRun {
@@ -327,6 +333,9 @@ const toBank = (r: Record<string, unknown>): BankAccount => ({
   accountMasked: String(r["account_masked"]),
   accountName: String(r["account_name"]),
 });
+
+/** The anchor's leg statuses it never moves a leg out of; `abandoned` shows as needs_support but is one of them. */
+const ANCHOR_FINAL = new Set<AnchorLegStatus>(["paid", "refunded", "abandoned"]);
 
 const ANCHOR_LEG: Record<AnchorLegStatus, LegStatus> = {
   awaiting_receipt: "settling",
@@ -978,6 +987,7 @@ export class PayrollService {
       else if (tx === "failed" || tx === "expired") status = tx;
       else if (!quoteId) status = "paid";
       else status = a && a.quoteId === quoteId ? ANCHOR_LEG[a.status] : "settling";
+      const anchorFinal = a !== undefined && a.quoteId === quoteId && ANCHOR_FINAL.has(a.status);
       const bankRef = String(l["bank_ref"]);
       return {
         payeeId,
@@ -1003,6 +1013,7 @@ export class PayrollService {
         bankReference: a?.bankReference ?? null,
         refundTx: a?.refundTx ?? null,
         failure: a?.failure ?? null,
+        final: FINAL_LEG.has(status) || (status === "needs_support" && anchorFinal),
       };
     });
 
@@ -1328,7 +1339,7 @@ export class PayrollService {
     );
     for (const { id, organization_id: organizationId } of rows) {
       const run = await this.#run(organizationId, id);
-      if (!run.legs.every((l) => FINAL_LEG.has(l.status))) {
+      if (!run.legs.every((l) => l.final)) {
         await this.#db.query("update payroll_runs set next_close_check_at = $2 where id = $1", [id, new Date(now.getTime() + CLOSE_CHECK_MS)]);
         continue;
       }
