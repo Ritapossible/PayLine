@@ -18,7 +18,7 @@ import { FundingService } from "./funding.js";
 import { PayoutService } from "./payouts.js";
 import { PayrollService } from "./payroll.js";
 import { PasskeyWalletService } from "./passkey-wallets.js";
-import { RpcRegistry } from "./registry.js";
+import { RpcRegistry, requireCurrentRegistry } from "./registry.js";
 import { PrivyVerifier } from "./privy.js";
 import { buildServer } from "./server.js";
 import { WebhookService } from "./webhooks.js";
@@ -59,6 +59,8 @@ export interface Runtime {
   readonly webhooks: WebhookService;
   readonly payroll: PayrollService;
   readonly funding?: FundingService;
+  /** Refuses (throws) when PAYLINE_CONTRACT_ID is an older payline_registry than this API needs. */
+  checkRegistry(): Promise<void>;
   http(logger: boolean): FastifyInstance;
 }
 
@@ -203,6 +205,7 @@ export async function createRuntime(config: ApiConfig, options: RuntimeOptions =
     webhooks,
     payroll,
     ...(funding ? { funding } : {}),
+    checkRegistry: () => requireCurrentRegistry(registry, log),
     http: (logger) =>
       buildServer({
         db,

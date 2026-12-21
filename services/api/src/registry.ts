@@ -82,6 +82,12 @@ export interface PrepareInput {
 
 export interface Registry {
   config(): Promise<RegistryConfig>;
+  /**
+   * The bank-proof contract the registry requires before a bank payout counts
+   * as paid, or null when it requires none. Only the current payline_registry
+   * has this read, so it also tells an older deployment apart.
+   */
+  bankProof(): Promise<string | null>;
   payee(id: number): Promise<ChainPayee | null>;
   destination(id: number): Promise<ChainDestination | null>;
   /** USDC held by `address`, read from the token contract. */
@@ -119,6 +125,26 @@ export interface WalletChain {
   deployWallet(accountWasmHash: string, constructorArgs: xdr.ScVal[]): Promise<{ contractId: string; hash: string }>;
   walletRules(contractId: string): Promise<TreasuryRules>;
   walletSettings(contractId: string): Promise<WalletSettings>;
+}
+
+/** What a deployment of payline_registry older than this API is told to do. */
+export const OLD_REGISTRY_MESSAGE =
+  "this PAYLINE_CONTRACT_ID is an older payline_registry (it has no bank_proof read, and its run_payroll takes legs without expected_usdc_wallet); redeploy with pnpm deploy:registry and set the new ID (DEPLOY.md, Before hosting this version)";
+
+/**
+ * Checks at start that PAYLINE_CONTRACT_ID is the payline_registry this API
+ * was built for. Throws when the contract refuses a read only the current
+ * registry has. When Soroban RPC does not answer, logs and returns: the API
+ * starts and serves while a dependency is down, and payroll calls answer
+ * chain_unavailable meanwhile.
+ */
+export async function requireCurrentRegistry(registry: Pick<Registry, "bankProof">, log: (message: string) => void): Promise<void> {
+  try {
+    await registry.bankProof();
+  } catch (error) {
+    if (error instanceof ContractRefused) throw new Error(`refusing to start: ${OLD_REGISTRY_MESSAGE}`);
+    log(`could not check payline_registry at start (${error instanceof Error ? error.message : String(error)}); carrying on`);
+  }
 }
 
 /** Every entry must be address credentials (V1 or protocol 30's V2) for `account`; anything else is refused before it is signed. */
@@ -258,6 +284,11 @@ export class RpcRegistry implements Registry, WalletChain {
       this.#config = undefined;
     });
     return this.#config;
+  }
+
+  async bankProof(): Promise<string | null> {
+    const value = await this.#read(this.#contractId, "bank_proof", []);
+    return typeof value === "string" ? value : null;
   }
 
   async payee(id: number): Promise<ChainPayee | null> {

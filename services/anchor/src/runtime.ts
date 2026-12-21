@@ -18,6 +18,7 @@ import { OracleCheck } from "./oracle-check.js";
 import { RatePublisher } from "./rate-publisher.js";
 import { BankProofSubmitter } from "./bank-proofs.js";
 import { reclaimProver } from "./reclaim-prover.js";
+import { requireCurrentRegistry } from "./registry-check.js";
 
 const NETWORK_TIMEOUT_MS = 30_000;
 
@@ -72,6 +73,7 @@ export async function createRuntime(config: AnchorConfig, log: (message: string)
   const chain = new Chain({ db, server, networkPassphrase: Networks.TESTNET, history: horizonHistory(horizon, HORIZON_URL) });
   const usdc = new Asset("USDC", config.usdcIssuer);
 
+  await requireCurrentRegistry((method) => chain.read(config.settler.publicKey(), config.contractId, method, []));
   const raw = await chain.read(config.settler.publicKey(), config.contractId, "config", []);
   if (!raw) throw new Error("payline_registry returned no config");
   const registry = scValToNative(raw) as RegistryConfig;

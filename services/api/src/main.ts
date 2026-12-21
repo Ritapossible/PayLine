@@ -21,6 +21,8 @@ loadEnvFile(resolve(dirname(fileURLToPath(import.meta.url)), "../../.."));
 const config = readConfig();
 const status = new WorkerStatus();
 const runtime = await createRuntime(config, { worker: status, log });
+// An older payline_registry would refuse every payroll run this version builds: stop here and say so.
+await runtime.checkRegistry();
 const applied = await migrate(runtime.db);
 if (applied.length) log(`applied migrations: ${applied.join(", ")}`);
 

@@ -34,6 +34,34 @@ another copy may already have taken over.
 
 ## Order and wiring
 
+> **Before hosting this version: redeploy the contracts.** The 21 Dec 2026
+> changes alter `payline_registry`'s interface: each `run_payroll` leg now
+> carries `expected_usdc_wallet`, one deposit may fund several payouts, and the
+> registry has an optional bank-proof gate. A registry deployed before that
+> refuses every payroll run this version builds. The API and the anchor check
+> at start and refuse to run against an older registry ("this
+> PAYLINE_CONTRACT_ID is an older payline_registry; redeploy with pnpm
+> deploy:registry"). Do this once, from your machine, before the services go up:
+>
+> 1. Build the contracts: `stellar contract build` in `contracts/` and in
+>    `contracts/treasury_account/`.
+> 2. `pnpm deploy:registry`: a new registry with the naira rate feed (deployed
+>    once, reused after). It writes `PAYLINE_CONTRACT_ID` and
+>    `RATE_FEED_CONTRACT_ID` to `.env` and `deploy/testnet.json`.
+> 3. `pnpm deploy:bank-proof`: a proof contract bound to the new registry
+>    (`BANK_PROOF_CONTRACT_ID`).
+> 4. `pnpm deploy:treasury-kit`: the passkey wallet parts (`TREASURY_KIT_*`).
+> 5. Put the new IDs in the host's variables: `PAYLINE_CONTRACT_ID` on the API and
+>    the anchor, `RATE_FEED_CONTRACT_ID` (with `RATE_FEED_SECRET`) and
+>    `BANK_PROOF_CONTRACT_ID` on the anchor, and the `TREASURY_KIT_*` IDs on the
+>    API. Never edit `deploy/testnet.json` by hand: the scripts keep it.
+> 6. Run the smokes again against the new IDs: `pnpm smoke:registry`,
+>    `pnpm smoke:treasury-account`, then `pnpm smoke:payroll` and
+>    `pnpm smoke:funding` once the API and the anchor are up.
+> 7. The web app takes its contract IDs for /judge from `deploy/testnet.json`
+>    when it is built (`apps/web/src/lib/judge/evidence.ts`, checked by its
+>    test): copy the new values there, commit both, and redeploy the site.
+
 1. **Postgres.** One Postgres 16 database.
 2. **anchor.** Give it a public https URL, then set `ANCHOR_BASE_URL` to exactly
    that URL. Its host is the anchor's SEP-10 home domain. At start the anchor

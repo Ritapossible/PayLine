@@ -107,6 +107,15 @@ export class FakeRegistry implements Registry, WalletChain {
     return Promise.resolve({ admin: t, treasury: t, token: USDC_SAC, anchor: this.anchorAccount, settler: this.anchorAccount, feeTo: this.feeTo, feeBps: 50 });
   }
 
+  /** An older payline_registry, deployed before bank_proof and expected_usdc_wallet. */
+  old = false;
+
+  bankProof(): Promise<string | null> {
+    if (this.failing) return Promise.reject(new ChainUnavailable("rpc down"));
+    if (this.old) return Promise.reject(new ContractRefused("HostError: Error(WasmVm, MissingValue) trying to invoke non-existent contract function bank_proof", null));
+    return Promise.resolve(null);
+  }
+
   /** Contract reads of payees, to show how many the API makes. */
   payeeReads = 0;
 
