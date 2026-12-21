@@ -4,6 +4,7 @@ import type { AnchorPayout } from "../src/anchor.js";
 import { anchorReference, moveAllowed } from "../src/payouts.js";
 import { csvField } from "../src/routes-payouts.js";
 import { CONTRACT_ID, bearer, harness, truncate, url, type Harness } from "./helpers.js";
+import { ABANDONED_AFTER_MS } from "../src/idempotency.js";
 
 interface QuoteBody {
   id: string;
@@ -142,6 +143,41 @@ describe.skipIf(!url)("banks, quotes and payouts", () => {
       ]);
       expect((await withKey("quote-3")).json()).toMatchObject({ code: "idempotency_conflict" });
       expect((await withKey("x".repeat(256))).statusCode).toBe(400);
+    });
+
+    it("lets a repeat take over an Idempotency-Key whose first request died without an answer", async () => {
+      const withKey = (k: string) =>
+        h.app.inject({
+          method: "POST",
+          url: "/v1/quotes",
+          headers: { ...bearer(key), "idempotency-key": k },
+          payload: { amount_ngn: "50000", bank_code: "058", account_number: "0123456789" },
+        });
+      expect((await withKey("died-1")).statusCode).toBe(201);
+      // As if the process had stopped mid-request: the row is claimed, with no answer.
+      const orphan = (ageMs: number) =>
+        h.db.query("update idempotency_keys set status_code = null, response = null, created_at = $2 where key = $1", ["died-1", new Date(Date.now() - ageMs)]);
+      const quotes = () => h.anchor.calls.filter((c) => c === "POST /sep38/quote").length;
+
+      // Still within the window: it may be running, so a repeat is refused.
+      await orphan(ABANDONED_AFTER_MS - 30_000);
+      const running = await withKey("died-1");
+      expect(running.statusCode).toBe(409);
+      expect(running.json<{ message: string }>().message).toMatch(/still running/);
+
+      // Past it: the repeat runs in its place, once, and its answer is kept.
+      await orphan(ABANDONED_AFTER_MS + 30_000);
+      const before = quotes();
+      const both = await Promise.all([withKey("died-1"), withKey("died-1")]);
+      // One runs; the other is refused while it runs, or replays its answer if it came second.
+      expect(quotes()).toBe(before + 1);
+      const ran = both.filter((r) => r.statusCode === 201 && r.headers["idempotent-replayed"] === undefined);
+      expect(ran).toHaveLength(1);
+      const id = ran[0]?.json<QuoteBody>().id;
+      for (const r of both) expect(r.statusCode === 409 || r.json<QuoteBody>().id === id).toBe(true);
+      const replay = await withKey("died-1");
+      expect(replay.headers["idempotent-replayed"]).toBe("true");
+      expect(replay.json<QuoteBody>().id).toBe(id);
     });
 
     it("keeps quotes to their organization", async () => {
