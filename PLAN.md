@@ -96,6 +96,7 @@ No new features after this point. Only the items in this plan and fixes.
 - [x] README in the judges' order (16 Dec): a quick live check first (an agent pays a bank over x402), a status column on every surface, and what is live, built but not yet run on testnet, and not built, said plainly
 - [ ] Docs page; AGENTS.md
 - [x] `/judge` page (21 Dec): one click runs the live checks (`verify_receipt_proof` on testnet, the API refusing an agent over its cap), five refused attacks, every proven transaction linked; drift test against `deploy/testnet.json`. `ROADMAP.md` written
+- [x] Standard Stellar anchor (21 Dec): SEP-12 customers with a bank name check, SEP-6 withdraw and withdraw-exchange, SEP-24 hosted form, SEP-31 receive, SEP-38 by `buy_amount` or `sell_amount`, memo-id deposit matching. Stellar's anchor test suite: 60/60 for SEP-1, 10, 12, 31, 38 (`docs/ANCHOR.md`)
 - [x] Deploy setup for the API, anchor and MCP server (16 Dec): one `Dockerfile`, `PORT` from the host, proxy hop counts for the rate limits, every setting in `DEPLOY.md`; nothing deployed yet
 - [ ] Web on Vercel (live at https://payline.r3ta.xyz, 19 Dec), API, anchor and MCP server on Railway at `api.`, `anchor.` and `mcp.payline.r3ta.xyz`
 - [ ] Demo video under 3 minutes; check git history for secrets

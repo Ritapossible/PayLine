@@ -356,7 +356,7 @@ export class AnchorClient {
 
   async #authed(method: string, path: string, body?: unknown): Promise<unknown> {
     const first = await this.#request(method, path, body, await this.#currentToken());
-    if (first.status !== 401) return this.#result(first);
+    if (!needsSignIn(first)) return this.#result(first);
     // The token may have been revoked or the anchor restarted with a new secret: sign in again, once.
     this.#token = null;
     return this.#result(await this.#request(method, path, body, await this.#currentToken()));
@@ -422,4 +422,11 @@ export class AnchorClient {
     const message = typeof b["error"] === "string" ? b["error"] : `anchor answered ${res.status}`;
     throw new AnchorError(res.status, code, message);
   }
+}
+
+/** SEP-10/SEP-12/SEP-31: a missing, expired or revoked token is 403 `authentication_required` (401 from older anchors). */
+function needsSignIn(res: { status: number; body: unknown }): boolean {
+  if (res.status === 401) return true;
+  if (res.status !== 403 || typeof res.body !== "object" || res.body === null) return false;
+  return (res.body as { type?: unknown }).type === "authentication_required";
 }

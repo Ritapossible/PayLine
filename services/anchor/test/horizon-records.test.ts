@@ -33,6 +33,7 @@ describe("toIncoming", () => {
       txHash: "e8cd84c9e84810b423cede2d68fec24bb17794b8d05ab82fe876425132aedecf",
       from: PAYER,
       muxId: 1042n,
+      memoId: null,
       amountUsdc: 10_890_817n,
       receivedAt: new Date("2026-12-16T05:03:13Z"),
     });
@@ -70,5 +71,26 @@ describe("toIncoming", () => {
       ...usdc,
     } as unknown as Horizon.ServerApi.OperationRecord;
     expect(toIncoming(classic, ANCHOR, ISSUER)).toMatchObject([{ muxId: 7n, amountUsdc: 35_000_000n }]);
+  });
+
+  it("reads a memo id from the joined transaction, and nothing else", () => {
+    const classic = (attr: object | undefined) =>
+      ({
+        id: "1",
+        paging_token: "1",
+        transaction_successful: true,
+        type: "payment",
+        created_at: "2026-12-21T10:00:00Z",
+        transaction_hash: "ab".repeat(32),
+        from: PAYER,
+        to: ANCHOR,
+        amount: "3.5",
+        ...usdc,
+        ...(attr ? { transaction_attr: attr } : {}),
+      }) as unknown as Horizon.ServerApi.OperationRecord;
+    expect(toIncoming(classic({ memo_type: "id", memo: "1042" }), ANCHOR, ISSUER)).toMatchObject([{ muxId: null, memoId: 1042n }]);
+    expect(toIncoming(classic({ memo_type: "text", memo: "1042" }), ANCHOR, ISSUER)).toMatchObject([{ memoId: null }]);
+    expect(toIncoming(classic({ memo_type: "id", memo: "18446744073709551616" }), ANCHOR, ISSUER)).toMatchObject([{ memoId: null }]);
+    expect(toIncoming(classic(undefined), ANCHOR, ISSUER)).toMatchObject([{ memoId: null }]);
   });
 });

@@ -10,6 +10,8 @@
     "smoke": "tsx smoke/e2e.ts"
   },
   "dependencies": {
+    "@fastify/formbody": "8.0.2",
+    "@fastify/multipart": "9.3.0",
     "@payline/bank-rail": "workspace:*",
     "@payline/db": "workspace:*",
     "@payline/shared": "workspace:*",

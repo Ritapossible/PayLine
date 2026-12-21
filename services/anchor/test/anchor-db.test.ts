@@ -87,6 +87,7 @@ describe.skipIf(!url)("anchor with Postgres", () => {
       txHash: "aa".repeat(32),
       from: payer,
       muxId: payout.muxId,
+      memoId: null,
       amountUsdc,
       receivedAt: now,
       ...overrides,
@@ -192,6 +193,20 @@ describe.skipIf(!url)("anchor with Postgres", () => {
     expect(rows[0]).toEqual({ n: 1 });
   });
 
+  it("matches a plain-address payment whose memo id is a payout's muxed id, as SEP wallets pay", async () => {
+    const { payout, total } = await newPayout();
+    expect(await applyPayment(db, "c", payment(payout, total, { muxId: null, memoId: payout.muxId }))).toEqual({ kind: "match", payoutId: payout.id });
+    const { rows } = await db.query("select status, deposit_tx from payouts where id = $1", [payout.id]);
+    expect(rows[0]).toMatchObject({ status: "funded" });
+    const memo = await db.query("select memo_id::text as memo from deposits");
+    expect(memo.rows[0]).toEqual({ memo: payout.muxId.toString() });
+  });
+
+  it("treats a memo id that names no payout as a plain payment", async () => {
+    const { payout } = await newPayout();
+    expect(await applyPayment(db, "c", payment(payout, 5n, { muxId: null, memoId: 987_654n }))).toBeNull();
+  });
+
   it("arms a payout for one wallet, one waiting payout per wallet", async () => {
     const a = await newPayout("x-a");
     const b = await newPayout("x-b");
@@ -285,6 +300,7 @@ describe("decide", () => {
     txHash: "aa",
     from: "G",
     muxId: 1000n,
+    memoId: null,
     amountUsdc: 100n,
     receivedAt: new Date("2026-12-15T10:05:00Z"),
   };

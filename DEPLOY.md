@@ -145,7 +145,7 @@ step on `/demo`, goes on the web host as a server-only variable (no
 | `SEP10_SIGNING_SECRET` | yes | yes | Signs SEP-10 challenges only |
 | `SEP10_JWT_SECRET` | yes | yes | Signs SEP-10 tokens (32+ bytes) |
 | `BANK_REF_SECRET` | yes | yes | Keys the on-chain bank references (32+ bytes). Never change it once payouts exist |
-| `ANCHOR_BASE_URL` | yes on a host | no | The anchor's public https URL (default `http://localhost:8787`) |
+| `ANCHOR_BASE_URL` | yes on a host | no | The anchor's public https URL (default `http://localhost:8787`). `stellar.toml`, the SEP-10 issuer and the SEP-24 form links are built from it, so wallets reach the anchor only if it is right |
 | `PORT` | set by the host | no | The port to listen on; `ANCHOR_PORT` wins if both are set |
 | `ANCHOR_PORT` | no | no | Local port (default 8787) |
 | `ANCHOR_SPREAD_BPS` | no | no | Spread below the CBN rate (default 100) |

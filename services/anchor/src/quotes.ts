@@ -1,10 +1,10 @@
 import { Account, MuxedAccount, StrKey } from "@stellar/stellar-sdk";
 import type { Bank, BankRail } from "@payline/bank-rail";
 import { bankRef, type ReferenceRate } from "@payline/shared";
-import type { Db } from "./db/index.js";
+import { withTransaction, type Db, type Queryable } from "./db/index.js";
 import { newId } from "@payline/shared";
-import { priceNairaPayout, pricePayrollLeg, type Price } from "./pricing.js";
-import { getPayoutByReference, getQuote, toBankAccount, toPayout, toQuote, type BankAccountRow, type PayoutRow, type QuoteRow } from "./store.js";
+import { priceAmount, pricePayrollLeg, type Price, type QuoteAmount } from "./pricing.js";
+import { getPayoutByReference, getQuote, getSep38Quote, toBankAccount, toPayout, toQuote, toSep38Quote, type BankAccountRow, type PayoutRow, type QuoteRow, type Sep38QuoteRow } from "./store.js";
 
 export class QuoteError extends Error {
   override readonly name = "QuoteError";
@@ -52,16 +52,32 @@ export class QuoteService {
     return this.#o.now?.() ?? new Date();
   }
 
-  async bank(code: string): Promise<Bank> {
+  async #bankList(): Promise<Map<string, Bank>> {
     const ttl = this.#o.bankCacheMs ?? 3_600_000;
     const now = Date.now();
     if (!this.#banks || now - this.#banks.at > ttl) {
       const banks = await this.#o.rail.listBanks();
       this.#banks = { at: now, byCode: new Map(banks.map((b) => [b.code, b])) };
     }
-    const bank = this.#banks.byCode.get(code);
+    return this.#banks.byCode;
+  }
+
+  async bank(code: string): Promise<Bank> {
+    const bank = (await this.#bankList()).get(code);
     if (!bank) throw new QuoteError("unknown_bank", `bank code ${code} is not on the provider's bank list`);
     return bank;
+  }
+
+  /** Every bank the provider can pay, by name. Cached like bank(). */
+  async banks(): Promise<readonly Bank[]> {
+    return [...(await this.#bankList()).values()].sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /** Asks the bank for the account name. Moves nothing and stores nothing. */
+  async nameCheck(bankCode: string, accountNumber: string): Promise<{ bankName: string; accountName: string }> {
+    const bank = await this.bank(bankCode);
+    const resolved = await this.#o.rail.resolveAccount(bankCode, accountNumber);
+    return { bankName: bank.name, accountName: resolved.accountName };
   }
 
   /**
@@ -69,12 +85,11 @@ export class QuoteService {
    * The account name comes from the bank before any money moves; the transfer
    * later uses this exact name.
    */
-  async createQuote(input: { amountKobo: bigint; bankCode: string; accountNumber: string; account?: string }): Promise<QuoteRow> {
+  async createQuote(input: ({ amountKobo: bigint } | { sellUsdc: bigint }) & { bankCode: string; accountNumber: string; account?: string }): Promise<QuoteRow> {
     const bank = await this.bank(input.bankCode);
     const account = await this.#o.rail.resolveAccount(input.bankCode, input.accountNumber);
     const reference = await this.#o.referenceRate();
-    const price = priceNairaPayout({
-      amountKobo: input.amountKobo,
+    const price = priceAmount("amountKobo" in input ? { buyKobo: input.amountKobo } : { sellUsdc: input.sellUsdc }, {
       referenceRate: reference.rate,
       spreadBps: this.#o.spreadBps,
       feeBps: this.#o.feeBps,
@@ -137,12 +152,13 @@ export class QuoteService {
   async #insertQuote(
     kind: "payout" | "payroll",
     price: Price,
-    reference: ReferenceRate,
+    reference: Pick<ReferenceRate, "rateDate" | "sourceSha256">,
     bank: { bankCode: string; bankName: string; accountNumber: string; accountName: string; bankRef: Buffer },
     account: string | null,
+    options: { client?: Queryable; expiresAt?: Date; spreadBps?: number; feeBps?: number } = {},
   ): Promise<QuoteRow> {
     const now = this.#now();
-    const { rows } = await this.#o.db.query(
+    const { rows } = await (options.client ?? this.#o.db).query(
       `insert into quotes (id, amount_kobo, pay_usdc, fee_usdc, total_usdc, offered_rate, executed_rate,
          reference_rate, reference_date, reference_sha256, gap_bps, spread_bps, fee_bps,
          bank_code, bank_name, account_number, account_name, bank_ref, expires_at, created_at, account, kind)
@@ -160,20 +176,108 @@ export class QuoteService {
         reference.rateDate,
         reference.sourceSha256,
         price.gapBps,
-        this.#o.spreadBps,
-        kind === "payroll" ? 0 : this.#o.feeBps,
+        options.spreadBps ?? this.#o.spreadBps,
+        kind === "payroll" ? 0 : (options.feeBps ?? this.#o.feeBps),
         bank.bankCode,
         bank.bankName,
         bank.accountNumber,
         bank.accountName,
         bank.bankRef,
-        new Date(now.getTime() + this.#o.quoteTtlSeconds * 1000),
+        options.expiresAt ?? new Date(now.getTime() + this.#o.quoteTtlSeconds * 1000),
         now,
         account,
         kind,
       ],
     );
     return toQuote(rows[0] as Record<string, unknown>);
+  }
+
+  /**
+   * A firm SEP-38 price for a fixed naira amount before the bank account is
+   * known: SEP-6 and SEP-31 name the receiver after quoting. The numbers are
+   * computed exactly as createQuote computes them and are binding until
+   * `expires_at`; bindQuote later ties them to one checked bank account.
+   */
+  async createUnboundQuote(input: { amount: QuoteAmount; account: string; context: "sep6" | "sep31" }): Promise<Sep38QuoteRow> {
+    const reference = await this.#o.referenceRate();
+    const price = priceAmount(input.amount, { referenceRate: reference.rate, spreadBps: this.#o.spreadBps, feeBps: this.#o.feeBps });
+    const now = this.#now();
+    const { rows } = await this.#o.db.query(
+      `insert into sep38_quotes (id, account, context, amount_kobo, pay_usdc, fee_usdc, total_usdc, offered_rate, executed_rate,
+         reference_rate, reference_date, reference_sha256, gap_bps, spread_bps, fee_bps, expires_at, created_at)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+       returning *`,
+      [
+        newId("sq", now.getTime()),
+        input.account,
+        input.context,
+        price.amountKobo.toString(),
+        price.payUsdc.toString(),
+        price.feeUsdc.toString(),
+        price.totalUsdc.toString(),
+        price.offeredRate.toString(),
+        price.executedRate.toString(),
+        price.referenceRate.toString(),
+        reference.rateDate,
+        reference.sourceSha256,
+        price.gapBps,
+        this.#o.spreadBps,
+        this.#o.feeBps,
+        new Date(now.getTime() + this.#o.quoteTtlSeconds * 1000),
+        now,
+      ],
+    );
+    return toSep38Quote(rows[0] as Record<string, unknown>);
+  }
+
+  /** An unbound SEP-38 quote, only for the account that asked for it. */
+  async unboundQuote(id: string, account: string): Promise<Sep38QuoteRow | null> {
+    const quote = await getSep38Quote(this.#o.db, id);
+    return quote && quote.account === account ? quote : null;
+  }
+
+  /**
+   * Ties an unbound SEP-38 quote to one bank account, checked with the bank
+   * first, and returns the ordinary quote the engine pays from: same naira,
+   * same USDC, same rates, same expiry. A quote binds once; binding it again,
+   * or after it expired, is refused.
+   */
+  async bindQuote(input: { quoteId: string; account: string; bankCode: string; accountNumber: string }): Promise<QuoteRow> {
+    const unbound = await this.unboundQuote(input.quoteId, input.account);
+    if (!unbound) throw new QuoteError("quote_not_found", `quote ${input.quoteId} does not exist`);
+    if (unbound.boundQuoteId !== null) throw new QuoteError("quote_used", `quote ${unbound.id} is already in use`);
+    if (unbound.expiresAt.getTime() <= this.#now().getTime()) throw new QuoteError("quote_expired", `quote ${unbound.id} has expired`);
+    const bank = await this.bank(input.bankCode);
+    const resolved = await this.#o.rail.resolveAccount(input.bankCode, input.accountNumber);
+    const price: Price = {
+      amountKobo: unbound.amountKobo,
+      payUsdc: unbound.payUsdc,
+      feeUsdc: unbound.feeUsdc,
+      totalUsdc: unbound.totalUsdc,
+      offeredRate: unbound.offeredRate,
+      executedRate: unbound.executedRate,
+      referenceRate: unbound.referenceRate,
+      gapBps: unbound.gapBps,
+    };
+    return withTransaction(this.#o.db, async (client) => {
+      const quote = await this.#insertQuote(
+        "payout",
+        price,
+        { rateDate: unbound.referenceDate, sourceSha256: unbound.referenceSha256 },
+        {
+          bankCode: input.bankCode,
+          bankName: bank.name,
+          accountNumber: input.accountNumber,
+          accountName: resolved.accountName,
+          bankRef: bankRef(this.#o.bankRefSecret, input.bankCode, input.accountNumber),
+        },
+        input.account,
+        { client, expiresAt: unbound.expiresAt, spreadBps: unbound.spreadBps, feeBps: unbound.feeBps },
+      );
+      const bound = await client.query("update sep38_quotes set bound_quote_id = $2 where id = $1 and bound_quote_id is null", [unbound.id, quote.id]);
+      if (bound.rowCount !== 1) throw new QuoteError("quote_used", `quote ${unbound.id} is already in use`);
+      return quote;
+    });
   }
 
   /**

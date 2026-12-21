@@ -1,7 +1,9 @@
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
+import formbody from "@fastify/formbody";
+import multipart from "@fastify/multipart";
 import { BankRailError } from "@payline/bank-rail";
 import { MoneyError, NGN_DECIMALS, USDC_DECIMALS, formatUnits, maskAccount, parseNgn, parseUsdc } from "@payline/shared";
-import { priceNairaPayout, PricingError } from "../pricing.js";
+import { priceAmount, PricingError, type QuoteAmount } from "../pricing.js";
 import { QuoteError, type QuoteService } from "../quotes.js";
 import { armPayout, disarmPayout, getPayout, nameTransaction, getQuote, type PayoutRow, type QuoteRow } from "../store.js";
 import type { Db } from "../db/index.js";
@@ -9,7 +11,10 @@ import { PayrollLegError, legsOfRun, registerPayrollLegs, type PayrollLegRow } f
 import type { BankAccountRow } from "../store.js";
 import type { ReferenceRate } from "@payline/shared";
 import { Sep10Error, type Sep10 } from "@payline/stellar";
-import { assetIds, priceBody, quoteBody, ratio } from "./sep38.js";
+import { assetIds, priceBody, quoteBody, ratio, unboundQuoteBody } from "./sep38.js";
+import { registerSepRoutes } from "./sep.js";
+import type { CustomerService } from "../sep/customers.js";
+import type { SepTransactions } from "../sep/transactions.js";
 
 export interface ServerOptions {
   readonly db: Db;
@@ -25,6 +30,8 @@ export interface ServerOptions {
   readonly spreadBps: number;
   readonly feeBps: number;
   readonly logger?: boolean;
+  /** SEP-6, SEP-12, SEP-24 and SEP-31. Left out, only SEP-10, SEP-38 and Payline's own routes are served. */
+  readonly sep?: { readonly customers: CustomerService; readonly transactions: SepTransactions };
 }
 
 /** Errors that are the caller's fault, mapped to a status and a stable code. */
@@ -54,10 +61,14 @@ const CONTEXTS = ["sep6", "sep31"];
 export function buildServer(o: ServerOptions): FastifyInstance {
   const app = Fastify({ logger: o.logger ?? false, bodyLimit: 16 * 1024 });
   const ids = assetIds(o.usdcIssuer);
+  // SEP-12, SEP-24 and SEP-31 clients may send form or multipart bodies. Files are not accepted.
+  void app.register(formbody, { bodyLimit: 16 * 1024 });
+  void app.register(multipart, { attachFieldsToBody: "keyValues", limits: { files: 0, fields: 40, fieldSize: 1024 } });
 
   app.setErrorHandler((error, _request, reply) => {
     if (error instanceof HttpError) return reply.status(error.status).send({ error: error.message, code: error.code });
-    if (error instanceof Sep10Error) return reply.status(401).send({ error: error.message, code: "unauthorized" });
+    // SEP-12 and SEP-31 name this response: 403 with type authentication_required.
+    if (error instanceof Sep10Error) return reply.status(403).send({ type: "authentication_required", error: error.message, code: "unauthorized" });
     if (error instanceof QuoteError) return reply.status(QUOTE_STATUS[error.code]).send({ error: error.message, code: error.code });
     if (error instanceof PayrollLegError) {
       return reply.status(error.code === "quote_not_found" ? 404 : error.code === "invalid_leg" ? 400 : 409).send({ error: error.message, code: error.code });
@@ -75,40 +86,73 @@ export function buildServer(o: ServerOptions): FastifyInstance {
 
   const authed = (request: FastifyRequest) => o.sep10.verify(request.headers.authorization);
 
+  // SEP-10: a bad account or challenge at /auth is the client's request error (400).
+  // A missing or bad token on the protected endpoints is 403 authentication_required.
+  const asBadRequest = (error: unknown): never => {
+    if (error instanceof Sep10Error) throw new HttpError(400, "invalid_challenge", error.message);
+    throw error;
+  };
+  const challengeStep = <T>(work: () => T): T => {
+    try {
+      return work();
+    } catch (error) {
+      return asBadRequest(error);
+    }
+  };
+  const challengeStepAsync = <T>(work: () => Promise<T>): Promise<T> => work().catch(asBadRequest);
+
   app.get("/health", () => ({ ok: true }));
 
   app.get("/.well-known/stellar.toml", (_request, reply) =>
-    reply.type("text/plain").send(
-      [
-        `NETWORK_PASSPHRASE="${o.networkPassphrase}"`,
-        `SIGNING_KEY="${o.signingKey}"`,
-        `WEB_AUTH_ENDPOINT="${o.baseUrl}/auth"`,
-        `ANCHOR_QUOTE_SERVER="${o.baseUrl}/sep38"`,
-        `ACCOUNTS=["${o.anchorAccount}"]`,
-        "",
-        "[DOCUMENTATION]",
-        `ORG_NAME="Payline (sandbox anchor, Stellar testnet)"`,
-        `ORG_DESCRIPTION="Testnet-only anchor: USDC in, naira out through a provider sandbox. No real money moves."`,
-        "",
-        "[[CURRENCIES]]",
-        `code="USDC"`,
-        `issuer="${o.usdcIssuer}"`,
-        `status="test"`,
-        "",
-      ].join("\n"),
-    ),
+    reply
+      .type("text/plain")
+      .header("access-control-allow-origin", "*")
+      .send(
+        [
+          `VERSION="2.7.0"`,
+          `NETWORK_PASSPHRASE="${o.networkPassphrase}"`,
+          `SIGNING_KEY="${o.signingKey}"`,
+          `WEB_AUTH_ENDPOINT="${o.baseUrl}/auth"`,
+          `ANCHOR_QUOTE_SERVER="${o.baseUrl}/sep38"`,
+          ...(o.sep
+            ? [
+                `TRANSFER_SERVER="${o.baseUrl}/sep6"`,
+                `TRANSFER_SERVER_SEP0024="${o.baseUrl}/sep24"`,
+                `DIRECT_PAYMENT_SERVER="${o.baseUrl}/sep31"`,
+                `KYC_SERVER="${o.baseUrl}/kyc"`,
+              ]
+            : []),
+          `ACCOUNTS=["${o.anchorAccount}"]`,
+          "",
+          "[DOCUMENTATION]",
+          `ORG_NAME="Payline (sandbox anchor, Stellar testnet)"`,
+          `ORG_URL="https://payline.r3ta.xyz"`,
+          `ORG_DESCRIPTION="Testnet-only anchor: USDC in, naira out to Nigerian bank accounts through a provider sandbox. No real money moves."`,
+          "",
+          "[[CURRENCIES]]",
+          `code="USDC"`,
+          `issuer="${o.usdcIssuer}"`,
+          `status="test"`,
+          `is_asset_anchored=false`,
+          `anchor_asset_type="fiat"`,
+          `anchor_asset="USD"`,
+          `display_decimals=2`,
+          `desc="Circle's testnet USDC. Withdraw it as naira to any Nigerian bank account."`,
+          "",
+        ].join("\n"),
+      ),
   );
 
   // SEP-10
   app.get<{ Querystring: { account: string } }>(
     "/auth",
     { schema: { querystring: { type: "object", required: ["account"], properties: { account: { type: "string" } } } } },
-    (request) => ({ transaction: o.sep10.challenge(request.query.account), network_passphrase: o.networkPassphrase }),
+    (request) => ({ transaction: challengeStep(() => o.sep10.challenge(request.query.account)), network_passphrase: o.networkPassphrase }),
   );
   app.post<{ Body: { transaction: string } }>(
     "/auth",
     { schema: { body: { type: "object", required: ["transaction"], properties: { transaction: { type: "string", maxLength: 8192 } } } } },
-    async (request) => ({ token: await o.sep10.token(request.body.transaction) }),
+    async (request) => ({ token: await challengeStepAsync(() => o.sep10.token(request.body.transaction)) }),
   );
 
   // SEP-38
@@ -144,6 +188,9 @@ export function buildServer(o: ServerOptions): FastifyInstance {
       if (q.buy_asset === ids.ngn && q.buy_amount !== undefined) {
         return { sell_assets: [{ asset: ids.usdc, price, decimals: USDC_DECIMALS }] };
       }
+      // Naira cannot be sold to this anchor, and USDC cannot be bought: nothing to offer.
+      if (q.sell_asset === ids.ngn) return { buy_assets: [] };
+      if (q.buy_asset === ids.usdc) return { sell_assets: [] };
       throw new HttpError(400, "unsupported_pair", `this anchor sells ${ids.ngn} for ${ids.usdc}`);
     },
   );
@@ -168,9 +215,8 @@ export function buildServer(o: ServerOptions): FastifyInstance {
     async (request) => {
       const q = request.query;
       checkPair(q.sell_asset, q.buy_asset, q.context);
-      const amountKobo = buyAmount(q.buy_amount, q.sell_amount);
       const reference = await o.referenceRate();
-      const price = priceNairaPayout({ amountKobo, referenceRate: reference.rate, spreadBps: o.spreadBps, feeBps: o.feeBps });
+      const price = priceAmount(quoteAmount(q.buy_amount, q.sell_amount), { referenceRate: reference.rate, spreadBps: o.spreadBps, feeBps: o.feeBps });
       return priceBody(price, ids);
     },
   );
@@ -182,8 +228,8 @@ export function buildServer(o: ServerOptions): FastifyInstance {
     sell_amount?: string;
     context: string;
     buy_delivery_method?: string;
-    payline_bank_code: string;
-    payline_account_number: string;
+    payline_bank_code?: string;
+    payline_account_number?: string;
   }
   app.post<{ Body: QuoteBody }>(
     "/sep38/quote",
@@ -191,7 +237,7 @@ export function buildServer(o: ServerOptions): FastifyInstance {
       schema: {
         body: {
           type: "object",
-          required: ["sell_asset", "buy_asset", "context", "payline_bank_code", "payline_account_number"],
+          required: ["sell_asset", "buy_asset", "context"],
           properties: {
             sell_asset: { type: "string" },
             buy_asset: { type: "string" },
@@ -213,20 +259,45 @@ export function buildServer(o: ServerOptions): FastifyInstance {
       if (b.buy_delivery_method !== undefined && b.buy_delivery_method !== "bank_account") {
         throw new HttpError(400, "unsupported_delivery_method", "the only delivery method is bank_account");
       }
-      const quote = await o.quotes.createQuote({
-        amountKobo: buyAmount(b.buy_amount, b.sell_amount),
-        bankCode: b.payline_bank_code,
-        accountNumber: b.payline_account_number,
-        account,
-      });
+      const amount = quoteAmount(b.buy_amount, b.sell_amount);
+      // Without Payline's bank fields the quote is a plain SEP-38 price: SEP-6 and SEP-31 name the bank account later.
+      if (b.payline_bank_code === undefined && b.payline_account_number === undefined) {
+        const unbound = await o.quotes.createUnboundQuote({ amount, account, context: b.context === "sep31" ? "sep31" : "sep6" });
+        return reply.status(201).send(unboundQuoteBody(unbound, ids));
+      }
+      if (b.payline_bank_code === undefined || b.payline_account_number === undefined) {
+        throw new HttpError(400, "invalid_request", "send both payline_bank_code and payline_account_number, or neither");
+      }
+      const fixed = "buyKobo" in amount ? { amountKobo: amount.buyKobo } : { sellUsdc: amount.sellUsdc };
+      const quote = await o.quotes.createQuote({ ...fixed, bankCode: b.payline_bank_code, accountNumber: b.payline_account_number, account });
       return reply.status(201).send(quoteBody(quote, ids));
     },
   );
 
   app.get<{ Params: { id: string } }>("/sep38/quote/:id", async (request) => {
     const account = await authed(request);
+    if (request.params.id.startsWith("sq_")) {
+      const unbound = await o.quotes.unboundQuote(request.params.id, account);
+      if (!unbound) throw new HttpError(404, "quote_not_found", "quote not found");
+      return unboundQuoteBody(unbound, ids);
+    }
     return quoteBody(await ownQuote(request.params.id, account), ids);
   });
+
+  if (o.sep) {
+    registerSepRoutes(app, {
+      customers: o.sep.customers,
+      transactions: o.sep.transactions,
+      quotes: o.quotes,
+      authed,
+      referenceRate: o.referenceRate,
+      usdcIssuer: o.usdcIssuer,
+      anchorAccount: o.anchorAccount,
+      baseUrl: o.baseUrl,
+      spreadBps: o.spreadBps,
+      feeBps: o.feeBps,
+    });
+  }
 
   // Payouts (Payline): turn a firm quote into a payout with its own deposit address.
   app.post<{ Body: { quote_id: string; reference: string; refund_to?: string } }>(
@@ -418,10 +489,10 @@ export function buildServer(o: ServerOptions): FastifyInstance {
     if (!CONTEXTS.includes(context)) throw new HttpError(400, "unsupported_context", "context must be sep6 or sep31");
   }
 
-  function buyAmount(buy: string | undefined, sell: string | undefined): bigint {
-    if (sell !== undefined) throw new HttpError(400, "buy_amount_required", "this anchor quotes a fixed naira amount: send buy_amount, not sell_amount");
-    if (buy === undefined) throw new HttpError(400, "buy_amount_required", "buy_amount is required");
-    return parseNgn(buy);
+  /** SEP-38: exactly one of buy_amount (naira received) or sell_amount (USDC sent, fee included). */
+  function quoteAmount(buy: string | undefined, sell: string | undefined): QuoteAmount {
+    if ((buy === undefined) === (sell === undefined)) throw new HttpError(400, "invalid_amount", "send exactly one of buy_amount or sell_amount");
+    return buy !== undefined ? { buyKobo: parseNgn(buy) } : { sellUsdc: parseUsdc(sell ?? "") };
   }
 
   return app;

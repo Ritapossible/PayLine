@@ -11,6 +11,8 @@ import { PayrollSettler } from "./payroll.js";
 import { buildServer } from "./http/server.js";
 import { Sep10 } from "@payline/stellar";
 import { claimChallenge } from "./http/challenges.js";
+import { CustomerService } from "./sep/customers.js";
+import { SepTransactions } from "./sep/transactions.js";
 import type { FastifyInstance } from "fastify";
 
 export interface Runtime {
@@ -116,6 +118,8 @@ export async function createRuntime(config: AnchorConfig, log: (message: string)
     issuer: `${config.baseUrl}/auth`,
     networkPassphrase: Networks.TESTNET,
   });
+  const customers = new CustomerService({ db, rail, bankName: async (code) => (await quotes.bank(code)).name });
+  const sepTransactions = new SepTransactions({ db, quotes, customers });
   const http = (logger = false) =>
     buildServer({
       db,
@@ -130,6 +134,7 @@ export async function createRuntime(config: AnchorConfig, log: (message: string)
       spreadBps: config.spreadBps,
       feeBps: registry.fee_bps,
       logger,
+      sep: { customers, transactions: sepTransactions },
     });
   return {
     db,

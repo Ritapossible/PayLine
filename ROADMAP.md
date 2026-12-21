@@ -14,6 +14,7 @@ These all ran live on testnet on 18 December. Each one has its transactions on [
 - a passkey treasury account with an on-chain daily spending limit
 - private receipts proved with zero knowledge and checked by the contract
 - treasury funding from Base Sepolia over Circle CCTP V2
+- a standard Stellar anchor (SEP-1, 6, 10, 12, 24, 31 and 38), so other wallets can pay out through Payline. It passes Stellar's own anchor test suite for SEP-1, 10, 12, 31 and 38 ([docs/ANCHOR.md](docs/ANCHOR.md))
 
 Five ways to cheat Payline are refused, on chain or in plain code: redirecting someone else's pay, overspending a leaked key, tampering with a private receipt, an agent going over its cap, and replaying an x402 payment. Two of these can be checked live from the judge page.
 
@@ -74,15 +75,11 @@ The contract stores a hash of each statement. Payees and auditors can then check
 ### A licensed off-ramp partner in place of the Nomba sandbox
 A regulated partner takes USDC and pays the bank itself, so Payline never holds naira. The partner is reached as a Stellar anchor over SEP-31, the way naira anchors such as SlimePay, Linkio or Onafriq work. KYC goes through SEP-12, and every receipt carries a real bank confirmation.
 
-### A full Stellar anchor interface
-`anchor.payline.r3ta.xyz` gains:
-- SEP-1 (stellar.toml)
-- SEP-10 (sign-in)
-- SEP-6 and SEP-24 (deposit and withdrawal)
-- SEP-38 (firm quotes)
-- SEP-31 (cross-border payments)
-
-Any Stellar wallet can then send naira through Payline, not only our own apps.
+### The Stellar anchor interface on a licensed partner
+The anchor already speaks SEP-1, 6, 10, 12, 24, 31 and 38 on testnet ([docs/ANCHOR.md](docs/ANCHOR.md)). For mainnet it moves behind the licensed partner above:
+- full identity KYC through SEP-12, not only a bank name check
+- real bank confirmations in place of the sandbox
+- listing with wallets that discover anchors through `stellar.toml`
 
 ### Scheduled payroll
 The employer approves a monthly budget once. A spending policy on the treasury account then lets each month's run go out on the set day, within that budget, and only to payees who have already accepted.

@@ -90,7 +90,7 @@ export class FakeAnchor {
       return sep10.verify(authorization);
     };
     app.setErrorHandler((error, _req, reply) => {
-      if (error instanceof Sep10Error) return reply.status(401).send({ error: error.message, code: "unauthorized" });
+      if (error instanceof Sep10Error) return reply.status(403).send({ type: "authentication_required", error: error.message, code: "unauthorized" });
       return reply.status(500).send({ error: String(error), code: "internal" });
     });
     app.addHook("preHandler", async (req, reply) => {

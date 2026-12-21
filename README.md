@@ -118,6 +118,7 @@ All of the above ran on 18 December against the redeployed contract, which carri
 | Single payouts through the REST API with a key | Live on testnet: deposit, on-chain receipt, bank transfer, refund |
 | Agent payouts over x402 | Live on testnet, settled by the x402.org facilitator |
 | Naira quotes | Our sandbox anchor, built to the SEP-38 spec |
+| Other Stellar wallets | Built and tested: the anchor speaks SEP-1, 6, 10, 12, 24, 31 and 38, and passes Stellar's own anchor test suite for SEP-1, 10, 12, 31 and 38 ([docs/ANCHOR.md](docs/ANCHOR.md)). Not hosted yet |
 | Bank payouts and name check | Nomba sandbox: real API calls with Nomba transaction ids, no real money moves. Without Nomba account credentials a transfer's final status stays `pending` |
 | CBN reference rate | Read live from the CBN's public rates API (`/api/GetAllExchangeRates`, US dollar central rate) |
 | Payroll through the API, payslips, demo team | Live on testnet: `pnpm smoke:payroll` invites a payee, refuses the employer's redirect, runs payroll and sends the naira leg to Nomba. `pnpm seed:demo` runs once the API is hosted |
@@ -183,7 +184,7 @@ The full roadmap, with what each step needs and when it counts as done, is in [`
   - proof of reserves for the anchor
 - **Later (towards mainnet):**
   - a licensed off-ramp partner over SEP-31 in place of the Nomba sandbox
-  - a full SEP-1/10/6/24/38/31 anchor
+  - the SEP-1/6/10/12/24/31/38 anchor (built on testnet, [docs/ANCHOR.md](docs/ANCHOR.md)) moved onto that partner
   - scheduled payroll
   - best-rate routing across anchors
   - PAYE and pension lines

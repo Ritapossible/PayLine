@@ -147,17 +147,17 @@ describe.skipIf(!url)("anchor HTTP", () => {
       expect(claims["sub"]).toBe(alice.publicKey());
       expect(claims["iss"]).toBe(`${BASE}/auth`);
       const replay = await app.inject({ method: "POST", url: "/auth", payload: { transaction: signed } });
-      expect(replay.statusCode).toBe(401);
+      expect(replay.statusCode).toBe(400);
       expect(replay.json<{ error: string }>().error).toContain("already been used");
     });
 
     it("refuses a challenge signed by someone else", async () => {
       const res = await app.inject({ method: "POST", url: "/auth", payload: { transaction: await signedChallenge(alice, bob) } });
-      expect(res.statusCode).toBe(401);
+      expect(res.statusCode).toBe(400);
     });
 
     it("refuses bad account ids and tampered challenges", async () => {
-      expect((await app.inject({ method: "GET", url: "/auth?account=GBAD" })).statusCode).toBe(401);
+      expect((await app.inject({ method: "GET", url: "/auth?account=GBAD" })).statusCode).toBe(400);
       const res = await app.inject({ method: "POST", url: "/auth", payload: { transaction: "AAAA" } });
       expect(res.statusCode).toBeGreaterThanOrEqual(400);
       expect(res.statusCode).toBeLessThan(500);
@@ -185,12 +185,26 @@ describe.skipIf(!url)("anchor HTTP", () => {
       });
     });
 
-    it("explains unsupported requests", async () => {
+    it("prices a fixed USDC amount with the fee inside it", async () => {
       const sell = await app.inject({
         method: "GET",
         url: `/sep38/price?sell_asset=${encodeURIComponent(USDC)}&buy_asset=iso4217:NGN&sell_amount=10&context=sep31`,
       });
-      expect(sell.json()).toMatchObject({ code: "buy_amount_required" });
+      expect(sell.statusCode).toBe(200);
+      const body = sell.json<{ sell_amount: string; buy_amount: string; fee: { total: string } }>();
+      expect(body.sell_amount).toBe("10.0000000");
+      expect(Number(body.buy_amount)).toBeGreaterThan(0);
+      expect(Number(body.fee.total)).toBeGreaterThan(0);
+      const both = await app.inject({
+        method: "GET",
+        url: `/sep38/price?sell_asset=${encodeURIComponent(USDC)}&buy_asset=iso4217:NGN&sell_amount=10&buy_amount=100&context=sep31`,
+      });
+      expect(both.statusCode).toBe(400);
+      const ngnSell = await app.inject({ method: "GET", url: "/sep38/prices?sell_asset=iso4217:NGN&sell_amount=100" });
+      expect(ngnSell.json()).toEqual({ buy_assets: [] });
+    });
+
+    it("explains unsupported requests", async () => {
       const pair = await app.inject({ method: "GET", url: "/sep38/price?sell_asset=iso4217:NGN&buy_asset=iso4217:USD&buy_amount=1&context=sep31" });
       expect(pair.json()).toMatchObject({ code: "unsupported_pair" });
       const prices = await app.inject({ method: "GET", url: `/sep38/prices?sell_asset=${encodeURIComponent(USDC)}&sell_amount=10` });
@@ -198,7 +212,7 @@ describe.skipIf(!url)("anchor HTTP", () => {
     });
 
     it("needs a token for a firm quote, and keeps quotes private to their account", async () => {
-      expect((await app.inject({ method: "POST", url: "/sep38/quote", payload: quoteRequest })).statusCode).toBe(401);
+      expect((await app.inject({ method: "POST", url: "/sep38/quote", payload: quoteRequest })).statusCode).toBe(403);
 
       const token = await login(alice);
       const created = await app.inject({ method: "POST", url: "/sep38/quote", payload: quoteRequest, headers: { authorization: `Bearer ${token}` } });

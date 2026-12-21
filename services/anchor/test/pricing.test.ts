@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { executedRate, nairaForUsdc, parseNgn, parseUnits } from "@payline/shared";
-import { PricingError, priceNairaPayout } from "../src/pricing.js";
+import { executedRate, feeFor, nairaForUsdc, parseNgn, parseUnits } from "@payline/shared";
+import { PricingError, priceNairaPayout, priceSellUsdc } from "../src/pricing.js";
 
 const cbn = parseUnits("1397.0317", 7); // CBN central rate, 14 Dec 2026
 
@@ -48,5 +48,36 @@ describe("priceNairaPayout", () => {
     expect(() => priceNairaPayout({ ...base, amountKobo: parseNgn("500"), referenceRate: 0n })).toThrow(PricingError);
     expect(() => priceNairaPayout({ ...base, amountKobo: parseNgn("500"), spreadBps: 10_000 })).toThrow(PricingError);
     expect(() => priceNairaPayout({ ...base, amountKobo: parseNgn("500"), spreadBps: 1.5 })).toThrow();
+  });
+});
+
+describe("priceSellUsdc", () => {
+  const reference = parseUnits("1397.0317", 7);
+
+  it("spends exactly the USDC sent, fee included, and never under-charges the fee", () => {
+    for (const sell of ["100", "36.1234567", "0.5", "2500.0000001"]) {
+      const sellUsdc = parseUnits(sell, 7);
+      let price;
+      try {
+        price = priceSellUsdc({ sellUsdc, referenceRate: reference, spreadBps: 100, feeBps: 50 });
+      } catch (error) {
+        expect(sell).toBe("0.5"); // below the ₦100 minimum
+        expect(error).toBeInstanceOf(PricingError);
+        continue;
+      }
+      expect(price.totalUsdc).toBe(sellUsdc);
+      expect(price.payUsdc + price.feeUsdc).toBe(sellUsdc);
+      const fee = feeFor(price.payUsdc, 50);
+      expect(price.feeUsdc - fee >= 0n && price.feeUsdc - fee <= 1n).toBe(true);
+      // One more unit of USDC for naira would not leave room for its fee.
+      expect(price.payUsdc + 1n + feeFor(price.payUsdc + 1n, 50) > sellUsdc).toBe(true);
+    }
+  });
+
+  it("gives the same naira as the buy-side price for the same total", () => {
+    const buy = priceNairaPayout({ amountKobo: parseNgn("50000"), referenceRate: reference, spreadBps: 100, feeBps: 50 });
+    const sell = priceSellUsdc({ sellUsdc: buy.totalUsdc, referenceRate: reference, spreadBps: 100, feeBps: 50 });
+    expect(sell.amountKobo >= buy.amountKobo).toBe(true);
+    expect(sell.amountKobo - buy.amountKobo <= 1n).toBe(true);
   });
 });

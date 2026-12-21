@@ -103,3 +103,50 @@ export function pricePayrollLeg(input: { readonly sellUsdc: bigint; readonly ref
     gapBps: gapBps(referenceRate, delivered),
   };
 }
+
+/**
+ * Prices a payout from the USDC the payer sends, fee included (SEP-38
+ * `sell_amount`). The USDC that buys naira is the most that leaves room for
+ * Payline's fee on it; the naira are rounded down from the offered rate. Any
+ * unit left over (at most 0.0000001 USDC) goes to the fee line, so the fee is
+ * never under-charged and the payer sends exactly `sellUsdc`.
+ */
+export function priceSellUsdc(input: { readonly sellUsdc: bigint; readonly referenceRate: bigint; readonly spreadBps: number; readonly feeBps: number }): Price {
+  const { sellUsdc, referenceRate } = input;
+  if (sellUsdc <= 0n) throw new PricingError("the amount must be a positive USDC amount");
+  if (referenceRate <= 0n) throw new PricingError("reference rate must be positive");
+  const spread = assertBps(input.spreadBps, "spreadBps");
+  if (spread >= BPS_DENOMINATOR) throw new PricingError("spread must be below 100%");
+  const feeBps = assertBps(input.feeBps, "feeBps");
+
+  const fits = (pay: bigint) => pay >= 0n && pay + feeFor(pay, input.feeBps) <= sellUsdc;
+  let payUsdc = (sellUsdc * BPS_DENOMINATOR) / (BPS_DENOMINATOR + feeBps);
+  while (fits(payUsdc + 1n)) payUsdc += 1n;
+  while (payUsdc > 0n && !fits(payUsdc)) payUsdc -= 1n;
+  if (payUsdc <= 0n) throw new PricingError("the amount is too small to pay the fee");
+
+  const offeredRate = (referenceRate * (BPS_DENOMINATOR - spread)) / BPS_DENOMINATOR;
+  if (offeredRate <= 0n) throw new PricingError("offered rate rounds to zero");
+  const amountKobo = nairaForUsdc(payUsdc, offeredRate);
+  if (amountKobo < MIN_PAYOUT_KOBO) throw new PricingError("amount is below the ₦100 minimum");
+  if (amountKobo > MAX_PAYOUT_KOBO) throw new PricingError("amount is above the ₦5,000,000 sandbox maximum");
+  const delivered = executedRate(payUsdc, amountKobo);
+  return {
+    amountKobo,
+    payUsdc,
+    feeUsdc: sellUsdc - payUsdc,
+    totalUsdc: sellUsdc,
+    offeredRate,
+    executedRate: delivered,
+    referenceRate,
+    gapBps: gapBps(referenceRate, delivered),
+  };
+}
+
+/** What a quote fixes: the naira the bank account receives, or the USDC the payer sends. */
+export type QuoteAmount = { readonly buyKobo: bigint } | { readonly sellUsdc: bigint };
+
+export function priceAmount(amount: QuoteAmount, input: { readonly referenceRate: bigint; readonly spreadBps: number; readonly feeBps: number }): Price {
+  return "buyKobo" in amount ? priceNairaPayout({ ...input, amountKobo: amount.buyKobo }) : priceSellUsdc({ ...input, sellUsdc: amount.sellUsdc });
+}
+

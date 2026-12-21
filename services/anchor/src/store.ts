@@ -122,6 +122,57 @@ export function toQuote(r: Row): QuoteRow {
   };
 }
 
+/** A firm SEP-38 price not yet tied to a bank account (see migration 005). */
+export interface Sep38QuoteRow {
+  readonly id: string;
+  readonly account: string;
+  readonly context: "sep6" | "sep31";
+  readonly amountKobo: bigint;
+  readonly payUsdc: bigint;
+  readonly feeUsdc: bigint;
+  readonly totalUsdc: bigint;
+  readonly offeredRate: bigint;
+  readonly executedRate: bigint;
+  readonly referenceRate: bigint;
+  readonly referenceDate: string;
+  readonly referenceSha256: string;
+  readonly gapBps: number;
+  readonly spreadBps: number;
+  readonly feeBps: number;
+  readonly expiresAt: Date;
+  /** The ordinary quote it became once a bank account was named, or null. */
+  readonly boundQuoteId: string | null;
+  readonly createdAt: Date;
+}
+
+export function toSep38Quote(r: Row): Sep38QuoteRow {
+  return {
+    id: str(r["id"]),
+    account: str(r["account"]),
+    context: r["context"] === "sep31" ? "sep31" : "sep6",
+    amountKobo: big(r["amount_kobo"]),
+    payUsdc: big(r["pay_usdc"]),
+    feeUsdc: big(r["fee_usdc"]),
+    totalUsdc: big(r["total_usdc"]),
+    offeredRate: big(r["offered_rate"]),
+    executedRate: big(r["executed_rate"]),
+    referenceRate: big(r["reference_rate"]),
+    referenceDate: isoDate(r["reference_date"]),
+    referenceSha256: str(r["reference_sha256"]),
+    gapBps: Number(r["gap_bps"]),
+    spreadBps: Number(r["spread_bps"]),
+    feeBps: Number(r["fee_bps"]),
+    expiresAt: date(r["expires_at"]),
+    boundQuoteId: optStr(r["bound_quote_id"]),
+    createdAt: date(r["created_at"]),
+  };
+}
+
+export async function getSep38Quote(db: Queryable, id: string): Promise<Sep38QuoteRow | null> {
+  const { rows } = await db.query("select * from sep38_quotes where id = $1", [id]);
+  return rows[0] ? toSep38Quote(rows[0] as Row) : null;
+}
+
 export function toBankAccount(r: Row): BankAccountRow {
   return {
     bankRef: r["bank_ref"] as Buffer,

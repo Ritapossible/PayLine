@@ -11,6 +11,12 @@ export interface IncomingPayment {
   readonly from: string;
   /** The muxed id the payer sent to, or null for the plain G address. */
   readonly muxId: bigint | null;
+  /**
+   * The transaction's memo when it is a memo id, else null. SEP-6, SEP-24 and
+   * SEP-31 wallets pay the plain G address with this memo instead of a muxed
+   * address; it is the payout's muxed id.
+   */
+  readonly memoId: bigint | null;
   readonly amountUsdc: bigint;
   readonly receivedAt: Date;
 }
@@ -53,6 +59,12 @@ async function payoutFor(tx: Pick<Db, "query">, payment: IncomingPayment): Promi
     const { rows } = await tx.query(`${sql} where p.mux_id = $1 for update of p`, [payment.muxId.toString()]);
     return (rows[0] as Record<string, unknown> | undefined) ?? null;
   }
+  if (payment.memoId !== null) {
+    // A memo id that names a payout is a deposit for it, exactly like its muxed address.
+    // Any other memo (an exchange's own tag on a top-up) falls through to the plain rules.
+    const { rows } = await tx.query(`${sql} where p.mux_id = $1 for update of p`, [payment.memoId.toString()]);
+    if (rows[0]) return rows[0] as Record<string, unknown>;
+  }
   const named = await tx.query(`${sql} where p.expected_tx = $1 for update of p`, [payment.txHash]);
   if (named.rows[0]) return named.rows[0] as Record<string, unknown>;
   const { rows } = await tx.query(
@@ -80,8 +92,8 @@ export async function applyPayment(db: Db, cursorName: string, payment: Incoming
 
       const inserted = await tx.query(
         `insert into deposits (operation_id, tx_hash, paging_token, from_account, mux_id, amount_usdc,
-           payout_id, disposition, reason, received_at)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+           payout_id, disposition, reason, received_at, memo_id)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
          on conflict (operation_id) do nothing`,
         [
           payment.operationId,
@@ -94,6 +106,7 @@ export async function applyPayment(db: Db, cursorName: string, payment: Incoming
           decision.kind === "match" ? "matched" : "refund_due",
           decision.kind === "refund" ? decision.reason : null,
           payment.receivedAt,
+          payment.memoId?.toString() ?? null,
         ],
       );
       if (inserted.rowCount === 0) {
@@ -135,6 +148,7 @@ interface BalanceChange {
  */
 export function toIncoming(record: Horizon.ServerApi.OperationRecord, anchor: string, usdcIssuer: string, cursorBefore = "0"): IncomingPayment[] {
   if (!record.transaction_successful) return [];
+  const memoId = memoIdOf(record);
   if (record.type === "invoke_host_function") {
     const changes = ((record as { asset_balance_changes?: BalanceChange[] }).asset_balance_changes ?? []).filter(
       (c) => c.type === "transfer" && c.to === anchor && c.asset_code === "USDC" && c.asset_issuer === usdcIssuer && c.from && c.amount,
@@ -145,6 +159,7 @@ export function toIncoming(record: Horizon.ServerApi.OperationRecord, anchor: st
       txHash: record.transaction_hash,
       from: c.from ?? "",
       muxId: c.destination_muxed_id === undefined ? null : BigInt(c.destination_muxed_id),
+      memoId,
       amountUsdc: parseUsdc(c.amount ?? "0"),
       receivedAt: new Date(record.created_at),
     }));
@@ -161,10 +176,23 @@ export function toIncoming(record: Horizon.ServerApi.OperationRecord, anchor: st
       txHash: p.transaction_hash,
       from: p.from,
       muxId: muxed === undefined ? null : BigInt(muxed),
+      memoId,
       amountUsdc: parseUsdc(p.amount),
       receivedAt: new Date(p.created_at),
     },
   ];
+}
+
+/**
+ * The memo id of the record's transaction, when the page was read with
+ * `join=transactions` (the SDK keeps the joined transaction as
+ * `transaction_attr`). Any other memo type, or no memo, is null.
+ */
+export function memoIdOf(record: Horizon.ServerApi.OperationRecord): bigint | null {
+  const tx = (record as { transaction_attr?: { memo_type?: string; memo?: string } }).transaction_attr;
+  if (tx?.memo_type !== "id" || tx.memo === undefined || !/^[0-9]{1,20}$/.test(tx.memo)) return null;
+  const id = BigInt(tx.memo);
+  return id < 2n ** 64n ? id : null;
 }
 
 export interface WatcherOptions {
@@ -208,7 +236,7 @@ export async function initDepositCursor(options: Pick<WatcherOptions, "db" | "ho
 export async function pollDeposits(options: WatcherOptions): Promise<number> {
   const cursorName = options.cursorName ?? `deposits:${options.anchorAccount}`;
   let cursor = await initDepositCursor(options);
-  const page = await options.horizon.payments().forAccount(options.anchorAccount).cursor(cursor).order("asc").limit(200).call();
+  const page = await options.horizon.payments().forAccount(options.anchorAccount).join("transactions").cursor(cursor).order("asc").limit(200).call();
   for (const record of page.records) {
     const payments = toIncoming(record, options.anchorAccount, options.usdcIssuer, cursor);
     if (payments.length === 0) await setCursor(options.db, cursorName, record.paging_token);

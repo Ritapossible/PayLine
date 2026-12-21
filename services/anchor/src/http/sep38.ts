@@ -1,6 +1,6 @@
 import { NGN_DECIMALS, USDC_DECIMALS, formatUnits, maskAccount } from "@payline/shared";
 import type { Price } from "../pricing.js";
-import type { QuoteRow } from "../store.js";
+import type { QuoteRow, Sep38QuoteRow } from "../store.js";
 
 /** SEP-38 asset identifiers this anchor trades: it sells naira to bank accounts for USDC. */
 export function assetIds(usdcIssuer: string): { usdc: string; ngn: string } {
@@ -26,14 +26,12 @@ export function ratio(numerator: bigint, numeratorDecimals: number, denominator:
 const usdc = (units: bigint) => formatUnits(units, USDC_DECIMALS, USDC_DECIMALS);
 const ngn = (kobo: bigint) => formatUnits(kobo, NGN_DECIMALS, NGN_DECIMALS);
 
-/** The price fields shared by GET /price and the firm quote. */
+/** GET /price: exactly the fields SEP-38 defines (its schema refuses extra ones). */
 export function priceBody(price: Pick<Price, "amountKobo" | "payUsdc" | "feeUsdc" | "totalUsdc">, ids: { usdc: string; ngn: string }) {
   return {
     total_price: ratio(price.totalUsdc, USDC_DECIMALS, price.amountKobo, NGN_DECIMALS),
     price: ratio(price.payUsdc, USDC_DECIMALS, price.amountKobo, NGN_DECIMALS),
-    sell_asset: ids.usdc,
     sell_amount: usdc(price.totalUsdc),
-    buy_asset: ids.ngn,
     buy_amount: ngn(price.amountKobo),
     fee: {
       total: usdc(price.feeUsdc),
@@ -49,6 +47,8 @@ export function quoteBody(quote: QuoteRow, ids: { usdc: string; ngn: string }) {
     id: quote.id,
     expires_at: quote.expiresAt.toISOString(),
     ...priceBody(quote, ids),
+    sell_asset: ids.usdc,
+    buy_asset: ids.ngn,
     payline_bank: {
       code: quote.bankCode,
       name: quote.bankName,
@@ -65,5 +65,19 @@ export function quoteBody(quote: QuoteRow, ids: { usdc: string; ngn: string }) {
       spread_bps: quote.spreadBps,
       fee_bps: quote.feeBps,
     },
+  };
+}
+
+/**
+ * A firm SEP-38 quote that is not yet tied to a bank account (SEP-6 and SEP-31 name it later).
+ * Plain SEP-38 only, so any wallet can read it; the CBN comparison is on the transaction (`payline.rates`).
+ */
+export function unboundQuoteBody(quote: Sep38QuoteRow, ids: { usdc: string; ngn: string }) {
+  return {
+    id: quote.id,
+    expires_at: quote.expiresAt.toISOString(),
+    ...priceBody(quote, ids),
+    sell_asset: ids.usdc,
+    buy_asset: ids.ngn,
   };
 }
