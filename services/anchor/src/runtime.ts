@@ -19,6 +19,8 @@ import { RatePublisher } from "./rate-publisher.js";
 import { BankProofSubmitter } from "./bank-proofs.js";
 import { reclaimProver } from "./reclaim-prover.js";
 
+const NETWORK_TIMEOUT_MS = 30_000;
+
 export interface Runtime {
   readonly db: Db;
   readonly horizon: Horizon.Server;
@@ -62,8 +64,10 @@ interface RegistryConfig {
  */
 export async function createRuntime(config: AnchorConfig, log: (message: string) => void): Promise<Runtime> {
   const db = createDb(config.databaseUrl);
-  const server = new rpc.Server(RPC_URL);
+  // No outside call may hang a worker stage: RPC and Horizon requests give up after 30 s (transient, retried).
+  const server = new rpc.Server(RPC_URL, { timeout: NETWORK_TIMEOUT_MS });
   const horizon = new Horizon.Server(HORIZON_URL);
+  horizon.httpClient.defaults.timeout = NETWORK_TIMEOUT_MS;
   // Horizon's full history proves a transaction RPC forgot never landed, before a replacement is built.
   const chain = new Chain({ db, server, networkPassphrase: Networks.TESTNET, history: horizonHistory(horizon, HORIZON_URL) });
   const usdc = new Asset("USDC", config.usdcIssuer);
@@ -206,18 +210,36 @@ async function checkBankProofContract(chain: Chain, config: AnchorConfig, log: (
   log(`bank transfers are proved with zkTLS (payline_bank_proof ${config.bankProof.contractId})`);
 }
 
-/** Caches the CBN rate; concurrent callers share one fetch, and a failed fetch is not cached. */
-export function cachedRate(fetchRate: () => Promise<ReferenceRate>, ttlMs: number): () => Promise<ReferenceRate> {
-  let cached: { at: number; value: Promise<ReferenceRate> } | undefined;
+/**
+ * Caches the CBN rate. Concurrent callers share one fetch, and a failed fetch
+ * is not cached. Once the rate is older than `ttlMs` it is refreshed in the
+ * background while callers keep the last good one, for up to `staleMs`: a slow
+ * or down CBN feed (it publishes once a day) does not hold up every quote.
+ * Past that, callers wait for a fresh rate, or get the fetch's error.
+ */
+export function cachedRate(
+  fetchRate: () => Promise<ReferenceRate>,
+  ttlMs: number,
+  staleMs = 6 * 60 * 60_000,
+  now: () => number = Date.now,
+): () => Promise<ReferenceRate> {
+  let good: { at: number; value: ReferenceRate } | undefined;
+  let inflight: Promise<ReferenceRate> | undefined;
   return () => {
-    const now = Date.now();
-    if (!cached || now - cached.at > ttlMs) {
-      const value = fetchRate();
-      cached = { at: now, value };
-      value.catch(() => {
-        if (cached?.value === value) cached = undefined;
+    const t = now();
+    if (good && t - good.at <= ttlMs) return Promise.resolve(good.value);
+    if (!inflight) {
+      const started = fetchRate().then((value) => {
+        good = { at: now(), value };
+        return value;
       });
+      inflight = started;
+      started.then(
+        () => (inflight = inflight === started ? undefined : inflight),
+        () => (inflight = inflight === started ? undefined : inflight),
+      );
     }
-    return cached.value;
+    if (good && t - good.at <= staleMs) return Promise.resolve(good.value);
+    return inflight;
   };
 }
