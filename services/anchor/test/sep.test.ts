@@ -1,6 +1,6 @@
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Horizon, Keypair, Networks, NotFoundError, TransactionBuilder } from "@stellar/stellar-sdk";
 import type { FastifyInstance } from "fastify";
 import { BankRailError, type Bank, type BankRail, type ResolvedAccount, type TransferResult } from "@payline/bank-rail";
@@ -11,6 +11,7 @@ import { createDb, migrate, type Db } from "../src/db/index.js";
 import { applyPayment } from "../src/deposits.js";
 import { claimChallenge } from "../src/http/challenges.js";
 import { buildServer } from "../src/http/server.js";
+import { RateLimiter } from "../src/http/limits.js";
 import { QuoteService } from "../src/quotes.js";
 import { CustomerService } from "../src/sep/customers.js";
 import { SepTransactions, sepStatus, type SepTransactionRow } from "../src/sep/transactions.js";
@@ -64,6 +65,8 @@ describe.skipIf(!url)("SEP-6, SEP-12, SEP-24 and SEP-31", () => {
   let db: Db;
   let app: FastifyInstance;
   let transactions: SepTransactions;
+  let quoteService: QuoteService;
+  let serverOptions: Parameters<typeof buildServer>[0];
 
   beforeAll(async () => {
     db = createDb(url ?? "");
@@ -80,6 +83,7 @@ describe.skipIf(!url)("SEP-6, SEP-12, SEP-24 and SEP-31", () => {
       feeBps: 50,
       quoteTtlSeconds: 300,
     });
+    quoteService = quotes;
     const customers = new CustomerService({ db, rail, bankName: async (code) => (await quotes.bank(code)).name });
     transactions = new SepTransactions({ db, quotes, customers });
     const sep10 = new Sep10({
@@ -92,7 +96,7 @@ describe.skipIf(!url)("SEP-6, SEP-12, SEP-24 and SEP-31", () => {
       issuer: `${BASE}/auth`,
       networkPassphrase: Networks.TESTNET,
     });
-    app = buildServer({
+    serverOptions = {
       db,
       quotes,
       sep10,
@@ -105,7 +109,11 @@ describe.skipIf(!url)("SEP-6, SEP-12, SEP-24 and SEP-31", () => {
       spreadBps: 100,
       feeBps: 50,
       sep: { customers, transactions },
-    });
+      // These tests make many lookups from one address; the limits have tests of their own below.
+      limiter: new RateLimiter({ limits: { general_ip: 100_000, bank_ip: 100_000, bank_account: 100_000 } }),
+      dailyNameChecks: 100_000,
+    };
+    app = buildServer(serverOptions);
   });
   afterAll(async () => {
     await app.close();
@@ -113,7 +121,7 @@ describe.skipIf(!url)("SEP-6, SEP-12, SEP-24 and SEP-31", () => {
   });
   beforeEach(async () => {
     await db.query(
-      "truncate sep_transactions, sep38_quotes, sep12_customers, payroll_legs, bank_account_access, bank_accounts, deposits, payouts, quotes, sep10_challenges restart identity cascade",
+      "truncate sep_transactions, sep38_quotes, sep12_customers, payroll_legs, bank_account_access, bank_accounts, deposits, payouts, quotes, sep10_challenges, name_check_counts restart identity cascade",
     );
   });
 
@@ -347,6 +355,35 @@ describe.skipIf(!url)("SEP-6, SEP-12, SEP-24 and SEP-31", () => {
       expect(withdrawals.json<{ transactions: { id: string }[] }>().transactions.map((x) => x.id)).toEqual([body.id]);
     });
 
+    it("lists transactions in a few queries, each exactly as it reads alone", async () => {
+      const token = await login(wallet);
+      await customer(token, "sep6-withdraw", receiverFields);
+      const fixed = (await app.inject({ method: "GET", url: "/sep6/withdraw?asset_code=USDC&amount=40", headers: auth(token) })).json<{ id: string }>();
+      const open = (await app.inject({ method: "GET", url: "/sep6/withdraw?asset_code=USDC", headers: auth(token) })).json<{ id: string; memo: string }>();
+      const empty = (await app.inject({ method: "GET", url: "/sep6/withdraw?asset_code=USDC", headers: auth(token) })).json<{ id: string }>();
+      await applyPayment(db, "c", {
+        operationId: "op-list",
+        pagingToken: "1",
+        txHash: "06".repeat(32),
+        from: wallet.publicKey(),
+        muxId: null,
+        memoId: BigInt(open.memo),
+        amountUsdc: parseUnits("40", 7),
+        receivedAt: new Date(),
+      });
+      const spy = vi.spyOn(db, "query");
+      const views = await transactions.list(wallet.publicKey(), "sep6");
+      const queries = spy.mock.calls.length;
+      spy.mockRestore();
+      expect(queries).toBeLessThanOrEqual(4);
+      expect(views.map((v) => v.tx.id).sort()).toEqual([fixed.id, open.id, empty.id].sort());
+      const listed = (await app.inject({ method: "GET", url: "/sep6/transactions?asset_code=USDC", headers: auth(token) })).json<{ transactions: { id: string }[] }>().transactions;
+      for (const t of listed) {
+        const alone = (await app.inject({ method: "GET", url: `/sep6/transaction?id=${t.id}`, headers: auth(token) })).json<{ transaction: unknown }>().transaction;
+        expect(t).toEqual(alone);
+      }
+    });
+
     it("withdraw accepts the customer's SEP-9 fields in the request and checks them like PUT /customer", async () => {
       const token = await login(wallet);
       const base = "/sep6/withdraw?asset_code=USDC&type=bank_account&amount=40";
@@ -446,6 +483,30 @@ describe.skipIf(!url)("SEP-6, SEP-12, SEP-24 and SEP-31", () => {
       expect(lateDecision).toMatchObject({ kind: "refund", reason: "arrived after the withdrawal expired" });
     });
 
+    it("returns a payment whose payout can no longer be funded instead of matching it", async () => {
+      const token = await login(wallet);
+      await customer(token, "sep6-withdraw", receiverFields);
+      const open = (await app.inject({ method: "GET", url: "/sep6/withdraw?asset_code=USDC", headers: auth(token) })).json<{ id: string; memo: string }>();
+      await applyPayment(db, "c", {
+        operationId: "op-stale",
+        pagingToken: "1",
+        txHash: "04".repeat(32),
+        from: wallet.publicKey(),
+        muxId: null,
+        memoId: BigInt(open.memo),
+        amountUsdc: parseUnits("40", 7),
+        receivedAt: new Date(),
+      });
+      // An earlier tick made the payout, then the quote waited out an outage and the payout expired.
+      const quote = await quoteService.createQuote({ sellUsdc: parseUnits("40", 7), bankCode: "058", accountNumber: "0123456789", account: wallet.publicKey() });
+      const payout = await quoteService.createPayout({ quoteId: quote.id, reference: open.id, account: wallet.publicKey(), muxId: BigInt(open.memo) });
+      await db.query("update payouts set status = 'expired' where id = $1", [payout.id]);
+      await transactions.quoteOpenDeposits();
+      const { rows } = await db.query<{ disposition: string; reason: string; payout_id: string | null }>("select disposition, reason, payout_id from deposits where operation_id = 'op-stale'");
+      expect(rows[0]).toMatchObject({ disposition: "refund_due", payout_id: null });
+      expect(rows[0]?.reason).toMatch(/payout for this withdrawal is expired/);
+    });
+
     it("refuses a quote made for SEP-31", async () => {
       const token = await login(wallet);
       await customer(token, "sep6-withdraw", receiverFields);
@@ -508,6 +569,50 @@ describe.skipIf(!url)("SEP-6, SEP-12, SEP-24 and SEP-31", () => {
         payload: { amount: quote.sell_amount, asset_code: "USDC", quote_id: quote.id, sender_id: sender, receiver_id: theirs },
       });
       expect(res.json()).toEqual({ error: "customer_info_needed", type: "sep31-receiver" });
+    });
+  });
+
+  describe("bank lookup limits", () => {
+    it("limits bank lookups per address across wallets", async () => {
+      const limited = buildServer({ ...serverOptions, limiter: new RateLimiter({ limits: { bank_ip: 1 } }) });
+      try {
+        const tokenFor = async (who: Keypair) => {
+          const challenge = await limited.inject({ method: "GET", url: `/auth?account=${who.publicKey()}` });
+          const tx = TransactionBuilder.fromXDR(challenge.json<{ transaction: string }>().transaction, Networks.TESTNET);
+          tx.sign(who);
+          return (await limited.inject({ method: "POST", url: "/auth", payload: { transaction: tx.toXDR() } })).json<{ token: string }>().token;
+        };
+        const put = async (who: Keypair) =>
+          limited.inject({ method: "PUT", url: "/kyc/customer", headers: auth(await tokenFor(who)), payload: { type: "sep6-withdraw", ...receiverFields } });
+        expect((await put(wallet)).statusCode).toBe(202);
+        const second = await put(other);
+        expect(second.statusCode).toBe(429);
+        expect(second.json()).toMatchObject({ code: "rate_limited" });
+      } finally {
+        await limited.close();
+      }
+    });
+
+    it("caps the bank name checks one wallet can cause in a day, on every route that makes one", async () => {
+      const capped = buildServer({ ...serverOptions, limiter: new RateLimiter(), dailyNameChecks: 2 });
+      try {
+        const challenge = await capped.inject({ method: "GET", url: `/auth?account=${other.publicKey()}` });
+        const tx = TransactionBuilder.fromXDR(challenge.json<{ transaction: string }>().transaction, Networks.TESTNET);
+        tx.sign(other);
+        const token = (await capped.inject({ method: "POST", url: "/auth", payload: { transaction: tx.toXDR() } })).json<{ token: string }>().token;
+        const put = () => capped.inject({ method: "PUT", url: "/kyc/customer", headers: auth(token), payload: { type: "sep6-withdraw", ...receiverFields } });
+        expect((await put()).statusCode).toBe(202);
+        // Names alone never reach the bank, so they are not counted.
+        expect((await capped.inject({ method: "PUT", url: "/kyc/customer", headers: auth(token), payload: { type: "sep31-sender", first_name: "Tunde", last_name: "Bello" } })).statusCode).toBe(202);
+        expect((await put()).statusCode).toBe(202);
+        const third = await capped.inject({ method: "GET", url: "/sep6/withdraw?asset_code=USDC&amount=40", headers: auth(token) });
+        expect(third.statusCode).toBe(429);
+        expect(third.json()).toMatchObject({ code: "rate_limited", error: expect.stringMatching(/today's 2 bank account checks/) as unknown });
+        const { rows } = await db.query("select count from name_check_counts where account = $1", [other.publicKey()]);
+        expect(rows).toEqual([{ count: 3 }]);
+      } finally {
+        await capped.close();
+      }
     });
   });
 

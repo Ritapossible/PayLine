@@ -6,7 +6,7 @@ import type { Bank, BankRail, ResolvedAccount, TransferResult } from "@payline/b
 import { parseNgn, parseUnits, type ReferenceRate } from "@payline/shared";
 import { loadEnvFile } from "../src/config.js";
 import { createDb, migrate, type Db } from "../src/db/index.js";
-import { applyPayment, decide, initDepositCursor, type IncomingPayment } from "../src/deposits.js";
+import { applyPayment, decide, initDepositCursor, pollDeposits, type IncomingPayment } from "../src/deposits.js";
 import { QuoteError, QuoteService } from "../src/quotes.js";
 import { TransitionError, armPayout, disarmPayout, getPayout, nameTransaction, transition, type PayoutRow } from "../src/store.js";
 
@@ -14,6 +14,7 @@ loadEnvFile(resolve(dirname(fileURLToPath(import.meta.url)), "../../.."));
 const url = process.env["TEST_DATABASE_URL"];
 const anchor = Keypair.random().publicKey();
 const payer = Keypair.random().publicKey();
+const issuer = Keypair.random().publicKey();
 
 /** Answers bank list and lookups from fixed data; never transfers. */
 class FixedRail implements BankRail {
@@ -70,7 +71,7 @@ describe.skipIf(!url)("anchor with Postgres", () => {
   });
   beforeEach(async () => {
     now = new Date("2026-12-15T10:00:00Z");
-    await db.query("truncate deposits, payouts, quotes, chain_ops, cursors restart identity cascade");
+    await db.query("truncate deposits, deposit_failures, sep_transactions, payouts, quotes, chain_ops, cursors restart identity cascade");
   });
 
   async function newPayout(reference = "inv-1"): Promise<{ payout: PayoutRow; total: bigint }> {
@@ -202,6 +203,61 @@ describe.skipIf(!url)("anchor with Postgres", () => {
     expect(memo.rows[0]).toEqual({ memo: payout.muxId.toString() });
   });
 
+  it("refunds a muxed id past 2^63 as a stray deposit instead of stopping the watcher", async () => {
+    const { payout } = await newPayout();
+    const huge = 18_446_744_073_709_551_615n;
+    expect(await applyPayment(db, "c", payment(payout, 1n, { muxId: huge }))).toMatchObject({ kind: "refund", payoutId: null });
+    expect(await applyPayment(db, "c", payment(payout, 1n, { muxId: 2n ** 63n }))).toMatchObject({ kind: "refund", payoutId: null });
+    // A memo that big names no payout either: it is a plain payment (nobody armed this wallet).
+    expect(await applyPayment(db, "c", payment(payout, 1n, { muxId: null, memoId: huge }))).toBeNull();
+    const { rows } = await db.query("select mux_id::text as mux, disposition from deposits order by mux_id");
+    expect(rows).toEqual([
+      { mux: (2n ** 63n).toString(), disposition: "refund_due" },
+      { mux: huge.toString(), disposition: "refund_due" },
+    ]);
+    expect((await db.query("select paging_token from cursors where name = 'c'")).rows).toEqual([{ paging_token: "100" }]);
+  });
+
+  it("moves the cursor past a payment that keeps failing, and keeps it for a person", async () => {
+    const { payout, total } = await newPayout();
+    const record = (id: string, token: string, to: string, muxed?: string) => ({
+      id,
+      paging_token: token,
+      transaction_successful: true,
+      type: "payment",
+      transaction_hash: "cd".repeat(32),
+      to: anchor,
+      from: payer,
+      asset_type: "credit_alphanum4",
+      asset_code: "USDC",
+      asset_issuer: issuer,
+      amount: to,
+      created_at: now.toISOString(),
+      ...(muxed === undefined ? {} : { to_muxed_id: muxed }),
+    });
+    const human = (units: bigint) => (Number(units) / 1e7).toFixed(7);
+    // The first record has an id Horizon would never send (not a number): reading it always fails.
+    const records = [record("1", "201", "1.0000000", "not-a-number"), record("2", "202", human(total), payout.muxId.toString())];
+    const horizon = {
+      payments: () => ({
+        forAccount: () => ({
+          join: () => ({ cursor: (c: string) => ({ order: () => ({ limit: () => ({ call: () => Promise.resolve({ records: records.filter((r) => BigInt(r.paging_token) > BigInt(c)) }) }) }) }) }),
+          order: () => ({ limit: () => ({ call: () => Promise.resolve({ records: [] }) }) }),
+        }),
+      }),
+    } as unknown as Parameters<typeof pollDeposits>[0]["horizon"];
+    await db.query("insert into cursors (name, paging_token) values ('q', '200')");
+    const o = { db, horizon, anchorAccount: anchor, usdcIssuer: issuer, cursorName: "q" };
+    await expect(pollDeposits(o)).rejects.toThrow();
+    await expect(pollDeposits(o)).rejects.toThrow();
+    expect((await getPayout(db, payout.id))?.status).toBe("awaiting_funds"); // stuck behind the bad record so far
+    expect(await pollDeposits(o)).toBe(2); // third failure: quarantined, and the payout behind it is funded
+    expect((await getPayout(db, payout.id))?.status).toBe("funded");
+    const { rows } = await db.query("select operation_id, attempts, quarantined_at is not null as q from deposit_failures");
+    expect(rows).toEqual([{ operation_id: "1", attempts: 3, q: true }]);
+    expect((await db.query("select paging_token from cursors where name = 'q'")).rows).toEqual([{ paging_token: "202" }]);
+  });
+
   it("treats a memo id that names no payout as a plain payment", async () => {
     const { payout } = await newPayout();
     expect(await applyPayment(db, "c", payment(payout, 5n, { muxId: null, memoId: 987_654n }))).toBeNull();
@@ -222,6 +278,29 @@ describe.skipIf(!url)("anchor with Postgres", () => {
     await transition(db, b.payout.id, "awaiting_funds", "funded", { depositTx: "bb".repeat(32) });
     expect(await disarmPayout(db, b.payout.id)).toBe(false); // funded payouts keep their payer
     expect(await armPayout(db, a.payout.id, payer, now)).toMatchObject({ kind: "armed" }); // b no longer waits
+  });
+
+  it("keeps one owner's arming from blocking another's, and refunds a transfer it cannot place", async () => {
+    const s = service();
+    const owned = async (owner: string, reference: string) => {
+      const quote = await s.createQuote({ amountKobo: parseNgn("50000"), bankCode: "058", accountNumber: "0123456789", account: owner });
+      return { payout: await s.createPayout({ quoteId: quote.id, reference, account: owner }), total: quote.totalUsdc };
+    };
+    const api = Keypair.random().publicKey();
+    const otherApi = Keypair.random().publicKey();
+    const a = await owned(api, "s7-a");
+    const b = await owned(otherApi, "s7-b");
+    expect(await armPayout(db, a.payout.id, payer, now)).toMatchObject({ kind: "armed" });
+    expect(await armPayout(db, b.payout.id, payer, now)).toMatchObject({ kind: "armed" }); // was payer_busy across owners
+    const second = await owned(api, "s7-c");
+    expect(await armPayout(db, second.payout.id, payer, now)).toEqual({ kind: "payer_busy" }); // still one per owner
+
+    // A plain transfer from the payer could be for either: it goes back, and neither is funded.
+    expect(await applyPayment(db, "c", payment(a.payout, a.total, { muxId: null }))).toMatchObject({ kind: "refund", payoutId: null, reason: expect.stringMatching(/more than one payout/) as unknown });
+    expect((await getPayout(db, a.payout.id))?.status).toBe("awaiting_funds");
+    // Naming the transaction settles it.
+    await nameTransaction(db, a.payout.id, payer, "5a".repeat(32));
+    expect(await applyPayment(db, "c", payment(a.payout, a.total, { muxId: null, txHash: "5a".repeat(32) }))).toEqual({ kind: "match", payoutId: a.payout.id });
   });
 
   it("matches a plain transfer only through an armed payer, and refunds it when it cannot fund", async () => {
@@ -247,6 +326,19 @@ describe.skipIf(!url)("anchor with Postgres", () => {
     });
     const { rows } = await db.query("select count(*)::int as n from deposits where mux_id is null and disposition = 'refund_due'");
     expect(rows[0]).toEqual({ n: 3 });
+  });
+
+  it("gives a memo payment to the open withdrawal it names, even from a wallet armed for x402", async () => {
+    const { payout, total } = await newPayout("x-armed");
+    await armPayout(db, payout.id, payer, now);
+    await db.query(
+      `insert into sep_transactions (id, protocol, kind, account, open_mux_id, open_deadline)
+       values ('tx_01JFOPEN00000000000000000A', 'sep6', 'withdrawal', $1, 777777, $2)`,
+      [payer, new Date(now.getTime() + 3_600_000)],
+    );
+    const decision = await applyPayment(db, "c", payment(payout, total, { muxId: null, memoId: 777_777n }));
+    expect(decision).toEqual({ kind: "open", sepTransactionId: "tx_01JFOPEN00000000000000000A" });
+    expect((await getPayout(db, payout.id))?.status).toBe("awaiting_funds");
   });
 
   it("matches a named transaction exactly, and frees the wallet to arm its next payout", async () => {

@@ -12,6 +12,7 @@ const base = (): NodeJS.ProcessEnv => ({
   ANCHOR_SECRET: Keypair.random().secret(),
   SETTLER_SECRET: Keypair.random().secret(),
   SEP10_SIGNING_SECRET: Keypair.random().secret(),
+  ANCHOR_API_CLIENTS: Keypair.random().publicKey(),
 });
 
 describe("anchor config for a deployment", () => {
@@ -52,6 +53,56 @@ describe("anchor config for a deployment", () => {
     expect(() => readConfig({ ...base(), RECLAIM_ORG_SECRET: proof.RECLAIM_ORG_SECRET })).toThrow(/both/);
     expect(() => readConfig({ ...base(), ...proof, RECLAIM_ORG_SECRET: "token" })).toThrow(/org token/);
     expect(() => readConfig({ ...base(), ...proof, BANK_PROOF_CONTRACT_ID: "nope" })).toThrow(/contract address/);
+  });
+
+  it("lets only the listed API accounts use Payline's private routes, and needs at least one", () => {
+    const api = Keypair.random();
+    expect(readConfig({ ...base(), ANCHOR_API_CLIENTS: ` ${api.publicKey()} , ${api.publicKey()}` }).apiClients).toEqual([api.publicKey(), api.publicKey()]);
+    const none = base();
+    delete none["ANCHOR_API_CLIENTS"];
+    expect(() => readConfig(none)).toThrow(/ANCHOR_API_CLIENTS is not set/);
+    // One .env for local development: the API's own key is used.
+    expect(readConfig({ ...none, API_ANCHOR_CLIENT_SECRET: api.secret() }).apiClients).toEqual([api.publicKey()]);
+    // Not on a host, where it must be listed.
+    expect(() => readConfig({ ...none, API_ANCHOR_CLIENT_SECRET: api.secret(), RAILWAY_ENVIRONMENT: "production", ANCHOR_BASE_URL: "https://a.example.com" })).toThrow(
+      /ANCHOR_API_CLIENTS is not set/,
+    );
+    expect(() => readConfig({ ...base(), ANCHOR_API_CLIENTS: "GNOTAKEY" })).toThrow(/not a G... public key/);
+  });
+
+  it("trusts forwarded addresses only as configured", () => {
+    expect(readConfig(base()).trustProxy).toBe(false);
+    expect(readConfig({ ...base(), ANCHOR_TRUST_PROXY: "1" }).trustProxy).toBe(1);
+    expect(readConfig({ ...base(), ANCHOR_TRUST_PROXY: "10.0.0.0/8, 192.168.1.1" }).trustProxy).toEqual(["10.0.0.0/8", "192.168.1.1"]);
+    expect(() => readConfig({ ...base(), ANCHOR_TRUST_PROXY: "0" })).toThrow(/hops/);
+    expect(() => readConfig({ ...base(), ANCHOR_TRUST_PROXY: "everyone" })).toThrow(/ANCHOR_TRUST_PROXY/);
+  });
+
+  it("keeps unused quotes 30 days by default", () => {
+    expect(readConfig(base()).retentionDays).toBe(30);
+    expect(readConfig({ ...base(), ANCHOR_RETENTION_DAYS: "0" }).retentionDays).toBe(0);
+  });
+
+  it("needs its public URL on a host", () => {
+    expect(() => readConfig({ ...base(), RAILWAY_ENVIRONMENT: "production" })).toThrow(/ANCHOR_BASE_URL is not set/);
+    expect(() => readConfig({ ...base(), NODE_ENV: "production" })).toThrow(/ANCHOR_BASE_URL is not set/);
+    expect(readConfig({ ...base(), RAILWAY_ENVIRONMENT: "production", ANCHOR_BASE_URL: "https://anchor.example.com" }).homeDomain).toBe("anchor.example.com");
+  });
+
+  it("assumes sandbox transfers paid only without bank credentials, and on a public URL only when told to", () => {
+    const assume = { SANDBOX_ASSUME_PAID_AFTER_SECONDS: "60" };
+    expect(readConfig({ ...base(), ...assume }).sandboxAssumePaidAfterSeconds).toBe(60);
+    const nomba = { NOMBA_CLIENT_ID: "id", NOMBA_CLIENT_SECRET: "secret", NOMBA_ACCOUNT_ID: "acct" };
+    expect(() => readConfig({ ...base(), ...assume, ...nomba })).toThrow(/must be 0 when Nomba credentials are set/);
+    const pub = { ANCHOR_BASE_URL: "https://anchor.example.com" };
+    expect(() => readConfig({ ...base(), ...assume, ...pub })).toThrow(/ANCHOR_ALLOW_SANDBOX_ASSUME_PAID=true/);
+    expect(readConfig({ ...base(), ...assume, ...pub, ANCHOR_ALLOW_SANDBOX_ASSUME_PAID: "true" }).sandboxAssumePaidAfterSeconds).toBe(60);
+  });
+
+  it("needs a different key for each job", () => {
+    const env = base();
+    expect(() => readConfig({ ...env, SETTLER_SECRET: env["ANCHOR_SECRET"] })).toThrow(/ANCHOR_SECRET and SETTLER_SECRET must be different/);
+    expect(() => readConfig({ ...env, SEP10_SIGNING_SECRET: env["SETTLER_SECRET"] })).toThrow(/SETTLER_SECRET and SEP10_SIGNING_SECRET must be different/);
   });
 
   it("refuses anything but testnet", () => {

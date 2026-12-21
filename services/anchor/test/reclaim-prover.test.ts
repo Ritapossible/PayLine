@@ -34,6 +34,25 @@ describe("reclaimProver", () => {
     expect(args[2]).toMatchObject({ paramValues: { accountNumber: "0123456789", accountName: "ADA OKAFOR", bankCode: "058" } });
   });
 
+  it("passes the bank's credentials only as secret headers", async () => {
+    let args: unknown[] = [];
+    const m = fakeModule((...a) => {
+      args = a;
+      return Promise.resolve({ proof: true });
+    });
+    const withAuth = provedTransferRequest({
+      source: { kind: "payout", payoutId: 7n },
+      amountKobo: 150000n,
+      accountNumber: "0123456789",
+      accountName: "ADA OKAFOR",
+      bankCode: "058",
+      secretHeaders: { Authorization: "Bearer jwt-1", accountId: "acct-1" },
+    });
+    await reclaimProver({ orgToken: "rorg_x", load: m.load })(withAuth);
+    expect(args[2]).toMatchObject({ headers: { Authorization: "Bearer jwt-1", accountId: "acct-1" } });
+    expect(JSON.stringify(args[1])).not.toMatch(/jwt-1|acct-1/);
+  });
+
   it("says it never started when Reclaim refused before the bank was contacted", async () => {
     for (const error of [new BuilderAuthorizationError("quota exceeded"), new NetworkError("builder unreachable"), new InvalidParamError("bad")]) {
       const m = fakeModule(() => Promise.reject(error));

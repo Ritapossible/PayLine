@@ -3,14 +3,16 @@
 // anchor which legs it should pay (run, payee, quote); the anchor pays a bank
 // only after reading that leg's receipt on-chain and finding it matches the
 // quote exactly. Registration alone never moves money.
-import { Address, Asset, Keypair, Networks, StrKey, scValToNative, type Transaction, type xdr } from "@stellar/stellar-sdk";
+import { Asset, Keypair, scValToNative, type Transaction, type xdr } from "@stellar/stellar-sdk";
 import { BankRailError, provedReference, type BankRail, type ReceiptRef, type TransferResult } from "@payline/bank-rail";
 import { newId } from "@payline/shared";
 import { RegistryError, ReceiptStatus, payrollSource, registryErrorCode, scv } from "@payline/stellar";
 import { big, withTransaction, type Db, type Queryable } from "./db/index.js";
-import { ChainBusy, SimulationRefused } from "./chain.js";
+import { SimulationRefused } from "./chain.js";
+import { MAX_REFUSED_ATTEMPTS, classifyStepError } from "./retry.js";
 import { getQuote, type QuoteRow } from "./store.js";
 import { sandboxAssumedPaid } from "./sandbox.js";
+import { runParts } from "./worker.js";
 
 export type PayrollLegStatus =
   | "awaiting_receipt"
@@ -31,7 +33,8 @@ export const LEG_TRANSITIONS: Readonly<Record<PayrollLegStatus, readonly Payroll
   paid: [],
   refunded: [],
   abandoned: [],
-  needs_support: [],
+  // Only by an operator (support.ts): back to the step it stopped in, or on to refunding.
+  needs_support: ["awaiting_receipt", "settled", "paying_bank", "refunding"],
 };
 
 export interface PayrollLegRow {
@@ -52,6 +55,8 @@ export interface PayrollLegRow {
   readonly bankReference: string | null;
   readonly refundTx: string | null;
   readonly failure: string | null;
+  readonly attempts: number;
+  readonly supportFrom: PayrollLegStatus | null;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 }
@@ -77,6 +82,8 @@ export function toLeg(r: Row): PayrollLegRow {
     bankReference: optStr(r["bank_reference"]),
     refundTx: optStr(r["refund_tx"]),
     failure: optStr(r["failure"]),
+    attempts: Number(r["attempts"] ?? 0),
+    supportFrom: (optStr(r["support_from"]) as PayrollLegStatus | null) ?? null,
     createdAt: r["created_at"] as Date,
     updatedAt: r["updated_at"] as Date,
   };
@@ -127,8 +134,8 @@ export function registerPayrollLegs(
         out.push(toLeg(inserted.rows[0] as Row));
         continue;
       }
-      const existing = await legOf(client, input.runId, leg.payeeId);
-      if (existing && existing.quoteId === leg.quoteId && existing.account === input.account && existing.chunk === input.chunk) {
+      const existing = await legOf(client, input.account, input.runId, leg.payeeId);
+      if (existing && existing.quoteId === leg.quoteId && existing.chunk === input.chunk) {
         out.push(existing);
         continue;
       }
@@ -139,8 +146,9 @@ export function registerPayrollLegs(
   });
 }
 
-async function legOf(q: Queryable, runId: bigint, payeeId: number): Promise<PayrollLegRow | null> {
-  const { rows } = await q.query("select * from payroll_legs where run_id = $1 and payee_id = $2", [runId.toString(), payeeId]);
+/** A leg is the registering account's own: another account's (run, payee) neither blocks nor reveals it. */
+async function legOf(q: Queryable, account: string, runId: bigint, payeeId: number): Promise<PayrollLegRow | null> {
+  const { rows } = await q.query("select * from payroll_legs where account = $1 and run_id = $2 and payee_id = $3", [account, runId.toString(), payeeId]);
   return rows[0] ? toLeg(rows[0] as Row) : null;
 }
 
@@ -150,8 +158,22 @@ export async function legsOfRun(q: Queryable, account: string, runId: bigint): P
 }
 
 export async function legsIn(q: Queryable, status: PayrollLegStatus, limit = 20): Promise<PayrollLegRow[]> {
-  const { rows } = await q.query("select * from payroll_legs where status = $1 order by updated_at limit $2", [status, limit]);
+  const { rows } = await q.query(
+    "select * from payroll_legs where status = $1 and (next_attempt_at is null or next_attempt_at <= now()) order by updated_at limit $2",
+    [status, limit],
+  );
   return rows.map((r) => toLeg(r as Row));
+}
+
+/** Counts one failed try of a leg's current step and holds the next one back (5 s doubling, at most 10 minutes). */
+export async function deferLeg(q: Queryable, id: string, error: string): Promise<number> {
+  const { rows } = await q.query<{ attempts: number }>(
+    `update payroll_legs set attempts = attempts + 1, last_error = $2,
+       next_attempt_at = now() + make_interval(secs => least(5 * power(2, least(attempts, 10)), 600))
+     where id = $1 returning attempts`,
+    [id, error.slice(0, 2000)],
+  );
+  return rows[0]?.attempts ?? 0;
 }
 
 export interface LegChanges {
@@ -163,7 +185,8 @@ export interface LegChanges {
   bankStatus?: string;
   bankReference?: string;
   refundTx?: string;
-  failure?: string;
+  failure?: string | null;
+  supportFrom?: PayrollLegStatus | null;
 }
 
 const LEG_COLUMN: Record<keyof LegChanges, string> = {
@@ -176,12 +199,13 @@ const LEG_COLUMN: Record<keyof LegChanges, string> = {
   bankReference: "bank_reference",
   refundTx: "refund_tx",
   failure: "failure",
+  supportFrom: "support_from",
 };
 
 /** Compare-and-set, as for payouts: only succeeds while the leg is still in `from`. */
 export async function transitionLeg(q: Queryable, id: string, from: PayrollLegStatus, to: PayrollLegStatus, changes: LegChanges = {}): Promise<PayrollLegRow> {
   if (!LEG_TRANSITIONS[from].includes(to)) throw new Error(`payroll leg ${id}: ${from} -> ${to} is not allowed`);
-  const sets = ["status = $3", "updated_at = now()"];
+  const sets = ["status = $3", "updated_at = now()", "attempts = 0", "next_attempt_at = null", "last_error = null"];
   const values: unknown[] = [id, from, to];
   for (const [key, value] of Object.entries(changes) as [keyof LegChanges, unknown][]) {
     if (value === undefined) continue;
@@ -239,7 +263,8 @@ export function receiptProblems(receipt: PayrollReceipt, quote: QuoteRow, closed
 export interface PayrollChain {
   once(subject: string, kind: string, prepare: () => Promise<Transaction>): Promise<string>;
   prepareContractCall(signer: Keypair, contractId: string, method: string, args: xdr.ScVal[]): Promise<Transaction>;
-  preparePayment(signer: Keypair, destination: string, asset: Asset, amountUnits: bigint): Promise<Transaction>;
+  /** A classic payment to a G account, a SAC transfer to a contract wallet (C...). */
+  preparePayTo(signer: Keypair, to: string, asset: Asset, amountUnits: bigint): Promise<Transaction>;
   read(source: string, contractId: string, method: string, args: xdr.ScVal[]): Promise<xdr.ScVal | undefined>;
   ledgerCloseTime(sequence: number): Promise<Date>;
 }
@@ -274,21 +299,38 @@ export class PayrollSettler {
   }
 
   async tick(): Promise<void> {
-    for (const leg of await legsIn(this.#o.db, "awaiting_receipt")) await this.#guard(leg, () => this.#checkReceipt(leg));
-    for (const leg of await legsIn(this.#o.db, "settled")) await this.#guard(leg, () => this.#sendToBank(leg));
-    for (const leg of await legsIn(this.#o.db, "paying_bank")) await this.#guard(leg, () => this.#checkBank(leg));
-    for (const leg of await legsIn(this.#o.db, "refunding")) await this.#guard(leg, () => this.#refund(leg));
+    const each = (status: PayrollLegStatus, step: (leg: PayrollLegRow) => Promise<void>) => async () => {
+      for (const leg of await legsIn(this.#o.db, status)) await this.#guard(leg, () => step(leg));
+    };
+    await runParts(
+      "payroll",
+      [
+        ["awaiting_receipt", each("awaiting_receipt", (leg) => this.#checkReceipt(leg))],
+        ["settled", each("settled", (leg) => this.#sendToBank(leg))],
+        ["paying_bank", each("paying_bank", (leg) => this.#checkBank(leg))],
+        ["refunding", each("refunding", (leg) => this.#refund(leg))],
+      ],
+      this.#o.log,
+    );
   }
 
+  /** As for payouts (settler.ts): passing trouble waits, refusals are counted, the rest stops for a person. */
   async #guard(leg: PayrollLegRow, step: () => Promise<void>): Promise<void> {
     try {
       await step();
     } catch (error) {
       const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
-      const transient = error instanceof ChainBusy || (error instanceof BankRailError && error.retryable);
-      this.#o.log?.(`payroll ${leg.id} (${leg.status}): ${transient ? "will retry" : "needs support"}: ${message}`);
-      if (transient) return;
-      await transitionLeg(this.#o.db, leg.id, leg.status, "needs_support", { failure: message }).catch(() => undefined);
+      let outcome = classifyStepError(error);
+      if (outcome !== "stop") {
+        const attempts = await deferLeg(this.#o.db, leg.id, message);
+        if (outcome === "count" && attempts >= MAX_REFUSED_ATTEMPTS) outcome = "stop";
+        else {
+          this.#o.log?.(`payroll ${leg.id} (${leg.status}): will retry (try ${attempts}): ${message}`);
+          return;
+        }
+      }
+      this.#o.log?.(`payroll ${leg.id} (${leg.status}): needs support: ${message}`);
+      await transitionLeg(this.#o.db, leg.id, leg.status, "needs_support", { failure: message, supportFrom: leg.status }).catch(() => undefined);
     }
   }
 
@@ -359,11 +401,12 @@ export class PayrollSettler {
         senderName: this.#o.senderName,
       });
     } catch (error) {
-      if (error instanceof BankRailError && error.code !== "outcome_unknown") {
+      if (error instanceof BankRailError && error.transferRefused) {
         await transitionLeg(this.#o.db, leg.id, "paying_bank", "refunding", { bankStatus: error.code, failure: error.message });
         this.#o.log?.(`payroll ${leg.id}: bank refused (${error.code}); refunding the payee's wallet`);
         return;
       }
+      // No answer, an unreadable one, or "duplicate reference": the transfer may exist. Look it up, never resend.
       await setBankStatus(this.#o.db, leg.id, "paying_bank", UNKNOWN);
       throw error;
     }
@@ -429,7 +472,7 @@ export class PayrollSettler {
     const quote = await this.#quote(leg);
     const to = leg.usdcWallet;
     if (!to) throw new Error("no USDC wallet on record for this payee");
-    const refundTx = await this.#o.chain.once(leg.id, "refund", () => this.#preparePayTo(to, quote.payUsdc));
+    const refundTx = await this.#o.chain.once(leg.id, "refund", () => this.#o.chain.preparePayTo(this.#o.anchor, to, this.#o.usdc, quote.payUsdc));
     try {
       await this.#o.chain.once(leg.id, "mark_refunded", () =>
         this.#o.chain.prepareContractCall(this.#o.settler, this.#o.contractId, "mark_refunded", [this.#source(leg), scv.bytes(Buffer.from(refundTx, "hex"))]),
@@ -440,18 +483,5 @@ export class PayrollSettler {
     }
     await transitionLeg(this.#o.db, leg.id, "refunding", "refunded", { refundTx });
     this.#o.log?.(`payroll ${leg.id}: refunded ${to} in ${refundTx}`);
-  }
-
-  /** A G wallet takes a classic payment; a contract wallet (C...) takes a SAC transfer. */
-  #preparePayTo(to: string, amount: bigint): Promise<Transaction> {
-    if (StrKey.isValidContract(to)) {
-      const sac = this.#o.usdc.contractId(Networks.TESTNET);
-      return this.#o.chain.prepareContractCall(this.#o.anchor, sac, "transfer", [
-        Address.fromString(this.#o.anchor.publicKey()).toScVal(),
-        Address.fromString(to).toScVal(),
-        scv.i128(amount),
-      ]);
-    }
-    return this.#o.chain.preparePayment(this.#o.anchor, to, this.#o.usdc, amount);
   }
 }

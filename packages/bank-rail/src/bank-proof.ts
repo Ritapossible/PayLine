@@ -46,6 +46,12 @@ export interface ProvedTransferRequest {
   readonly headers: Readonly<Record<string, string>>;
   readonly context: { readonly contextAddress: string; readonly contextMessage: string };
   readonly secret: {
+    /**
+     * Sent to the bank but hidden from the attestor and left out of the claim:
+     * the Nomba access token and account id, when the rail has credentials, so
+     * the transfer lands in the same account its status is later read from.
+     */
+    readonly headers?: Readonly<Record<string, string>>;
     readonly paramValues: { readonly accountNumber: string; readonly accountName: string; readonly bankCode: string };
     readonly responseMatches: readonly { readonly type: "regex"; readonly value: string }[];
   };
@@ -59,6 +65,7 @@ export function provedTransferRequest(input: {
   readonly accountName: string;
   readonly bankCode: string;
   readonly endpoint?: string;
+  readonly secretHeaders?: Readonly<Record<string, string>>;
 }): ProvedTransferRequest {
   const reference = provedReference(input.source);
   return {
@@ -76,6 +83,7 @@ export function provedTransferRequest(input: {
     headers: { "Content-Type": "application/json", Accept: "application/json" },
     context: { contextAddress: CONTEXT_ADDRESS, contextMessage: contextMessage(reference) },
     secret: {
+      ...(input.secretHeaders && Object.keys(input.secretHeaders).length ? { headers: { ...input.secretHeaders } } : {}),
       paramValues: { accountNumber: input.accountNumber, accountName: input.accountName, bankCode: input.bankCode },
       responseMatches: [{ type: "regex", value: NOMBA_RESPONSE_REGEX }],
     },
@@ -162,12 +170,18 @@ export class ProverNotStarted extends Error {
  * which the attestor reports without signing: the bank refused, no naira
  * moved. Only a prover that never started falls back to the plain rail.
  */
+/** A rail whose requests carry credentials; a proved transfer must carry the same ones. */
+export interface CredentialedRail {
+  /** The headers that authenticate a request to the provider, or none without credentials. */
+  authHeaders(signal?: AbortSignal): Promise<Readonly<Record<string, string>>>;
+}
+
 export class ProvingRail implements BankRail {
   readonly provider: string;
   readonly canQueryStatus: boolean;
 
   constructor(
-    private readonly inner: BankRail,
+    private readonly inner: BankRail & Partial<CredentialedRail>,
     private readonly prove: TransferProver,
     private readonly log?: (message: string) => void,
   ) {
@@ -193,12 +207,23 @@ export class ProvingRail implements BankRail {
     if (request.reference !== provedReference(source)) {
       throw new BankRailError("invalid_request", `transfer ${request.reference}: a proved transfer must use the reference ${provedReference(source)}`);
     }
+    // With credentials, the transfer goes to the same Nomba account getTransfer later reads from;
+    // without them, a status check would look in the wrong account and never find it.
+    let secretHeaders: Readonly<Record<string, string>>;
+    try {
+      secretHeaders = (await this.inner.authHeaders?.(signal)) ?? {};
+    } catch (error) {
+      // Nothing was sent yet: refusing here is safe to retry or refund like any refusal before sending.
+      if (error instanceof BankRailError) throw error;
+      throw new BankRailError("provider_unavailable", `transfer ${request.reference}: could not get the provider's credentials`, { provider: this.provider, cause: error });
+    }
     const proved = provedTransferRequest({
       source,
       amountKobo: request.amountKobo,
       accountNumber: request.accountNumber,
       accountName: request.accountName,
       bankCode: request.bankCode,
+      secretHeaders,
     });
 
     let proof: ReclaimProof;

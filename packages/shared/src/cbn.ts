@@ -64,13 +64,26 @@ export function pickUsdRate(body: string, onOrBefore: string): Omit<ReferenceRat
   };
 }
 
+/** How long the CBN may take to answer. Quotes wait on it when no recent rate is cached. */
+export const CBN_TIMEOUT_MS = 15_000;
+
 /** Fetches the CBN feed and returns the reference rate for `onOrBefore` (default: today, UTC). */
 export async function fetchCbnUsdRate(
   onOrBefore: string = new Date().toISOString().slice(0, 10),
   fetchImpl: typeof fetch = fetch,
+  timeoutMs: number = CBN_TIMEOUT_MS,
 ): Promise<ReferenceRate> {
-  const response = await fetchImpl(CBN_RATES_URL, { headers: { accept: "application/json" } });
-  if (!response.ok) throw new ReferenceRateError(`CBN feed answered HTTP ${response.status}`);
-  const body = await response.text();
+  // The whole exchange, body included, must finish in time: a feed that hangs must not hang every quote.
+  const signal = AbortSignal.timeout(timeoutMs);
+  let body: string;
+  try {
+    const response = await fetchImpl(CBN_RATES_URL, { headers: { accept: "application/json" }, signal });
+    if (!response.ok) throw new ReferenceRateError(`CBN feed answered HTTP ${response.status}`);
+    body = await response.text();
+  } catch (error) {
+    if (error instanceof ReferenceRateError) throw error;
+    if (signal.aborted) throw new ReferenceRateError(`CBN feed did not answer within ${timeoutMs / 1000}s`, { cause: error });
+    throw new ReferenceRateError(`CBN feed unreachable: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+  }
   return { ...pickUsdRate(body, onOrBefore), sourceUrl: CBN_RATES_URL, fetchedAt: new Date().toISOString() };
 }
