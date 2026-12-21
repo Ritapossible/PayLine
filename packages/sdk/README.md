@@ -13,6 +13,8 @@ const payout = await payline.payouts.create({ quote_id: quote.id, reference: "in
 // Send payout.funding.amount USDC to payout.funding.deposit_address, then follow it:
 const now = await payline.payouts.get(payout.id);
 const receipt = await payline.receipts.get(payout.id);
+// Once the receipt is on-chain, anyone with the payout id can read it, with no key:
+const shared = await new Payline().receipts.public(payout.id);
 
 for await (const p of payline.payouts.all({ status: "paid" })) console.log(p.id);
 ```

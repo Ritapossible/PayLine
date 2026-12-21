@@ -892,6 +892,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/public/receipts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Any payout's receipt with its on-chain proof, public by payout id (120 reads a minute per caller)
+         * @description No key: the payout id (80 random bits) is the link to share with a payee. Answers only once the payout's receipt is written on-chain; before that, and for an unknown id, 404. The same shape as `GET /v1/receipts/{id}`: amounts, executed and CBN rates, the gap, the fee on its own line, the masked bank account, and `on_chain`.
+         */
+        get: operations["getPublicReceipt"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/x402/payouts/{id}/receipt": {
         parameters: {
             query?: never;
@@ -3150,6 +3170,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Payout"];
+                };
+            };
+            404: components["responses"]["Error"];
+            429: components["responses"]["Error"];
+        };
+    };
+    getPublicReceipt: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The receipt. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Receipt"];
                 };
             };
             404: components["responses"]["Error"];

@@ -1355,6 +1355,28 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
 
+  /v1/public/receipts/{id}:
+    get:
+      tags: [Agents]
+      operationId: getPublicReceipt
+      summary: Any payout's receipt with its on-chain proof, public by payout id (120 reads a minute per caller)
+      description: >-
+        No key: the payout id (80 random bits) is the link to share with a payee. Answers only once
+        the payout's receipt is written on-chain; before that, and for an unknown id, 404. The same
+        shape as `GET /v1/receipts/{id}`: amounts, executed and CBN rates, the gap, the fee on its own
+        line, the masked bank account, and `on_chain`.
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The receipt.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Receipt" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
   /v1/x402/payouts/{id}/receipt:
     get:
       tags: [Agents]

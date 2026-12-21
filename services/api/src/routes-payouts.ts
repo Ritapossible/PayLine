@@ -135,6 +135,17 @@ export function registerPayoutRoutes(app: FastifyInstance, o: PayoutRoutesOption
     return payoutBody(await o.payouts.getPayout(who.organizationId, request.params.id), o.contractId);
   });
 
+  // A public receipt for any payout, by its id (80 random bits), for the payee or anyone the payer
+  // shares the link with: no key. Only once the receipt is written on-chain (a payout that never
+  // settled has none, and answers 404 like an unknown id), so it is never a free name lookup.
+  // Served from what the worker last read; limited per caller IP.
+  app.get<{ Params: { id: string } }>("/v1/public/receipts/:id", async (request) => {
+    await o.limiter.hitIp("read", request.ip);
+    const payout = await o.payouts.stored(request.params.id);
+    if (!payout?.receiptTx) throw new ApiError("not_found", "no receipt for this payout");
+    return receiptWithProof(payout, await o.payouts.getQuote(payout.organizationId, payout.quoteId), { reader: o.receipts, contractId: o.contractId });
+  });
+
   // The receipt of one of the organization's payouts, with the same receipt read live from the contract.
   app.get<{ Params: { id: string } }>("/v1/receipts/:id", async (request) => {
     const who = await principal(request.headers.authorization);
