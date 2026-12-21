@@ -48,42 +48,65 @@ export function decide(payment: IncomingPayment, payout: PayoutRow | null, total
 const ARMED_LOOKBACK = "1 day";
 
 /**
- * Finds the payout a payment is for, locked. A muxed payment names its payout.
- * A plain one to the anchor's G address belongs to a payout only through x402:
- * the payout whose owner named this transaction, else one armed for this
- * sender (the one waiting for an unnamed transfer first, then the most recent,
- * so a late transfer is refunded instead of kept). Any other plain payment (a
- * top-up of the anchor) is not a deposit and returns undefined.
+ * Payout muxed ids come from a signed bigint sequence. A muxed id or memo id of
+ * 2^63 or more (anyone can send one) names no payout, and must never reach a
+ * bigint comparison: Postgres would refuse it and stop the watcher.
  */
-async function payoutFor(tx: Pick<Db, "query">, payment: IncomingPayment): Promise<Record<string, unknown> | null | undefined> {
-  const sql = `select p.*, q.total_usdc from payouts p join quotes q on q.id = p.quote_id`;
+const FIRST_UNSIGNED_ONLY = 2n ** 63n;
+export const canNamePayout = (id: bigint | null): id is bigint => id !== null && id >= 0n && id < FIRST_UNSIGNED_ONLY;
+
+const PAYOUT_SQL = `select p.*, q.total_usdc from payouts p join quotes q on q.id = p.quote_id`;
+
+async function payoutByMuxId(tx: Pick<Db, "query">, id: bigint): Promise<Record<string, unknown> | undefined> {
+  const { rows } = await tx.query(`${PAYOUT_SQL} where p.mux_id = $1 for update of p`, [id.toString()]);
+  return rows[0] as Record<string, unknown> | undefined;
+}
+
+/**
+ * What a payment is for, locked: a payout (`row`), an open SEP-6 withdrawal
+ * (`open`), or neither. A muxed payment names its payout or open withdrawal;
+ * one that names neither is a stray deposit (`row: null`, refunded). A memo id
+ * that names a payout or an open withdrawal counts exactly like its muxed
+ * address, and is checked before any x402 rule, so an armed payer can never
+ * capture a payment meant for a withdrawal. A plain payment to the anchor's G
+ * address belongs to a payout only through x402: the payout whose owner named
+ * this transaction, else one armed for this sender (the one waiting for an
+ * unnamed transfer first, then the most recent, so a late transfer is refunded
+ * instead of kept). Any other plain payment (a top-up of the anchor) is not a
+ * deposit: `row` is undefined.
+ */
+async function locate(
+  tx: Pick<Db, "query">,
+  payment: IncomingPayment,
+): Promise<{ row: Record<string, unknown> | null | undefined; open: Decision | null }> {
   if (payment.muxId !== null) {
-    const { rows } = await tx.query(`${sql} where p.mux_id = $1 for update of p`, [payment.muxId.toString()]);
-    return (rows[0] as Record<string, unknown> | undefined) ?? null;
+    if (!canNamePayout(payment.muxId)) return { row: null, open: null };
+    const row = await payoutByMuxId(tx, payment.muxId);
+    if (row) return { row, open: null };
+    return { row: null, open: await openWithdrawalFor(tx, payment.muxId, payment) };
   }
-  if (payment.memoId !== null) {
-    // A memo id that names a payout is a deposit for it, exactly like its muxed address.
+  if (canNamePayout(payment.memoId)) {
     // Any other memo (an exchange's own tag on a top-up) falls through to the plain rules.
-    const { rows } = await tx.query(`${sql} where p.mux_id = $1 for update of p`, [payment.memoId.toString()]);
-    if (rows[0]) return rows[0] as Record<string, unknown>;
+    const row = await payoutByMuxId(tx, payment.memoId);
+    if (row) return { row, open: null };
+    const open = await openWithdrawalFor(tx, payment.memoId, payment);
+    if (open) return { row: null, open };
   }
-  const named = await tx.query(`${sql} where p.expected_tx = $1 for update of p`, [payment.txHash]);
-  if (named.rows[0]) return named.rows[0] as Record<string, unknown>;
+  const named = await tx.query(`${PAYOUT_SQL} where p.expected_tx = $1 for update of p`, [payment.txHash]);
+  if (named.rows[0]) return { row: named.rows[0] as Record<string, unknown>, open: null };
   const { rows } = await tx.query(
-    `${sql} where p.expected_payer = $1 and p.payer_set_at > $2::timestamptz - interval '${ARMED_LOOKBACK}'
+    `${PAYOUT_SQL} where p.expected_payer = $1 and p.payer_set_at > $2::timestamptz - interval '${ARMED_LOOKBACK}'
      order by (p.status = 'awaiting_funds' and p.expected_tx is null) desc, (p.status = 'awaiting_funds') desc, p.payer_set_at desc limit 1 for update of p`,
     [payment.from, payment.receivedAt],
   );
-  return rows[0] as Record<string, unknown> | undefined;
+  return { row: rows[0] as Record<string, unknown> | undefined, open: null };
 }
 
 /**
  * A SEP-6 withdrawal opened without an amount whose memo (or muxed id) this
  * payment carries, locked, and whether it can still take a payment.
  */
-async function openWithdrawalFor(tx: Pick<Db, "query">, payment: IncomingPayment): Promise<Decision | null> {
-  const id = payment.muxId ?? payment.memoId;
-  if (id === null) return null;
+async function openWithdrawalFor(tx: Pick<Db, "query">, id: bigint, payment: IncomingPayment): Promise<Decision | null> {
   const { rows } = await tx.query<{ id: string; open_deadline: Date; taken: boolean }>(
     `select t.id, t.open_deadline,
             exists (select 1 from deposits d where d.sep_transaction_id = t.id and d.disposition in ('awaiting_quote', 'matched')) as taken
@@ -107,13 +130,8 @@ export async function applyPayment(db: Db, cursorName: string, payment: Incoming
   return withTransaction(db, async (tx) => {
     let decision: Decision | null = null;
     // A payout with this memo takes precedence: once an open withdrawal has its payout, the memo names that.
-    let row = await payoutFor(tx, payment);
-    let open: Decision | null = null;
-    if (!row) {
-      open = await openWithdrawalFor(tx, payment);
-      if (open) row = null;
-    }
-    if (row !== undefined) {
+    const { row, open } = await locate(tx, payment);
+    if (row !== undefined || open !== null) {
       const payout = row ? toPayout(row) : null;
       decision =
         open ??
@@ -260,20 +278,97 @@ export async function initDepositCursor(options: Pick<WatcherOptions, "db" | "ho
   return (await getCursor(options.db, cursorName)) ?? "0";
 }
 
+/** How many times one payment may fail to be recorded before it is quarantined. */
+export const QUARANTINE_AFTER_ATTEMPTS = 3;
+
+/**
+ * Counts a failure to record one payment (or one Horizon record that could not
+ * be read). Returns true once it is quarantined: the cursor may then move past
+ * it. A failure that might be passing (the database blinked) is only counted;
+ * the record is tried again on the next tick, in order.
+ */
+export async function recordDepositFailure(
+  db: Db,
+  failure: { operationId: string; txHash: string; pagingToken: string; from?: string; amountUsdc?: string; payment: unknown; error: unknown },
+  attemptsBeforeQuarantine = QUARANTINE_AFTER_ATTEMPTS,
+): Promise<boolean> {
+  const message = failure.error instanceof Error ? `${failure.error.name}: ${failure.error.message}` : String(failure.error);
+  const { rows } = await db.query<{ quarantined: boolean }>(
+    `insert into deposit_failures (operation_id, tx_hash, paging_token, from_account, amount_usdc, payment, last_error, quarantined_at)
+     values ($1, $2, $3, $4, $5, $6, $7, case when $8::int <= 1 then now() end)
+     on conflict (operation_id) do update set attempts = deposit_failures.attempts + 1, last_error = excluded.last_error,
+       quarantined_at = coalesce(deposit_failures.quarantined_at, case when deposit_failures.attempts + 1 >= $8::int then now() end),
+       updated_at = now()
+     returning quarantined_at is not null as quarantined`,
+    [
+      failure.operationId,
+      failure.txHash,
+      failure.pagingToken,
+      failure.from ?? null,
+      failure.amountUsdc ?? null,
+      JSON.stringify(failure.payment, (_k, v: unknown) => (typeof v === "bigint" ? v.toString() : v)),
+      message.slice(0, 2000),
+      attemptsBeforeQuarantine,
+    ],
+  );
+  return rows[0]?.quarantined === true;
+}
+
+async function isQuarantined(db: Db, operationId: string): Promise<boolean> {
+  const { rows } = await db.query("select 1 from deposit_failures where operation_id = $1 and quarantined_at is not null", [operationId]);
+  return rows.length > 0;
+}
+
 /**
  * Polls Horizon for payments to the anchor from the saved cursor. Polling,
  * not streaming: a restart or a dropped connection simply resumes from the
  * last committed cursor. Returns how many records were read.
+ *
+ * A payment that keeps failing to record (a bad record, a bug) is quarantined
+ * after a few tries so the cursor moves on; it is kept in deposit_failures for
+ * a person, and /health counts it. Until then the tick stops at it, so
+ * payments are always recorded in order.
  */
 export async function pollDeposits(options: WatcherOptions): Promise<number> {
   const cursorName = options.cursorName ?? `deposits:${options.anchorAccount}`;
   let cursor = await initDepositCursor(options);
   const page = await options.horizon.payments().forAccount(options.anchorAccount).join("transactions").cursor(cursor).order("asc").limit(200).call();
   for (const record of page.records) {
-    const payments = toIncoming(record, options.anchorAccount, options.usdcIssuer, cursor);
+    let payments: IncomingPayment[];
+    try {
+      payments = toIncoming(record, options.anchorAccount, options.usdcIssuer, cursor);
+    } catch (error) {
+      const failure = { operationId: record.id, txHash: record.transaction_hash, pagingToken: record.paging_token, payment: { id: record.id, type: record.type }, error };
+      if (!(await recordDepositFailure(options.db, failure))) throw error;
+      options.log?.(`QUARANTINED Horizon record ${record.id} (${record.transaction_hash}): it could not be read: ${String(error)}`);
+      payments = [];
+    }
     if (payments.length === 0) await setCursor(options.db, cursorName, record.paging_token);
     for (const incoming of payments) {
-      const decision = await applyPayment(options.db, cursorName, incoming);
+      if (await isQuarantined(options.db, incoming.operationId)) {
+        await setCursor(options.db, cursorName, incoming.pagingToken);
+        continue;
+      }
+      let decision: Decision | null;
+      try {
+        decision = await applyPayment(options.db, cursorName, incoming);
+      } catch (error) {
+        const quarantined = await recordDepositFailure(options.db, {
+          operationId: incoming.operationId,
+          txHash: incoming.txHash,
+          pagingToken: incoming.pagingToken,
+          from: incoming.from,
+          amountUsdc: incoming.amountUsdc.toString(),
+          payment: incoming,
+          error,
+        });
+        if (!quarantined) throw error;
+        options.log?.(
+          `QUARANTINED deposit ${incoming.operationId} (${incoming.txHash}, ${incoming.amountUsdc} units from ${incoming.from}): ${error instanceof Error ? error.message : String(error)}; a person must decide what to do with it`,
+        );
+        await setCursor(options.db, cursorName, incoming.pagingToken);
+        continue;
+      }
       if (decision) options.log?.(`deposit ${incoming.txHash.slice(0, 12)} to mux ${incoming.muxId ?? "none"}: ${decision.kind}${decision.kind === "refund" ? ` (${decision.reason})` : ""}`);
     }
     cursor = record.paging_token;
