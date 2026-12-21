@@ -269,7 +269,9 @@ export function errorMessage(error: unknown): string {
 
 /** The API refused because this account isn't allowed (for example, not the registry's employer). */
 export function isForbidden(error: unknown): boolean {
-  return error instanceof PaylineError && (error.code === "forbidden" || error.status === 403);
+  if (error instanceof PaylineError) return error.code === "forbidden" || error.status === 403;
+  // Sample mode's refusals carry the same code without the SDK's class.
+  return error instanceof Error && (error as { code?: unknown }).code === "forbidden";
 }
 
 /** The session is no longer valid: an expired or revoked token. */

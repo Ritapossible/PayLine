@@ -9,10 +9,9 @@ import { SAMPLE_LABELS, SAMPLE_VIEWER, SampleSource } from "./sample";
 import { connectFreighter, signWithFreighter, WalletError } from "./wallet";
 import { createPasskey, getAssertion, fromB64url, signAuthEntries, toB64url } from "./passkey";
 import { usePrivyAuth } from "./privy";
-import { parseStored, type Stored } from "./stored-session";
+import { parseStored, SESSION_KEY as KEY, type Stored } from "./stored-session";
 import type { Me, PasskeyWallet, PreparedTransaction } from "./types";
 
-const KEY = "payline.session";
 // Session tokens last an hour on the API; drop ours a minute early.
 const TOKEN_LIFETIME_MS = 59 * 60_000;
 
@@ -73,18 +72,6 @@ async function walletToken(): Promise<{ account: string; token: string }> {
   checkChallenge(challenge.transaction, { serverKey, account, homeDomain: new URL(API_URL).host, networkPassphrase: challenge.network_passphrase });
   const signed = await signWithFreighter(challenge.transaction, challenge.network_passphrase, account);
   return { account, token: await publicApi.stellarToken(signed) };
-}
-
-/**
- * Opens sample mode without a provider, for pages outside the dashboard (such
- * as /demo) that link straight into it. The dashboard reads it on load.
- */
-export function startSampleSession(): void {
-  try {
-    window.sessionStorage.setItem(KEY, JSON.stringify({ mode: "sample" } satisfies Stored));
-  } catch {
-    // Storage blocked: the dashboard sends the person to sign-in, which offers sample mode too.
-  }
 }
 
 const SessionContext = createContext<SessionValue | null>(null);

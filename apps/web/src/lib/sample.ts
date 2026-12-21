@@ -2,7 +2,6 @@
 // Every screen in sample mode carries a "Sample data" badge. Nothing here
 // touches the network, and none of these accounts or hashes exist on-chain.
 
-import { PaylineError } from "@payline/sdk";
 import { bps, fromUnits, toUnits, USDC_DECIMALS } from "./money";
 import type { BankAccountInput, DataSource, PayoutPage, PayrollLineInput } from "./source";
 import type {
@@ -454,6 +453,17 @@ function payslipOf(run: PayrollRun, leg: PayrollLeg, index: number): Payslip {
   } as Payslip;
 }
 
+/** An API-shaped refusal (code and status, like PaylineError) without pulling the SDK into /demo. */
+class SampleRefusal extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 const NO_PASSKEY = "Sample mode has no passkey wallet. Sign in with email or Google to make one.";
 
 export class SampleSource implements DataSource {
@@ -634,9 +644,9 @@ export class SampleSource implements DataSource {
   async employerSetDestination(payeeId: number): Promise<PreparedTransaction> {
     await wait(300);
     const payee = db().payees.find((p) => p.id === payeeId);
-    if (!payee) throw new PaylineError(404, "not_found", "no such payee");
+    if (!payee) throw new SampleRefusal(404, "not_found", "no such payee");
     if (payee.owner !== TREASURY) {
-      throw new PaylineError(403, "forbidden", "only the payee's owner can choose where their pay goes; sign in with the owner's Stellar account");
+      throw new SampleRefusal(403, "forbidden", "only the payee's owner can choose where their pay goes; sign in with the owner's Stellar account");
     }
     throw new Error("The sample treasury owns this payee, so changing it isn't a redirect.");
   }
