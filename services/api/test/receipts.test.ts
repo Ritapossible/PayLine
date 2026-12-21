@@ -234,6 +234,26 @@ describe.skipIf(!url)("receipts with on-chain proof", () => {
     });
   });
 
+  it("reuses a public receipt for 30 seconds per id, but not an RPC outage", async () => {
+    const { id, chainId, matching } = await paidPayout();
+    settle();
+    await read(id);
+    const pub = () => h.app.inject({ method: "GET", url: `/v1/public/receipts/${id}` });
+    // The RPC is down: answered, not kept.
+    h.receipts.failing = true;
+    expect((await pub()).json<ReceiptBody>().on_chain.state).toBe("unavailable");
+    h.receipts.failing = false;
+    h.receipts.receipts.set(chainId, matching);
+    const reads = h.receipts.reads;
+    const first = await pub();
+    expect(first.json<ReceiptBody>().on_chain.state).toBe("verified");
+    expect(h.receipts.reads).toBe(reads + 1);
+    // Many opens of the same link: no new contract read, the same answer.
+    h.receipts.receipts.set(chainId, { ...matching, feeUsdc: 0n });
+    for (let i = 0; i < 5; i++) expect((await pub()).body).toBe(first.body);
+    expect(h.receipts.reads).toBe(reads + 1);
+  });
+
   it("still answers when the RPC is down", async () => {
     const { id } = await paidPayout();
     settle();

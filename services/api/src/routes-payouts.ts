@@ -12,6 +12,7 @@ import type { Db } from "./db.js";
 import { idempotent } from "./idempotency.js";
 import { receiptWithProof } from "./receipts.js";
 import type { RateLimiter } from "./rate-limit.js";
+import { TtlCache } from "./ttl-cache.js";
 
 export interface PayoutRoutesOptions {
   readonly db: Db;
@@ -25,7 +26,13 @@ export interface PayoutRoutesOptions {
   readonly limiter: RateLimiter;
   /** Private-receipt proofs; the route answers private_proofs_unavailable until PROOF_SECRET and the circuit files are set. */
   readonly privateProofs?: Omit<PrivateProofOptions, "contractId">;
+  /** How long a public receipt (with its on-chain check) is reused per payout id (default PUBLIC_RECEIPT_TTL_MS). */
+  readonly publicReceiptTtlMs?: number;
+  readonly now?: () => number;
 }
+
+/** A public receipt link can be opened by many people at once; each id is read at most this often. */
+export const PUBLIC_RECEIPT_TTL_MS = 30_000;
 
 const usdc = (units: bigint) => formatUnits(units, USDC_DECIMALS, USDC_DECIMALS);
 const ngn = (kobo: bigint) => formatUnits(kobo, NGN_DECIMALS, NGN_DECIMALS);
@@ -144,11 +151,18 @@ export function registerPayoutRoutes(app: FastifyInstance, o: PayoutRoutesOption
   // shares the link with: no key. Only once the receipt is written on-chain (a payout that never
   // settled has none, and answers 404 like an unknown id), so it is never a free name lookup.
   // Served from what the worker last read; limited per caller IP.
+  // Reused for PUBLIC_RECEIPT_TTL_MS per id. Only answers with a receipt and a definite on-chain
+  // check are kept: a 404 or an RPC outage is asked again next time.
+  const publicReceipts = new TtlCache<unknown>({ ttlMs: o.publicReceiptTtlMs ?? PUBLIC_RECEIPT_TTL_MS, ...(o.now ? { now: o.now } : {}) });
   app.get<{ Params: { id: string } }>("/v1/public/receipts/:id", async (request) => {
     await o.limiter.hitIp("read", request.ip);
+    const cached = publicReceipts.get(request.params.id);
+    if (cached !== undefined) return cached;
     const payout = await o.payouts.stored(request.params.id);
     if (!payout?.receiptTx) throw new ApiError("not_found", "no receipt for this payout");
-    return receiptWithProof(payout, await o.payouts.getQuote(payout.organizationId, payout.quoteId), { reader: o.receipts, contractId: o.contractId });
+    const body = await receiptWithProof(payout, await o.payouts.getQuote(payout.organizationId, payout.quoteId), { reader: o.receipts, contractId: o.contractId });
+    if (body.on_chain.state !== "unavailable") publicReceipts.set(request.params.id, body);
+    return body;
   });
 
   // The receipt of one of the organization's payouts, with the same receipt read live from the contract.
