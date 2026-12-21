@@ -335,6 +335,7 @@ describe.skipIf(!url)("banks, quotes and payouts", () => {
         bankTransferId: null,
         bankReference: null,
         failure: null,
+        updatedAt: null,
         ...o,
       });
       // A GET read the anchor while it was paying the bank; the worker then read it as paid, and wrote first.
@@ -357,6 +358,42 @@ describe.skipIf(!url)("banks, quotes and payouts", () => {
       expect(await h.payouts.apply(q.id, r2({ status: "settled", receiptTx: null }))).toMatchObject({ status: "paying_bank", receiptTx: "s".repeat(64) });
       const settledEvents = await h.db.query("select 1 from events where payout_id = $1 and type = 'payout.settled'", [q.id]);
       expect(settledEvents.rowCount).toBe(1);
+    });
+
+    it("ignores a read older than the last one applied, by the anchor's updated_at: no step back into needs_support", async () => {
+      const p = (await payout({ quote_id: (await newQuote()).id, reference: "support-1" })).json<PayoutBody>();
+      const stored = await h.payouts.stored(p.id);
+      if (!stored) throw new Error("no payout");
+      const read = (status: AnchorPayout["status"], at: string, o: Partial<AnchorPayout> = {}): AnchorPayout => ({
+        id: stored.anchorPayoutId,
+        status,
+        quoteId: "q",
+        reference: "r",
+        depositAddress: stored.depositAddress,
+        fundsDeadline: stored.fundsDeadline,
+        totalUsdc: stored.totalUsdc,
+        refundTo: null,
+        depositTx: "d".repeat(64),
+        receiptTx: "r".repeat(64),
+        refundTx: null,
+        bankStatus: null,
+        bankTransferId: null,
+        bankReference: null,
+        failure: null,
+        updatedAt: new Date(at),
+        ...o,
+      });
+      // The payout stopped for a person; the operator sent it back to the bank step.
+      expect((await h.payouts.apply(p.id, read("needs_support", "2026-12-21T10:00:00Z", { failure: "bank refused 5 times" }))).status).toBe("needs_support");
+      expect((await h.payouts.apply(p.id, read("paying_bank", "2026-12-21T10:05:00Z"))).status).toBe("paying_bank");
+      // A slow GET that read it before the retry lands last: its status could follow ours, but it is older.
+      const late = await h.payouts.apply(p.id, read("needs_support", "2026-12-21T10:00:00Z", { failure: "bank refused 5 times" }));
+      expect(late).toMatchObject({ status: "paying_bank", failure: null });
+      // A newer read still applies, and a read without updated_at falls back to the status order.
+      expect((await h.payouts.apply(p.id, read("needs_support", "2026-12-21T10:09:00Z", { failure: "bank refused again" }))).status).toBe("needs_support");
+      expect((await h.payouts.apply(p.id, read("paying_bank", "2026-12-21T10:01:00Z", { updatedAt: null }))).status).toBe("paying_bank");
+      const { rows } = await h.db.query<{ anchor_updated_at: Date }>("select anchor_updated_at from payouts where id = $1", [p.id]);
+      expect(rows[0]?.anchor_updated_at.toISOString()).toBe("2026-12-21T10:09:00.000Z");
     });
 
     it("maps an anchor refusal on a payout read to the API's own error, not a 500", async () => {

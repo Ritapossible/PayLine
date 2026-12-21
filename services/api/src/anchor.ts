@@ -64,6 +64,8 @@ export interface AnchorPayout {
   readonly bankTransferId: string | null;
   readonly bankReference: string | null;
   readonly failure: string | null;
+  /** When the anchor last changed this payout, by its own clock; null when it does not say. Orders two reads. */
+  readonly updatedAt: Date | null;
 }
 
 export interface AnchorClientOptions {
@@ -122,6 +124,7 @@ const date = (o: Json, k: string): Date => {
   if (Number.isNaN(d.getTime())) throw new AnchorError(502, "unexpected_response", `anchor response: ${k} is not a date`);
   return d;
 };
+const optDate = (o: Json, k: string): Date | null => (o[k] === null || o[k] === undefined ? null : date(o, k));
 
 export function parseQuote(body: unknown): AnchorQuote {
   const q = obj(body, "quote");
@@ -178,6 +181,7 @@ export function parsePayout(body: unknown): AnchorPayout {
     bankTransferId: optStr(bank, "transfer_id"),
     bankReference: optStr(bank, "reference"),
     failure: optStr(p, "failure"),
+    updatedAt: optDate(p, "updated_at"),
   };
 }
 

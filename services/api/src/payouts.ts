@@ -452,7 +452,11 @@ export class PayoutService {
       if (!rows[0]) throw new Error(`payout ${id} vanished`);
       const before = toPayout(rows[0] as Row);
       if (a.id !== before.anchorPayoutId) throw new Error(`anchor answered for ${a.id}, expected ${before.anchorPayoutId}`);
-      if (!moveAllowed(before.status, a.status)) {
+      // The anchor's own updated_at orders two reads: one older than the last applied is stale even
+      // when its status could follow ours (needs_support after the operator sent the payout on).
+      const applied = (rows[0] as Row)["anchor_updated_at"];
+      const stale = a.updatedAt !== null && applied instanceof Date && a.updatedAt.getTime() < applied.getTime();
+      if (stale || !moveAllowed(before.status, a.status)) {
         // An older read than the one already recorded (or a final payout): keep what we have.
         const touched = await client.query("update payouts set synced_at = now() where id = $1 returning *", [id]);
         return toPayout(touched.rows[0] as Row);
@@ -477,9 +481,10 @@ export class PayoutService {
       const updated = await client.query(
         `update payouts set status = $2, deposit_tx = $3, receipt_tx = $4, refund_tx = $5, bank_transfer_id = $6,
            bank_reference = $7, failure = $8, synced_at = now(), next_sync_at = $9,
-           updated_at = case when $10 then now() else updated_at end
+           updated_at = case when $10 then now() else updated_at end,
+           anchor_updated_at = greatest(anchor_updated_at, $11::timestamptz)
          where id = $1 returning *`,
-        [id, a.status, next.depositTx, next.receiptTx, next.refundTx, next.bankTransferId, next.bankReference, a.failure, nextSync, changed],
+        [id, a.status, next.depositTx, next.receiptTx, next.refundTx, next.bankTransferId, next.bankReference, a.failure, nextSync, changed, a.updatedAt],
       );
       let after = toPayout(updated.rows[0] as Row);
       if (after.status === "expired" && after.x402 && after.x402.state !== "settled") {
