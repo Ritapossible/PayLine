@@ -6,8 +6,9 @@
  *
  * - Per IP, per minute: every route (general), and a lower one for routes
  *   that call the bank. IPv6 callers count per /64.
- * - Per SEP-10 account, per minute, on routes that call the bank; Payline's
- *   API clients (ANCHOR_API_CLIENTS) get a higher one, as they serve many people.
+ * - Per SEP-10 account, per minute, on routes that call the bank. Payline's
+ *   API clients (ANCHOR_API_CLIENTS) call from one address for everyone they
+ *   serve, so they skip the per-IP limits and get a higher per-account one.
  * - Per SEP-10 account, per UTC day, bank name checks: kept in Postgres so a
  *   restart or another copy does not reset it. API clients are not capped
  *   here; the API limits its own callers.

@@ -573,6 +573,26 @@ describe.skipIf(!url)("SEP-6, SEP-12, SEP-24 and SEP-31", () => {
   });
 
   describe("bank lookup limits", () => {
+    it("limits bank lookups per address across wallets", async () => {
+      const limited = buildServer({ ...serverOptions, limiter: new RateLimiter({ limits: { bank_ip: 1 } }) });
+      try {
+        const tokenFor = async (who: Keypair) => {
+          const challenge = await limited.inject({ method: "GET", url: `/auth?account=${who.publicKey()}` });
+          const tx = TransactionBuilder.fromXDR(challenge.json<{ transaction: string }>().transaction, Networks.TESTNET);
+          tx.sign(who);
+          return (await limited.inject({ method: "POST", url: "/auth", payload: { transaction: tx.toXDR() } })).json<{ token: string }>().token;
+        };
+        const put = async (who: Keypair) =>
+          limited.inject({ method: "PUT", url: "/kyc/customer", headers: auth(await tokenFor(who)), payload: { type: "sep6-withdraw", ...receiverFields } });
+        expect((await put(wallet)).statusCode).toBe(202);
+        const second = await put(other);
+        expect(second.statusCode).toBe(429);
+        expect(second.json()).toMatchObject({ code: "rate_limited" });
+      } finally {
+        await limited.close();
+      }
+    });
+
     it("caps the bank name checks one wallet can cause in a day, on every route that makes one", async () => {
       const capped = buildServer({ ...serverOptions, limiter: new RateLimiter(), dailyNameChecks: 2 });
       try {

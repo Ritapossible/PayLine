@@ -104,6 +104,15 @@ export function buildServer(o: ServerOptions): FastifyInstance {
   const app = Fastify({ logger, bodyLimit: 16 * 1024, trustProxy: fastifyTrustProxy(o.trustProxy) });
   const apiClients = new Set(o.apiClients ?? []);
   const limiter = o.limiter ?? new RateLimiter();
+  /** Whether the request carries a valid SEP-10 token of one of Payline's API clients. */
+  const isApiClientRequest = async (request: FastifyRequest): Promise<boolean> => {
+    if (!apiClients.size || !request.headers.authorization) return false;
+    try {
+      return apiClients.has(await o.sep10.verify(request.headers.authorization));
+    } catch {
+      return false;
+    }
+  };
 
   // Every route but the health check and stellar.toml counts against the caller's per-minute limit.
   app.addHook("onRequest", async (request, reply) => {
@@ -114,6 +123,8 @@ export function buildServer(o: ServerOptions): FastifyInstance {
     }
     const path = pathOnly(request.url);
     if (request.method === "OPTIONS" || path === "/health" || path === "/.well-known/stellar.toml") return;
+    // Payline's API calls from one address for everyone it serves; it has its own per-account limits.
+    if (await isApiClientRequest(request)) return;
     limiter.hit("general_ip", ipKey(request.ip));
   });
   app.route({
@@ -168,11 +179,12 @@ export function buildServer(o: ServerOptions): FastifyInstance {
    * per-account limits, and a daily cap per account (not for API clients).
    */
   const beforeBankCall = async (request: FastifyRequest, account: string): Promise<void> => {
-    limiter.hit("bank_ip", ipKey(request.ip));
     if (apiClients.has(account)) {
+      // The API is one address serving everyone; only its account limit applies.
       limiter.hit("bank_api_client", account);
       return;
     }
+    limiter.hit("bank_ip", ipKey(request.ip));
     limiter.hit("bank_account", account);
     await spendNameCheck(o.db, account, o.dailyNameChecks ?? DAILY_NAME_CHECKS);
   };

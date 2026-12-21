@@ -370,10 +370,10 @@ describe.skipIf(!url)("anchor HTTP", () => {
       expect((await app.inject({ method: "POST", url: "/sep38/quote", headers: auth, payload: plain })).statusCode).toBe(201);
     });
 
-    it("limits bank lookups per account and per IP, and API clients get more room", async () => {
-      const limited = buildServer({ ...serverOptions, limiter: new RateLimiter({ limits: { bank_api_client: 2, bank_ip: 4 } }) });
+    it("holds an API client to its own account limit, not its address's", async () => {
+      const limited = buildServer({ ...serverOptions, limiter: new RateLimiter({ limits: { bank_api_client: 2, bank_ip: 1, general_ip: 2 } }) });
       try {
-        const auth = { authorization: `Bearer ${await login(alice, limited)}` };
+        const auth = { authorization: `Bearer ${await login(alice, limited)}` }; // uses up the address's 2 general requests
         const register = () => limited.inject({ method: "POST", url: "/bank-accounts", headers: auth, payload: { bank_code: "058", account_number: "0123456789" } });
         expect((await register()).statusCode).toBe(200);
         expect((await register()).statusCode).toBe(200);
@@ -381,11 +381,8 @@ describe.skipIf(!url)("anchor HTTP", () => {
         expect(third.statusCode).toBe(429);
         expect(third.json()).toMatchObject({ code: "rate_limited" });
         expect(Number(third.headers["retry-after"])).toBeGreaterThan(0);
-        // Bob is another account, but the same IP has one lookup left this minute (Alice's refused one counted).
-        const bobAuth = { authorization: `Bearer ${await login(bob, limited)}` };
-        const bobRegister = () => limited.inject({ method: "POST", url: "/bank-accounts", headers: bobAuth, payload: { bank_code: "058", account_number: "0123456789" } });
-        expect((await bobRegister()).statusCode).toBe(200);
-        expect((await bobRegister()).statusCode).toBe(429);
+        // Anyone else from that address is over its limit.
+        expect((await limited.inject({ method: "GET", url: "/sep38/info" })).statusCode).toBe(429);
       } finally {
         await limited.close();
       }
