@@ -156,7 +156,7 @@ step on `/demo`, goes on the web host as a server-only variable (no
 | `SEP10_SIGNING_SECRET` | yes | yes | Signs SEP-10 challenges only |
 | `SEP10_JWT_SECRET` | yes | yes | Signs SEP-10 tokens (32+ bytes) |
 | `BANK_REF_SECRET` | yes | yes | Keys the on-chain bank references (32+ bytes). Never change it once payouts exist |
-| `ANCHOR_BASE_URL` | yes on a host | no | The anchor's public https URL (default `http://localhost:8787`, refused when `NODE_ENV=production` or `RAILWAY_ENVIRONMENT` is set). `stellar.toml`, the SEP-10 issuer and the SEP-24 form links are built from it, so wallets reach the anchor only if it is right |
+| `ANCHOR_BASE_URL` | yes on a host | no | The anchor's public https URL (default `http://localhost:8787`, refused on a host: when `NODE_ENV` is `production` or `RAILWAY_ENVIRONMENT` is set). `stellar.toml`, the SEP-10 issuer and the SEP-24 form links are built from it, so wallets reach the anchor only if it is right |
 | `ANCHOR_API_CLIENTS` | yes | no | Comma-separated public keys (G...) of the API's `API_ANCHOR_CLIENT_SECRET`. Only these SEP-10 accounts may use `/payouts`, `/bank-accounts`, `/payroll` and the `payline_bank_*` quote fields. Locally, with one shared `.env`, it may be left empty: the public key of `API_ANCHOR_CLIENT_SECRET` is used |
 | `ANCHOR_TRUST_PROXY` | yes on a host | no | `1` behind Railway's proxy, so the per-address rate limits count the address the proxy saw. Also takes `false` (default), a list of proxy addresses, or `true` |
 | `PORT` | set by the host | no | The port to listen on; `ANCHOR_PORT` wins if both are set |
