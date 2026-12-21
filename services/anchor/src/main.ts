@@ -13,6 +13,7 @@ import { LOCK_WORKER, migrate } from "./db/index.js";
 import { initDepositCursor, pollDeposits } from "./deposits.js";
 import { healthReport } from "./health.js";
 import { WorkerLock } from "./leader.js";
+import { Retention } from "./retention.js";
 import { createRuntime } from "./runtime.js";
 import { WorkerHealth, runTick, type Stage } from "./worker.js";
 
@@ -56,6 +57,7 @@ if (!controller.signal.aborted) {
   health.leaderSince = new Date();
   log(`anchor worker running (anchor ${anchorAccount}, bank rail ${runtime.rail.provider}${runtime.rail.canQueryStatus ? " with status checks" : ", public sandbox"})`);
 
+  const retention = new Retention(runtime.db, config.retentionDays, log);
   const stages: Stage[] = [
     { name: "deposits", run: () => pollDeposits({ db: runtime.db, horizon: runtime.horizon, anchorAccount, usdcIssuer: config.usdcIssuer, cursorName, log }) },
     ...(runtime.ratePublisher ? [{ name: "rate_feed", run: () => runtime.ratePublisher?.tick() ?? Promise.resolve() }] : []),
@@ -63,6 +65,7 @@ if (!controller.signal.aborted) {
     { name: "settler", run: () => runtime.settler.tick() },
     { name: "payroll", run: () => runtime.payroll.tick() },
     ...(runtime.bankProofs ? [{ name: "bank_proofs", run: () => runtime.bankProofs?.tick() ?? Promise.resolve() }] : []),
+    { name: "retention", run: () => retention.tick() },
   ];
 
   while (!controller.signal.aborted) {
