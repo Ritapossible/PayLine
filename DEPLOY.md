@@ -237,7 +237,14 @@ The MCP server holds no key and no database.
 The two `NEXT_PUBLIC_` variables are read when the site is built, so redeploy
 after changing them. A production build without `NEXT_PUBLIC_PAYLINE_API_URL`
 turns live sign-in off and offers the sample dashboard only, rather than point
-visitors' browsers at `localhost`. The `LIVE_DEMO_*` variables and `PAYLINE_API_URL` are read
+visitors' browsers at `localhost`.
+
+The site sends a Content-Security-Policy built from the same two variables:
+`connect-src` allows only this site and the API's origin, and Privy's hosts are
+allowed only when `NEXT_PUBLIC_PRIVY_APP_ID` is set. Sign-in and the dashboard
+get a per-request nonce from `apps/web/src/middleware.ts` (they render per
+request); every other page gets a fixed policy from `next.config.ts`. If the
+dashboard can't reach the API after a domain change, rebuild with the new URL. The `LIVE_DEMO_*` variables and `PAYLINE_API_URL` are read
 on every request.
 
 ## Treasury funding over CCTP (testnet)
