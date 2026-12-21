@@ -10,9 +10,14 @@
 //! - Private receipts (`commit_receipt`, `verify_receipt_proof`) only read
 //!   receipts: they add a Poseidon Merkle tree of paid receipts beside them
 //!   and a Groth16 verifier. See `zk.rs` and `PRIVATE_RECEIPTS.md`.
+//! - Every naira rate is checked against two SEP-40 oracles before its
+//!   receipt is written (`oracle.rs`, `docs/ORACLE.md`).
+//! - The contract keeps what the anchor owes on unconfirmed naira legs, so
+//!   anyone can compare it with the anchor's USDC (`reserves`).
 #![no_std]
 
 mod math;
+mod oracle;
 mod poseidon;
 mod poseidon_params;
 mod types;
@@ -24,9 +29,11 @@ use soroban_sdk::{
     U256,
 };
 
+pub use oracle::OraclePrice;
 pub use types::{
-    Config, Destination, Error, Payee, PayeeKind, PayoutRecord, PayrollLeg, Receipt, ReceiptClaim,
-    ReceiptProof, ReceiptSource, ReceiptStatus,
+    Config, Destination, Error, OracleAsset, OracleFeed, OracleRate, Payee, PayeeKind,
+    PayoutRecord, PayrollLeg, RateGuard, Receipt, ReceiptClaim, ReceiptProof, ReceiptSource,
+    ReceiptStatus, Reserves,
 };
 pub use zk::TREE_DEPTH;
 
@@ -54,6 +61,17 @@ enum DataKey {
     CommittedPayroll(u64, u32),
     /// Leaf index of a committed single-payout receipt.
     CommittedPayout(u64),
+    /// What the anchor owes on receipts still `Settled`.
+    Owed,
+}
+
+/// Running totals over every receipt with an unconfirmed naira leg.
+#[contracttype]
+#[derive(Clone, Default)]
+struct Owed {
+    usdc: i128,
+    kobo: i128,
+    open: u32,
 }
 
 #[contractevent]
@@ -110,9 +128,18 @@ fn bump(env: &Env, key: &DataKey) {
     env.storage().persistent().extend_ttl(key, max / 2, max);
 }
 
+/// About 30 days of 5-second ledgers. The instance TTL also keeps the
+/// contract's code alive, and rent scales with code size, so extending a
+/// 50 KB contract to the network maximum costs more than one transaction may
+/// pay. Every call that touches the instance renews it once it falls below
+/// half, so an active registry never lapses; an idle one can be restored.
+const INSTANCE_TTL: u32 = 518_400;
+
 fn bump_instance(env: &Env) {
-    let max = env.storage().max_ttl();
-    env.storage().instance().extend_ttl(max / 2, max);
+    let extend_to = INSTANCE_TTL.min(env.storage().max_ttl());
+    env.storage()
+        .instance()
+        .extend_ttl(extend_to / 2, extend_to);
 }
 
 fn load_payee(env: &Env, payee_id: u32) -> Result<Payee, Error> {
@@ -222,6 +249,41 @@ fn add(a: i128, b: i128) -> Result<i128, Error> {
     a.checked_add(b).ok_or(Error::Overflow)
 }
 
+fn owed(env: &Env) -> Owed {
+    env.storage()
+        .persistent()
+        .get(&DataKey::Owed)
+        .unwrap_or_default()
+}
+
+fn save_owed(env: &Env, owed: &Owed) {
+    env.storage().persistent().set(&DataKey::Owed, owed);
+    bump(env, &DataKey::Owed);
+}
+
+/// A receipt with a naira leg was written: the anchor now owes its naira.
+fn owe(env: &Env, usdc: i128, kobo: i128, receipts: u32) -> Result<(), Error> {
+    let mut o = owed(env);
+    o.usdc = add(o.usdc, usdc)?;
+    o.kobo = add(o.kobo, kobo)?;
+    o.open = o.open.checked_add(receipts).ok_or(Error::Overflow)?;
+    save_owed(env, &o);
+    Ok(())
+}
+
+/// A `Settled` receipt became final (paid or refunded): it is owed no longer.
+fn settle_owed(env: &Env, receipt: &Receipt) -> Result<(), Error> {
+    let mut o = owed(env);
+    o.usdc = o
+        .usdc
+        .checked_sub(receipt.naira_leg_usdc)
+        .ok_or(Error::Overflow)?;
+    o.kobo = o.kobo.checked_sub(receipt.ngn_out).ok_or(Error::Overflow)?;
+    o.open = o.open.checked_sub(1).ok_or(Error::Overflow)?;
+    save_owed(env, &o);
+    Ok(())
+}
+
 #[contractimpl]
 impl PaylineRegistry {
     #[allow(clippy::too_many_arguments)]
@@ -234,8 +296,10 @@ impl PaylineRegistry {
         settler: Address,
         fee_to: Address,
         fee_bps: u32,
+        rate_guard: RateGuard,
     ) -> Result<(), Error> {
         math::check_bps(fee_bps)?;
+        oracle::check_guard(&rate_guard)?;
         let config = Config {
             admin,
             treasury,
@@ -244,6 +308,7 @@ impl PaylineRegistry {
             settler,
             fee_to,
             fee_bps,
+            rate_guard,
         };
         env.storage().instance().set(&DataKey::Config, &config);
         env.storage().instance().set(&DataKey::NextPayeeId, &1u32);
@@ -370,7 +435,11 @@ impl PaylineRegistry {
         let mut wallet_legs: Vec<(Address, i128)> = Vec::new(&env);
         let mut usdc_paid: i128 = 0;
         let mut naira_total: i128 = 0;
+        let mut kobo_total: i128 = 0;
+        let mut naira_legs: u32 = 0;
         let mut fee_total: i128 = 0;
+        // Read once, on the first naira leg; a run without naira legs needs no oracle.
+        let mut oracle_rate: Option<i128> = None;
 
         for leg in legs.iter() {
             let payee = load_payee(&env, leg.payee_id)?;
@@ -398,6 +467,18 @@ impl PaylineRegistry {
                     return Err(Error::MissingQuote);
                 }
                 let rate = math::executed_rate(naira_leg, leg.ngn_out)?;
+                let oracle = match oracle_rate {
+                    Some(o) => o,
+                    None => {
+                        let o = oracle::rate(&env, &cfg.rate_guard)?.rate;
+                        oracle::check_reference(&cfg.rate_guard, o, reference_rate)?;
+                        oracle_rate = Some(o);
+                        o
+                    }
+                };
+                oracle::check_executed(&cfg.rate_guard, oracle, rate)?;
+                naira_legs += 1;
+                kobo_total = add(kobo_total, leg.ngn_out)?;
                 (rate, math::gap_bps(reference_rate, rate)?)
             } else {
                 if leg.ngn_out != 0 {
@@ -432,6 +513,11 @@ impl PaylineRegistry {
                     reference_rate,
                     reference_date,
                     gap_bps,
+                    oracle_rate: if naira_leg > 0 {
+                        oracle_rate.unwrap_or(0)
+                    } else {
+                        0
+                    },
                     fee_usdc: fee,
                     quote_id: leg.quote_id.clone(),
                     status: if naira_leg > 0 {
@@ -456,6 +542,7 @@ impl PaylineRegistry {
         }
         if naira_total > 0 {
             usdc.transfer(&cfg.treasury, &cfg.anchor, &naira_total);
+            owe(&env, naira_total, kobo_total, naira_legs)?;
         }
         if fee_total > 0 {
             usdc.transfer(&cfg.treasury, &cfg.fee_to, &fee_total);
@@ -480,7 +567,8 @@ impl PaylineRegistry {
 
     /// Writes the receipt for a single payout once its USDC has settled.
     pub fn record_payout(env: Env, record: PayoutRecord) -> Result<(), Error> {
-        config(&env).settler.require_auth();
+        let cfg = config(&env);
+        cfg.settler.require_auth();
         if record.usdc_paid <= 0 || record.ngn_out <= 0 || record.fee_usdc < 0 {
             return Err(Error::InvalidAmount);
         }
@@ -500,6 +588,10 @@ impl PaylineRegistry {
         }
         let executed_rate = math::executed_rate(record.usdc_paid, record.ngn_out)?;
         let gap_bps = math::gap_bps(record.reference_rate, executed_rate)?;
+        let oracle_rate = oracle::rate(&env, &cfg.rate_guard)?.rate;
+        oracle::check_reference(&cfg.rate_guard, oracle_rate, record.reference_rate)?;
+        oracle::check_executed(&cfg.rate_guard, oracle_rate, executed_rate)?;
+        owe(&env, record.usdc_paid, record.ngn_out, 1)?;
         env.storage().persistent().set(
             &key,
             &Receipt {
@@ -514,6 +606,7 @@ impl PaylineRegistry {
                 reference_rate: record.reference_rate,
                 reference_date: record.reference_date,
                 gap_bps,
+                oracle_rate,
                 fee_usdc: record.fee_usdc,
                 quote_id: record.quote_id,
                 status: ReceiptStatus::Settled,
@@ -553,6 +646,7 @@ impl PaylineRegistry {
         if receipt.status != ReceiptStatus::Settled {
             return Err(Error::ReceiptFinal);
         }
+        settle_owed(&env, &receipt)?;
         receipt.status = ReceiptStatus::Paid;
         receipt.bank_reference = Some(bank_reference);
         env.storage().persistent().set(&key, &receipt);
@@ -576,6 +670,7 @@ impl PaylineRegistry {
         if receipt.status != ReceiptStatus::Settled {
             return Err(Error::ReceiptFinal);
         }
+        settle_owed(&env, &receipt)?;
         receipt.status = ReceiptStatus::Refunded;
         receipt.refund_tx = Some(refund_tx);
         env.storage().persistent().set(&key, &receipt);
@@ -675,6 +770,28 @@ impl PaylineRegistry {
         config(&env)
     }
 
+    /// The oracle rate (naira per USDC, 7 decimals) the next receipt would be
+    /// checked against, or why there is none.
+    pub fn oracle_rate(env: Env) -> Result<OracleRate, Error> {
+        oracle::rate(&env, &config(&env).rate_guard)
+    }
+
+    /// Proof of reserves: the anchor's USDC against what it owes on naira legs
+    /// the bank has not confirmed. Every number is read from the chain.
+    pub fn reserves(env: Env) -> Reserves {
+        let cfg = config(&env);
+        let o = owed(&env);
+        let held_usdc = token::Client::new(&env, &cfg.token).balance(&cfg.anchor);
+        Reserves {
+            anchor: cfg.anchor,
+            held_usdc,
+            owed_usdc: o.usdc,
+            owed_kobo: o.kobo,
+            open_receipts: o.open,
+            covered: held_usdc >= o.usdc,
+        }
+    }
+
     pub fn payee(env: Env, payee_id: u32) -> Result<Payee, Error> {
         load_payee(&env, payee_id)
     }
@@ -698,6 +815,8 @@ impl PaylineRegistry {
 
 #[cfg(test)]
 mod test;
+#[cfg(test)]
+mod test_oracle;
 #[cfg(test)]
 mod test_zk;
 #[cfg(test)]

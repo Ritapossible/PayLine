@@ -14,6 +14,8 @@ import { claimChallenge } from "./http/challenges.js";
 import { CustomerService } from "./sep/customers.js";
 import { SepTransactions } from "./sep/transactions.js";
 import type { FastifyInstance } from "fastify";
+import { OracleCheck } from "./oracle-check.js";
+import { RatePublisher } from "./rate-publisher.js";
 
 export interface Runtime {
   readonly db: Db;
@@ -27,6 +29,8 @@ export interface Runtime {
   readonly settler: Settler;
   readonly payroll: PayrollSettler;
   readonly referenceRate: () => Promise<ReferenceRate>;
+  /** Publishes the naira's market price to Payline's feed, when RATE_FEED_* are set. */
+  readonly ratePublisher: RatePublisher | null;
   /** Builds the HTTP server (SEP-10, SEP-38, payouts). Not listening until the caller says so. */
   readonly http: (logger?: boolean) => FastifyInstance;
 }
@@ -37,6 +41,12 @@ interface RegistryConfig {
   token: string;
   fee_to: string;
   fee_bps: number;
+  rate_guard?: {
+    max_reference_drift_bps: number;
+    max_executed_gap_bps: number;
+    ngn: { contract: string };
+    usdc: { contract: string };
+  };
 }
 
 /**
@@ -57,7 +67,12 @@ export async function createRuntime(config: AnchorConfig, log: (message: string)
   if (registry.anchor !== config.anchor.publicKey()) mismatch.push("ANCHOR_SECRET is not the contract's anchor");
   if (registry.settler !== config.settler.publicKey()) mismatch.push("SETTLER_SECRET is not the contract's settler");
   if (registry.token !== usdc.contractId(Networks.TESTNET)) mismatch.push("USDC_ISSUER does not match the contract's token");
-  if (mismatch.length) throw new Error(`refusing to start: ${mismatch.join("; ")}`);
+  const guard = registry.rate_guard;
+  if (!guard) mismatch.push("the contract has no rate guard: deploy the current payline_registry (pnpm deploy:registry)");
+  if (guard && config.rateFeed && config.rateFeed.contractId !== guard.ngn.contract) {
+    mismatch.push("RATE_FEED_CONTRACT_ID is not the naira feed the contract reads");
+  }
+  if (mismatch.length || !guard) throw new Error(`refusing to start: ${mismatch.join("; ")}`);
 
   const rail = new NombaRail(config.nomba ? { credentials: config.nomba } : {});
   // Sandbox only: applies only while the rail cannot check status (no Nomba account). See sandbox.ts.
@@ -71,7 +86,17 @@ export async function createRuntime(config: AnchorConfig, log: (message: string)
     );
   }
   const rates = cachedRate(() => fetchCbnUsdRate(), 10 * 60_000);
+  // The contract checks every naira rate against the oracles; the anchor checks first so nobody pays into a refused quote.
+  const oracle = new OracleCheck({
+    bands: { maxReferenceDriftBps: guard.max_reference_drift_bps, maxExecutedGapBps: guard.max_executed_gap_bps },
+    read: async () => {
+      const value = await chain.read(config.settler.publicKey(), config.contractId, "oracle_rate", []);
+      if (!value) throw new Error("oracle_rate returned nothing");
+      return scValToNative(value) as { rate: bigint };
+    },
+  });
   const quotes = new QuoteService({
+    rateCheck: (reference, executed) => oracle.check(reference, executed),
     db,
     rail,
     referenceRate: rates,
@@ -148,6 +173,7 @@ export async function createRuntime(config: AnchorConfig, log: (message: string)
     settler,
     payroll,
     referenceRate: rates,
+    ratePublisher: config.rateFeed ? new RatePublisher({ ...config.rateFeed, log }) : null,
     http,
   };
 }

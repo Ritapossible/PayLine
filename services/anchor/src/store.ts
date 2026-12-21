@@ -38,6 +38,8 @@ export interface QuoteRow {
   readonly referenceDate: string;
   readonly referenceSha256: string;
   readonly gapBps: number;
+  /** The price oracles' naira per USDC when the quote was offered; null before the rate guard. */
+  readonly oracleRate: bigint | null;
   readonly spreadBps: number;
   readonly feeBps: number;
   readonly bankCode: string;
@@ -109,6 +111,7 @@ export function toQuote(r: Row): QuoteRow {
     referenceDate: isoDate(r["reference_date"]),
     referenceSha256: str(r["reference_sha256"]),
     gapBps: Number(r["gap_bps"]),
+    oracleRate: r["oracle_rate"] === null || r["oracle_rate"] === undefined ? null : big(r["oracle_rate"]),
     spreadBps: Number(r["spread_bps"]),
     feeBps: Number(r["fee_bps"]),
     bankCode: str(r["bank_code"]),

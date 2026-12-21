@@ -134,6 +134,7 @@ export class FakeReceipts implements ReceiptReader {
       referenceRate: r.referenceRate,
       referenceDate: r.referenceDate,
       gapBps: r.gapBps,
+      oracleRate: null,
       feeUsdc: r.feeUsdc,
       quoteId: r.quoteId,
       bankRef: null,
@@ -282,6 +283,13 @@ export async function harness(
     webhooks,
     payroll,
     funding,
+    reserves: {
+      contractId: CONTRACT_ID,
+      reader: {
+        reserves: () => Promise.resolve({ anchor: Keypair.random().publicKey(), heldUsdc: 0n, owedUsdc: 0n, owedKobo: 0n, openReceipts: 0, covered: true }),
+        oracleRate: () => Promise.resolve({ ok: false, reason: "unavailable" }),
+      },
+    },
     ...(options.passkey === false ? {} : { passkeyWallets }),
     // Tests share one app and one caller IP, so keyless limits are generous unless a test sets its own.
     ...(options.trustProxy !== undefined ? { trustProxy: options.trustProxy } : {}),

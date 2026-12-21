@@ -89,6 +89,44 @@ export function payoutRecord(r: PayoutRecord): xdr.ScVal {
   ]);
 }
 
+/** SEP-40 asset: `Other(code)` for an asset named by its code, as Reflector's feeds use. */
+export function oracleAsset(code: string): xdr.ScVal {
+  return xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Other"), xdr.ScVal.scvSymbol(code)]);
+}
+
+export interface OracleFeed {
+  contract: string;
+  /** Asset code whose US dollar price the feed gives, for example "NGN" or "USDC". */
+  asset: string;
+  /** Seconds a price stays usable. */
+  maxAge: number;
+}
+
+export interface RateGuard {
+  ngn: OracleFeed;
+  usdc: OracleFeed;
+  maxReferenceDriftBps: number;
+  maxExecutedGapBps: number;
+}
+
+function oracleFeed(f: OracleFeed): xdr.ScVal {
+  return xdr.ScVal.scvMap([
+    entry("asset", oracleAsset(f.asset)),
+    entry("contract", address(f.contract)),
+    entry("max_age", u64(BigInt(f.maxAge))),
+  ]);
+}
+
+/** The registry's `RateGuard` constructor argument. */
+export function rateGuard(g: RateGuard): xdr.ScVal {
+  return xdr.ScVal.scvMap([
+    entry("max_executed_gap_bps", u32(g.maxExecutedGapBps)),
+    entry("max_reference_drift_bps", u32(g.maxReferenceDriftBps)),
+    entry("ngn", oracleFeed(g.ngn)),
+    entry("usdc", oracleFeed(g.usdc)),
+  ]);
+}
+
 export function payoutSource(payoutId: bigint): xdr.ScVal {
   return xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Payout"), u64(payoutId)]);
 }
@@ -118,7 +156,19 @@ export const RegistryError = {
   AlreadyCommitted: 21,
   TreeFull: 22,
   InvalidField: 23,
+  OracleUnavailable: 24,
+  OracleStale: 25,
+  ReferenceOffOracle: 26,
+  RateOffOracle: 27,
 } as const;
+
+/** The rate guard's refusals: the payment itself was fine, the price check was not. */
+export const ORACLE_ERRORS: readonly number[] = [
+  RegistryError.OracleUnavailable,
+  RegistryError.OracleStale,
+  RegistryError.ReferenceOffOracle,
+  RegistryError.RateOffOracle,
+];
 
 /** Reads the contract error code out of a failed simulation message ("Error(Contract, #12)"). */
 export function registryErrorCode(message: string): number | null {

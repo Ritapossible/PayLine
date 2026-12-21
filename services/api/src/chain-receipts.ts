@@ -22,6 +22,8 @@ export interface ChainReceipt {
   /** CBN publication date as YYYYMMDD. */
   readonly referenceDate: number;
   readonly gapBps: number;
+  /** The price oracles' naira per USDC when the receipt was written; null without a naira leg or before the rate guard. */
+  readonly oracleRate: bigint | null;
   readonly feeUsdc: bigint;
   readonly quoteId: string;
   /** HMAC of the bank account (64 hex characters), or null for a receipt with no bank leg. */
@@ -79,6 +81,7 @@ export function decodeReceipt(native: unknown): ChainReceipt {
     referenceRate: big(r["reference_rate"], "reference_rate"),
     referenceDate: int(r["reference_date"], "reference_date"),
     gapBps: int(r["gap_bps"], "gap_bps"),
+    oracleRate: r["oracle_rate"] === undefined || big(r["oracle_rate"], "oracle_rate") === 0n ? null : big(r["oracle_rate"], "oracle_rate"),
     feeUsdc: big(r["fee_usdc"], "fee_usdc"),
     quoteId: text(r["quote_id"]) ?? "",
     bankRef: hex(r["bank_ref"]),
@@ -104,6 +107,35 @@ export function payoutIdOf(depositAddress: string): bigint | null {
   } catch {
     return null;
   }
+}
+
+/** The registry's `reserves()`: the anchor's USDC against what it owes on unconfirmed naira legs. */
+export interface ChainReserves {
+  readonly anchor: string;
+  readonly heldUsdc: bigint;
+  readonly owedUsdc: bigint;
+  readonly owedKobo: bigint;
+  readonly openReceipts: number;
+  readonly covered: boolean;
+}
+
+/** The registry's `oracle_rate()`, or the contract's reason it has none. */
+export type ChainOracleRate =
+  | { readonly ok: true; readonly rate: bigint; readonly ngnTimestamp: number; readonly usdcTimestamp: number }
+  | { readonly ok: false; readonly reason: "stale" | "unavailable" };
+
+export function decodeReserves(native: unknown): ChainReserves {
+  if (typeof native !== "object" || native === null) throw new Error("reserves is not a struct");
+  const r = native as Record<string, unknown>;
+  if (typeof r["anchor"] !== "string" || typeof r["covered"] !== "boolean") throw new Error("reserves has unexpected fields");
+  return {
+    anchor: r["anchor"],
+    heldUsdc: big(r["held_usdc"], "held_usdc"),
+    owedUsdc: big(r["owed_usdc"], "owed_usdc"),
+    owedKobo: big(r["owed_kobo"], "owed_kobo"),
+    openReceipts: int(r["open_receipts"], "open_receipts"),
+    covered: r["covered"],
+  };
 }
 
 export class ChainUnavailable extends Error {
@@ -139,6 +171,32 @@ export class RpcReceiptReader implements ReceiptReader, ReceiptTreeReader {
     return native === null || native === undefined ? null : int(native, "commitment");
   }
 
+  async reserves(): Promise<ChainReserves> {
+    const value = await this.#simulate("reserves");
+    if (value === "not_found") throw new ChainUnavailable("reserves returned nothing");
+    return decodeReserves(scValToNative(value));
+  }
+
+  async oracleRate(): Promise<ChainOracleRate> {
+    let value: xdr.ScVal | "not_found";
+    try {
+      value = await this.#simulate("oracle_rate");
+    } catch (error) {
+      const code = error instanceof OracleRefused ? error.code : null;
+      if (code === RegistryError.OracleStale) return { ok: false, reason: "stale" };
+      if (code === RegistryError.OracleUnavailable) return { ok: false, reason: "unavailable" };
+      throw error;
+    }
+    if (value === "not_found") throw new ChainUnavailable("oracle_rate returned nothing");
+    const r = scValToNative(value) as Record<string, unknown>;
+    return {
+      ok: true,
+      rate: big(r["rate"], "rate"),
+      ngnTimestamp: Number(big(r["ngn_timestamp"], "ngn_timestamp")),
+      usdcTimestamp: Number(big(r["usdc_timestamp"], "usdc_timestamp")),
+    };
+  }
+
   async path(index: number): Promise<MerklePath> {
     const value = await this.#simulate("receipt_path", xdr.ScVal.scvU32(index));
     if (value === "not_found") throw new ChainUnavailable(`no leaf at index ${index}`);
@@ -157,12 +215,22 @@ export class RpcReceiptReader implements ReceiptReader, ReceiptTreeReader {
       throw new ChainUnavailable(`Stellar RPC did not answer: ${error instanceof Error ? error.message : String(error)}`);
     }
     if (rpc.Api.isSimulationError(simulation)) {
-      if (registryErrorCode(simulation.error) === RegistryError.ReceiptNotFound) return "not_found";
+      const code = registryErrorCode(simulation.error);
+      if (code === RegistryError.ReceiptNotFound) return "not_found";
+      if (code === RegistryError.OracleStale || code === RegistryError.OracleUnavailable) throw new OracleRefused(code);
       throw new ChainUnavailable(`receipt read failed: ${simulation.error.slice(0, 200)}`);
     }
     const value = simulation.result?.retval;
     if (!value) throw new ChainUnavailable("receipt read returned nothing");
     return value;
+  }
+}
+
+/** The contract has no usable oracle price right now. */
+class OracleRefused extends Error {
+  override readonly name = "OracleRefused";
+  constructor(readonly code: number) {
+    super(`the contract has no usable oracle price (error #${code})`);
   }
 }
 

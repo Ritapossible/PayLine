@@ -1,6 +1,6 @@
 /**
  * The live "try to cheat" check on /judge: asks the payline_registry contract
- * on Stellar testnet to verify the private-receipt proof from 18 Dec, as made
+ * on Stellar testnet to verify the private-receipt proof from 21 Dec, as made
  * and with one thing changed. It is a simulation through Soroban RPC, the way
  * anyone would check a proof with only the contract id: nothing is signed or
  * submitted, and no key is involved.

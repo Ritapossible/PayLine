@@ -54,6 +54,8 @@ const QUOTE_STATUS: Record<QuoteError["code"], number> = {
   reference_conflict: 409,
   invalid_refund_address: 400,
   invalid_reference: 400,
+  oracle_unavailable: 503,
+  rate_off_oracle: 503,
 };
 
 const CONTEXTS = ["sep6", "sep31"];

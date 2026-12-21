@@ -15,10 +15,10 @@ export const BASESCAN = "https://sepolia.basescan.org";
 export const txUrl = (hash: string) => `${EXPLORER}/tx/${hash}`;
 export const contractUrl = (id: string) => `${EXPLORER}/contract/${id}`;
 
-/** The payline_registry contract on testnet, deployed 18 Dec 2026. */
+/** The payline_registry contract on testnet, deployed 21 Dec 2026, with the rate guard. */
 export const REGISTRY = {
-  contractId: "CBLE4GXVGME2EKJHBLEFOWE2WRYNBG7VZ5KXM2RYVS5OCK6B6XFQ23BT",
-  deployTx: "e7b361742bda272f1bed463bc489c54c70f15825dba6d086ff3053978c1ce6d3",
+  contractId: "CA6XG37G3RV6QJ64WYXHUSII752MTRTDM2OR4T3FEH5ABZTXULM6LLKL",
+  deployTx: "5c0fcd978943ef76bbf43d4f529b9e4adc87cc12704e6f22dd31ef01f8f23898",
   treasury: "GBHT4FUDJDVIQQ4OAWZUWA5MLHAUKL7HOTQXCH7ANG4D5GJU5VFRMYIX",
 } as const;
 
@@ -40,7 +40,7 @@ export interface Flow {
   readonly links: readonly EvidenceLink[];
 }
 
-/** Each flow ran end to end on testnet on 18 Dec 2026. */
+/** Each flow ran end to end on testnet on 21 Dec 2026. */
 export const FLOWS: readonly Flow[] = [
   {
     key: "payroll",
@@ -48,10 +48,10 @@ export const FLOWS: readonly Flow[] = [
     body: "The employer invites a payee, the payee picks their own split and bank, one run_payroll call pays the USDC leg and writes the receipt, then the anchor sends the naira leg to the bank.",
     command: "pnpm smoke:payroll",
     links: [
-      tx("Invite", "b43d637acbd1630c11e9d51a58ac7d00cf4418d96c443fc0653b1f21be6d74fc"),
-      tx("Payee accepts", "bb809879d938ba6bc4f25d2d26e458bf4a19fc7e6f359b370f6977d9e2660bca"),
-      tx("run_payroll", "df8fd09f55b826527b28e1ef88fc20b0965c84740752e8adbcfab3c0f029741d"),
-      id("Nomba transfer", "API-TRANSFER-613BB-2f019bb6-0422-4903-836a-a3c5ad333457"),
+      tx("Invite", "4da4fba90b6ba8ee5d860a5c42f8e31f1f1b8e413a3e527a571de9b50cf5f28d"),
+      tx("Payee accepts", "f7d8dc3f34a511d0c242b7b3cab85b9540e40be250f9565787519b7cd29e7721"),
+      tx("run_payroll", "9538cd3a70600b1f7b4949a2835b15445eed772d7974eaa507e94084ab52c5c6"),
+      id("Nomba transfer", "API-TRANSFER-613BB-1a8a16cd-f4af-4dda-a33d-23dc0d008147"),
     ],
   },
   {
@@ -60,9 +60,9 @@ export const FLOWS: readonly Flow[] = [
     body: "The agent asks for a payout, gets 402 Payment Required with the exact USDC, signs, retries, and the x402.org facilitator settles. The contract writes the receipt, then the bank is paid.",
     command: "pnpm demo:agent",
     links: [
-      tx("x402 payment", "43c56769fc8e244de9d67783db6d7fb07ae585921204ef3441f20e1505c4947f"),
-      tx("Receipt", "60c5d059ee7533abc80ea66b19265a87ca1facbebf8f5cd6c6317150b18b4705"),
-      id("Nomba transfer", "API-TRANSFER-613BB-ef67ae5c-f2de-4c7c-824f-a15621087f1a"),
+      tx("x402 payment", "7bf772ff705068a7de0242221d5d8804976499e473bdc286c5f1be744cce450f"),
+      tx("Receipt", "9d2300965c7176e536c46ad21f73a4fb07d5bfd153fd86330ac9b7eb1bc5afa8"),
+      id("Nomba transfer", "API-TRANSFER-613BB-f43a6d91-3205-421a-b9b2-8a89b076fbc4"),
     ],
   },
   {
@@ -71,10 +71,10 @@ export const FLOWS: readonly Flow[] = [
     body: "Quote, payout, deposit to the payout's own muxed address, on-chain receipt and bank transfer. A second payout to a refusing bank account comes back as USDC to the refund wallet.",
     command: "pnpm smoke:payouts",
     links: [
-      tx("Deposit", "9384e85bd2f9a35e16e2325549bb15994a262053e67e9b2cc32c1d74afe0e361"),
-      tx("Receipt", "44a7e7df4393c95d42f11be94bf75127c860b8f5d50c0f27644ff31b2a4938bb"),
-      id("Nomba transfer", "API-TRANSFER-613BB-9d7b2aea-2d92-43e7-93b1-f9ea49d1c169"),
-      tx("Refund after the bank refused", "7798c90f783611551db28eb76c0179868320927de6fdf10dd8443102a5e9a3ac"),
+      tx("Deposit", "01aafa2b3aee3eea63b8a97df297c63f2cd8d8f66bead214831dcb214b869c74"),
+      tx("Receipt", "ab4560f2b56cf94298108e340c491e6bbdd64ce203b84df0fafd76596231caf5"),
+      id("Nomba transfer", "API-TRANSFER-613BB-5287d92a-c9d0-4243-bf0d-983aeb8e931d"),
+      tx("Refund after the bank refused", "c1b10427a6bcbf4245cfcb8915ba4e667e3f40f0286c136ceafdea93a9a55e06"),
     ],
   },
   {
@@ -83,10 +83,10 @@ export const FLOWS: readonly Flow[] = [
     body: "An OpenZeppelin smart account holds the treasury. An API key can sign for it only within a daily limit; over the limit the account itself refuses, until the owner raises it.",
     command: "pnpm smoke:treasury-account",
     links: [
-      tx("Account deployed", "6a520c6228a72fdadfdf6e9af4db98a23710d79c4fa896b314048097505c5a2b"),
-      tx("Key pays within the limit", "ad2acc756aa998bbd81e2897ae645bafa089a10c6f0d84c9ceb60c2263a43a53"),
-      tx("Owner raises the limit", "43f1c6ac5a2966efdf1fa2247645432d19fe251b3c99256ad7fbac25ecedce97"),
-      tx("Key pays again", "1fe826ede51599c650b90adcd5a085613357204eb0194d7160b209c91b7031da"),
+      tx("Account deployed", "2c9b2fa0f5a683c52da910de20d181df1a367745a564264c20523827659a67df"),
+      tx("Key pays within the limit", "f98161b3936add02553d06c03e8c7f89a214cadcb1852ee582167799812e6b62"),
+      tx("Owner raises the limit", "90b5144417fe50df8f9b6686cb1ac7e84e82e322a0a569d78d8a777b443c51bb"),
+      tx("Key pays again", "34e55fff7c3594a8c04812233b62d44751ecac18597afe4f06a5cdcdc63d4506"),
     ],
   },
   {
@@ -95,8 +95,8 @@ export const FLOWS: readonly Flow[] = [
     body: "A paid receipt is committed to the contract's tree. The API proves its rate band, CBN date, gap, fee and naira band without naming the payout, payee or bank, and the contract verifies the proof.",
     command: "pnpm smoke:private-receipt",
     links: [
-      tx("Receipt", "8d670c3cf11dd614b9520b3f86a07efa30ce4873fe529580ef5b8222109e5638"),
-      tx("Committed to the tree", "96d4d4ff431fbb0e1cc832cf9967d0bd27f4e8cd5c17285d005c900dc4ee4e4a"),
+      tx("Receipt", "5a53b03a4f111ebb424bcbb254c67b0a866170c65d85f09bc6bf25f9bc92469c"),
+      tx("Committed to the tree", "a0e7a8643b94d3d3c1528da7f9248c63dae651d6ac99533cbf10678b48591615"),
     ],
   },
   {
@@ -118,7 +118,7 @@ export interface Attack {
   readonly attempt: string;
   readonly refusedBy: Refuser;
   readonly how: string;
-  /** "live": the page can run the check now. "run": shown live by the command, on 18 Dec. */
+  /** "live": the page can run the check now. "run": shown live by the command, on 21 Dec. */
   readonly check: "live" | "run";
   readonly command: string;
 }
@@ -171,12 +171,12 @@ export const ATTACKS: readonly Attack[] = [
 export const PRIVATE_RECEIPT = {
   contractId: REGISTRY.contractId,
   proof: {
-    a: "0edf7a9cf9dc1016c73d5d2f329b97df311f5d4a4aa865a4fb10dd5be387fbd02c17decd5122b02aa32cd80624f34374cf1d8189785f3a44b4f0788bde9fe992",
-    b: "28d90ddae9bc54f389c9a52fd3a66594d2bd6099f60f4e78903e7d44dd76e49c095929c8315a0a58728aee440aa90ad1e956e14f852079d3db916bc575149a191de1f85ee8e8fa93f83d55b909cad53083b0ca4a07062e006edd4e69e6c778fa0da5f12ce8237ea91c77b8c1fd954d4933895c29963d8b1cf3e522d0bcde667a",
-    c: "035e093570fed9e5b797a17978e7be216924ee6c2665b12492ffc23117dbbcfe18e4f4d64e06e4aa0e3d197f48e9e03e936a5378c0a7b48cfa826c68e731811c",
+    a: "06d92733fc24e79789e3459a4b4a0cd8b6c89e89f7f03d25d9db69ed44bade942e4acb9572948ca74d6083ffa50025afc3d4249a4043d712f77c402b9a0814a2",
+    b: "2ed23c8fb603e06bc11605fce91ae5b2ad9c67cf206a754bc85eb80402f91be90299a0be8547dd866cf8160ae6adf403da570ecc7fa02d6ab6023c836d74588628226acb06049e248c4fc438e5677945df01607ef528b8393c8ec5cc351af6a524beb6cfca67529553dfe2d167ae65a9744442d814f7cf1bebdef2eeb4a014d5",
+    c: "1e66853afaf8a1437b7ee431fd298e23eb7b387f1e632b72368e92d72a99df2d2400154d401f20dacd951955e5acf6b1035fb652b955815010fbb761c2ce9413",
   },
   claim: {
-    root: "0x166114c258c8b7ce36c734d4f7a019d9966167deca6e2e278892408e9c282bc3",
+    root: "0x14d27d1479e14d6f963fbd08042a1e56d0f5480a2ad4006c4dea391b4121a1f3",
     rate_min: "13770000000",
     rate_max: "13880000000",
     reference_date: 20261218,
@@ -184,8 +184,8 @@ export const PRIVATE_RECEIPT = {
     max_fee_usdc: "1000000",
     ngn_min: "100000",
     ngn_max: "200000",
-    context: "0x00fd181ba4d2dde4cac51afcff6bed6989ef461878d5b6708cb4c4aa82bd3e6c",
-    receipt_tag: "0x22b7f3d6d58a34f701e6bc85d040b413c939a5a41336a7926cc3baaa17025f8d",
+    context: "0x0048e992974a88e62ac201eccff4a8e7b59fbce412368e00e1756cbc58088c89",
+    receipt_tag: "0x148a121b76d703e4dc038dd362347dcf9429ed6640c73bb838ed76c47f3f878e",
   },
 } as const;
 

@@ -83,7 +83,7 @@ Full Orbit asks for something built with what Stellar shipped in 2026: post-quan
 - `gap_bps = (reference_rate - executed_rate) / reference_rate * 10000`. A positive gap means the payee got fewer naira than the reference.
 - **The fee is never inside the rate.** It is a separate USDC amount on its own line.
 - Receipts are **append-only**. Nobody can edit or delete them, including us.
-- Trust note for the README: the contract records the reference rate Payline supplies; anyone can re-fetch the CBN page for that date and compare the hash. An on-chain naira oracle is future work.
+- Trust note for the README: the contract records the reference rate Payline supplies; anyone can re-fetch the CBN page for that date and compare the hash. Since 21 Dec the contract also checks the CBN rate and every executed rate against an on-chain SEP-40 oracle rate (5% bands, docs/ORACLE.md); the naira feed is Payline-published from CoinGecko on testnet, and an independent naira oracle is future work.
 
 ### Naira rails (testnet)
 - **Our own sandbox anchor** (`services/anchor`): SEP-10 login, SEP-38 quotes (`GET /prices`, `POST /quote`, `GET /quote/:id`), a payout watcher. Built to the Stellar spec so a licensed anchor can replace it.

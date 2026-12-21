@@ -8,6 +8,7 @@ import { Badge, Button, Card, CopyButton, Eyebrow, Mono, Notice, cx } from "@/co
 import { ATTACKS, contractUrl, FLOWS, REGISTRY, txUrl, type Attack, type EvidenceLink } from "@/lib/judge/evidence";
 import { TAMPER_TEXT, TAMPERS, type Tamper, type ZkCheckResult } from "@/lib/judge/zk-check";
 import type { AgentCapResult } from "@/lib/judge/agent-cap";
+import type { ReservesResult } from "@/lib/judge/reserves";
 import { SETTLEMENT_LABEL } from "@/lib/types";
 import { LiveDemo } from "../demo/live-demo";
 
@@ -39,6 +40,17 @@ async function runCap(): Promise<Check<AgentCapResult>> {
     const body = await getJson<AgentCapResult>(res);
     // Not hosted yet is not a failed check: nothing was asked, so nothing was refused or let through.
     if (res.status === 503) return { state: "unavailable", message: body.error?.message ?? "The hosted API isn't connected yet." };
+    if (!res.ok) return { state: "failed", message: body.error?.message ?? `The check answered ${res.status}.` };
+    return { state: "done", result: body };
+  } catch {
+    return { state: "failed", message: "Couldn't reach the check. Is the network up?" };
+  }
+}
+
+async function runReserves(): Promise<Check<ReservesResult>> {
+  try {
+    const res = await fetch("/api/judge/reserves", { cache: "no-store" });
+    const body = await getJson<ReservesResult>(res);
     if (!res.ok) return { state: "failed", message: body.error?.message ?? `The check answered ${res.status}.` };
     return { state: "done", result: body };
   } catch {
@@ -126,6 +138,51 @@ function CapPanel({ check }: { check: Check<AgentCapResult> }) {
   );
 }
 
+function Figure({ label, value, note }: { label: string; value: string; note?: string | undefined }) {
+  return (
+    <div className="rounded-xl bg-canvas px-4 py-3">
+      <p className="text-xs text-muted">{label}</p>
+      <p className="mt-1 font-mono text-sm">{value}</p>
+      {note && <p className="mt-0.5 text-xs text-muted">{note}</p>}
+    </div>
+  );
+}
+
+const shortTime = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" }) + " UTC";
+
+function ReservesPanel({ check, onRun }: { check: Check<ReservesResult>; onRun: () => void }) {
+  const r = check.state === "done" ? check.result : null;
+  return (
+    <Card className="p-6 lg:p-8">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <Mark ok={r ? r.covered : check.state === "failed" ? false : null} running={check.state === "running"} />
+          <p className="font-medium">
+            {r ? (r.covered ? "Every open naira payout is covered by USDC the anchor holds" : "The anchor holds less USDC than it owes") : "Does the anchor hold what it owes?"}
+          </p>
+        </div>
+        <Button variant="secondary" size="sm" onClick={onRun} busy={check.state === "running"} disabled={check.state === "running"}>
+          <Play className="size-3.5" aria-hidden /> Read it now
+        </Button>
+      </div>
+      {check.state === "failed" && <p className="mt-3 text-sm text-bad">{check.message}</p>}
+      <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Figure label="Anchor holds" value={r ? `${r.heldUsdc} USDC` : "…"} />
+        <Figure label="Owed on open receipts" value={r ? `${r.owedUsdc} USDC` : "…"} note={r ? `₦${r.owedNgn} across ${r.openReceipts} open ${r.openReceipts === 1 ? "receipt" : "receipts"}` : undefined} />
+        <Figure
+          label="Oracle rate, naira per USDC"
+          value={r ? (r.oracle.available ? r.oracle.rate : "unavailable") : "…"}
+          note={r ? (r.oracle.available ? `NGN price ${shortTime(r.oracle.ngnPriceAt)}, USDC price ${shortTime(r.oracle.usdcPriceAt)}` : `Naira legs pause: ${r.oracle.reason}`) : undefined}
+        />
+        <Figure label="Read at ledger" value={r ? r.latestLedger.toLocaleString("en") : "…"} note={r ? shortTime(r.checkedAt) : undefined} />
+      </div>
+      <p className="mt-5 text-sm text-muted">
+        The contract adds a naira leg to what is owed when it writes the receipt and removes it when the bank pays or the USDC is refunded, so the figure cannot be edited by the anchor. Every naira receipt must also sit within 5% of the oracle rate, both the CBN reference and the quote, or the contract refuses it. The naira feed is published by PayLine from CoinGecko on testnet; USDC in dollars comes from Reflector.
+      </p>
+    </Card>
+  );
+}
+
 function AttackCard({ attack, n, children, onRun, busy }: { attack: Attack; n: number; children?: ReactNode; onRun?: () => void; busy?: boolean }) {
   return (
     <Card className="flex flex-col p-6">
@@ -177,6 +234,7 @@ function LinkList({ links }: { links: readonly EvidenceLink[] }) {
 export function JudgeClient() {
   const [zk, setZk] = useState(idleZk);
   const [cap, setCap] = useState<Check<AgentCapResult>>({ state: "idle" });
+  const [reserves, setReserves] = useState<Check<ReservesResult>>({ state: "idle" });
   const [running, setRunning] = useState(false);
 
   async function checkZk() {
@@ -190,9 +248,14 @@ export function JudgeClient() {
     setCap(await runCap());
   }
 
+  async function checkReserves() {
+    setReserves({ state: "running" });
+    setReserves(await runReserves());
+  }
+
   async function runAll() {
     setRunning(true);
-    await Promise.all([checkZk(), checkCap()]);
+    await Promise.all([checkZk(), checkCap(), checkReserves()]);
     setRunning(false);
   }
 
@@ -206,7 +269,7 @@ export function JudgeClient() {
           <Eyebrow>For judges</Eyebrow>
           <h1 className="mt-3 max-w-3xl text-4xl font-semibold tracking-tight sm:text-5xl sm:leading-[1.05]">Five ways to cheat PayLine. All refused, on-chain or in code.</h1>
           <p className="mt-5 max-w-2xl text-lg text-muted">
-            One click runs the checks that can run live: the contract verifying a private receipt proof, and the hosted API refusing an agent over its cap. Every flow below ran end to end on Stellar testnet, with each transaction linked.
+            One click runs the checks that can run live: the contract verifying a private receipt proof, the hosted API refusing an agent over its cap, and the contract's own count of what the anchor owes against what it holds. Every flow below ran end to end on Stellar testnet, with each transaction linked.
           </p>
           <div className="mt-8 flex flex-wrap items-center gap-3">
             <Button size="lg" onClick={runAll} busy={running} disabled={running}>
@@ -247,6 +310,13 @@ export function JudgeClient() {
           </p>
         </Section>
 
+        <Section id="reserves" className="pt-0">
+          <SectionIntro eyebrow="Proof of reserves" title={<>What the anchor owes, read from the contract</>} body="Read live from payline_registry over Soroban RPC. Nothing is signed or written." />
+          <div className="mt-10">
+            <ReservesPanel check={reserves} onRun={checkReserves} />
+          </div>
+        </Section>
+
         <Section id="live" className="pt-0">
           <SectionIntro eyebrow="Live on testnet" title={<>Pay a bank the way an agent does</>} body="A demo wallet makes the full x402 payout for you: 402, sign, retry, settle, receipt, then the sandbox bank." />
           <div className="mt-10">
@@ -255,7 +325,7 @@ export function JudgeClient() {
         </Section>
 
         <Section id="proof" className="pt-0">
-          <SectionIntro eyebrow="Proven flows" title={<>Every transaction, linked</>} body="Run on 18 Dec 2026 against the contract above. Each command reruns the flow on testnet." />
+          <SectionIntro eyebrow="Proven flows" title={<>Every transaction, linked</>} body="Run on 21 Dec 2026 against the contract above. Each command reruns the flow on testnet." />
           <div className="mt-10 grid gap-5 md:grid-cols-2">
             {FLOWS.map((f) => (
               <Card key={f.key} className="flex flex-col p-6">
@@ -269,7 +339,7 @@ export function JudgeClient() {
             ))}
             <Card className="flex flex-col p-6">
               <p className="font-medium">The contract itself</p>
-              <p className="mt-2 text-sm text-muted">payline_registry: payees, payroll runs, receipts and private receipt proofs.</p>
+              <p className="mt-2 text-sm text-muted">payline_registry: payees, payroll runs, receipts, private receipt proofs, the oracle rate guard and proof of reserves.</p>
               <LinkList
                 links={[
                   { label: "Contract", href: contractUrl(REGISTRY.contractId), short: `${REGISTRY.contractId.slice(0, 10)}…` },

@@ -1,6 +1,6 @@
 import { Asset, Keypair, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import { BankRailError, type BankRail, type TransferResult } from "@payline/bank-rail";
-import { RegistryError, payoutRecord, payoutSource, registryErrorCode } from "@payline/stellar";
+import { ORACLE_ERRORS, RegistryError, payoutRecord, payoutSource, registryErrorCode } from "@payline/stellar";
 import { big, type Db } from "./db/index.js";
 import { Chain, ChainBusy, SimulationRefused } from "./chain.js";
 import {
@@ -136,8 +136,15 @@ export class Settler {
       );
     } catch (error) {
       // Recorded by an earlier transaction whose bookkeeping we lost: the receipt is what matters.
-      if (error instanceof SimulationRefused && registryErrorCode(error.message) === RegistryError.PayoutExists) {
+      const code = error instanceof SimulationRefused ? registryErrorCode(error.message) : null;
+      if (code === RegistryError.PayoutExists) {
         recordTx = "recorded-earlier";
+      } else if (code !== null && ORACLE_ERRORS.includes(code)) {
+        // The contract's rate guard refused the rate (docs/ORACLE.md). No receipt was written and no
+        // naira was sent, so the payer gets every unit back rather than waiting on a person.
+        await transition(this.#o.db, payout.id, "funded", "refunding", { failure: `rate guard refused the receipt (contract error #${code})` });
+        this.#o.log?.(`${payout.id}: rate guard refused the receipt (#${code}); refunding`);
+        return;
       } else {
         throw error;
       }

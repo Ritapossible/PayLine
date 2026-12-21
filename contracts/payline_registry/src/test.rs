@@ -41,6 +41,7 @@ fn setup<'a>() -> Setup<'a> {
             settler,
             fee_to.clone(),
             50u32,
+            crate::test_oracle::feeds(&env, CBN).guard,
         ),
     );
     let client = PaylineRegistryClient::new(&env, &id);

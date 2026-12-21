@@ -36,6 +36,7 @@ export const ERROR_STATUS = {
   sign_in_unavailable: 503,
   chain_unavailable: 503,
   private_proofs_unavailable: 503,
+  rate_check_failed: 503,
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_STATUS;

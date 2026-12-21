@@ -161,6 +161,7 @@ export async function createRuntime(config: ApiConfig): Promise<Runtime> {
         x402,
         payroll,
         webhooks,
+        reserves: { reader: chainReceipts, contractId: config.contractId },
         ...(funding ? { funding } : {}),
         ...(passkeyWallets ? { passkeyWallets } : {}),
         logger,

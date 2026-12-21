@@ -40,6 +40,7 @@ function chainBody(c: ChainReceipt) {
     reference_rate: rate(c.referenceRate),
     reference_date: d.length === 8 ? `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6)}` : d,
     gap_bps: c.gapBps,
+    oracle_rate: c.oracleRate === null ? null : rate(c.oracleRate),
     status: c.status,
     bank_reference: c.bankReference,
     refund_tx: c.refundTx,

@@ -1,4 +1,4 @@
-use soroban_sdk::{contracterror, contracttype, Address, BytesN, String, U256};
+use soroban_sdk::{contracterror, contracttype, Address, BytesN, String, Symbol, U256};
 
 /// Fixed settings, set once in the constructor. There is no function that changes them.
 #[contracttype]
@@ -18,6 +18,70 @@ pub struct Config {
     pub fee_to: Address,
     /// Payline's fee in basis points of the gross amount, charged on top.
     pub fee_bps: u32,
+    /// Every naira rate is checked against two price oracles before a receipt is written.
+    pub rate_guard: RateGuard,
+}
+
+/// SEP-40 asset, as oracles such as Reflector name it.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum OracleAsset {
+    Stellar(Address),
+    Other(Symbol),
+}
+
+/// One SEP-40 price feed and how old its price may be.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OracleFeed {
+    pub contract: Address,
+    /// The asset whose price in US dollars this feed gives.
+    pub asset: OracleAsset,
+    /// A price older than this (seconds, by ledger time) is refused.
+    pub max_age: u64,
+}
+
+/// The check every naira rate passes. The oracle rate is naira per USDC:
+/// USDC's price in USD divided by the naira's price in USD.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RateGuard {
+    /// The naira's price in US dollars (SEP-40, base USD).
+    pub ngn: OracleFeed,
+    /// USDC's price in US dollars (SEP-40, base USD), for example Reflector.
+    pub usdc: OracleFeed,
+    /// Largest gap allowed between the CBN reference rate and the oracle rate, either way.
+    pub max_reference_drift_bps: u32,
+    /// Largest gap allowed between a quote's executed rate and the oracle rate, either way.
+    pub max_executed_gap_bps: u32,
+}
+
+/// The oracle rate as the contract read it.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OracleRate {
+    /// Naira per USDC with 7 decimals.
+    pub rate: i128,
+    pub ngn_timestamp: u64,
+    pub usdc_timestamp: u64,
+}
+
+/// What the anchor owes on naira legs not yet confirmed by the bank, against
+/// the USDC it holds. Anyone can read it; every number comes from the chain.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Reserves {
+    pub anchor: Address,
+    /// The anchor account's USDC balance right now.
+    pub held_usdc: i128,
+    /// USDC received for naira legs whose receipts are still `Settled`.
+    pub owed_usdc: i128,
+    /// Naira (kobo) promised on those receipts.
+    pub owed_kobo: i128,
+    /// Number of those receipts.
+    pub open_receipts: u32,
+    /// `held_usdc >= owed_usdc`: the anchor could return every open naira leg in USDC.
+    pub covered: bool,
 }
 
 #[contracttype]
@@ -105,6 +169,8 @@ pub struct Receipt {
     /// CBN publication date as YYYYMMDD.
     pub reference_date: u32,
     pub gap_bps: i32,
+    /// The oracle's naira per USDC (7 decimals) when the receipt was written; 0 without a naira leg.
+    pub oracle_rate: i128,
     pub fee_usdc: i128,
     pub quote_id: String,
     pub status: ReceiptStatus,
@@ -163,6 +229,14 @@ pub enum Error {
     TreeFull = 22,
     /// A value is not a valid field element or is outside the circuit's bounds.
     InvalidField = 23,
+    /// An oracle gave no price, or a price that makes no sense.
+    OracleUnavailable = 24,
+    /// An oracle's price is older than its feed's `max_age`.
+    OracleStale = 25,
+    /// The CBN reference rate is further from the oracle rate than `max_reference_drift_bps`.
+    ReferenceOffOracle = 26,
+    /// A quote's executed rate is further from the oracle rate than `max_executed_gap_bps`.
+    RateOffOracle = 27,
 }
 
 /// A Groth16 proof over BN254, in the host's encoding: G1 is be(x) || be(y);

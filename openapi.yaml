@@ -1228,6 +1228,47 @@ paths:
         "429": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 
+  /v1/reserves:
+    get:
+      tags: [Agents]
+      operationId: getReserves
+      summary: Proof of reserves and the oracle rate, read live from the contract (120 a minute per caller)
+      description: |
+        The registry's `reserves()`: the anchor's USDC balance against the USDC it received for naira
+        legs the bank has not yet confirmed, and the naira promised on them. Every number is read from
+        the contract in this request; anyone can repeat the read. Also the contract's `oracle_rate()`,
+        the market rate every naira rate is checked against. See docs/ORACLE.md.
+      security: []
+      responses:
+        "200":
+          description: Reserves and the oracle rate.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [contract_id, anchor, held_usdc, owed_usdc, owed_ngn, open_receipts, covered, oracle, read_at]
+                properties:
+                  contract_id: { type: string }
+                  anchor: { type: string, description: The anchor account whose USDC balance is read. }
+                  held_usdc: { $ref: "#/components/schemas/Usdc" }
+                  owed_usdc: { $ref: "#/components/schemas/Usdc" }
+                  owed_ngn: { $ref: "#/components/schemas/Ngn" }
+                  open_receipts: { type: integer }
+                  covered: { type: boolean, description: held_usdc is at least owed_usdc. }
+                  oracle:
+                    type: object
+                    required: [available]
+                    properties:
+                      available: { type: boolean }
+                      rate: { $ref: "#/components/schemas/Rate" }
+                      ngn_price_at: { type: string, format: date-time }
+                      usdc_price_at: { type: string, format: date-time }
+                      reason: { type: string, enum: [stale, unavailable] }
+                  read_at: { type: string, format: date-time }
+                  network: { $ref: "#/components/schemas/Network" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
   /v1/x402/payouts:
     post:
       tags: [Agents]
@@ -1436,6 +1477,7 @@ components:
             - receipt_not_committed
             - claim_not_provable
             - private_proofs_unavailable
+            - rate_check_failed
             - rate_limited
             - upstream_error
             - bank_unavailable
@@ -1668,6 +1710,11 @@ components:
                 reference_rate: { $ref: "#/components/schemas/Rate" }
                 reference_date: { type: string, format: date }
                 gap_bps: { type: integer }
+                oracle_rate:
+                  oneOf:
+                    - $ref: "#/components/schemas/Rate"
+                    - type: "null"
+                  description: The price oracles' naira per USDC that the contract checked this receipt's rates against (docs/ORACLE.md).
                 status: { type: string, enum: [settled, paid, refunded] }
                 bank_reference: { type: [string, "null"] }
                 refund_tx: { type: [string, "null"] }

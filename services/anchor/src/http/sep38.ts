@@ -64,6 +64,8 @@ export function quoteBody(quote: QuoteRow, ids: { usdc: string; ngn: string }) {
       gap_bps: quote.gapBps,
       spread_bps: quote.spreadBps,
       fee_bps: quote.feeBps,
+      // The market rate the contract checks this quote against (docs/ORACLE.md).
+      oracle_rate: quote.oracleRate === null ? null : formatUnits(quote.oracleRate, 7, 7),
     },
   };
 }

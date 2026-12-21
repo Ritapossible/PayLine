@@ -18,6 +18,7 @@ const paid: ChainReceipt = {
   referenceRate: 13_970_317_000n,
   referenceDate: 20_261_214,
   gapBps: 100,
+  oracleRate: null,
   feeUsdc: 1_807_585n,
   quoteId: "aq_1",
   bankRef: "07".repeat(32),

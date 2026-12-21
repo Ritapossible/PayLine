@@ -38,6 +38,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => 
 while (!controller.signal.aborted) {
   try {
     await pollDeposits({ db: runtime.db, horizon: runtime.horizon, anchorAccount: config.anchor.publicKey(), usdcIssuer: config.usdcIssuer, log });
+    await runtime.ratePublisher?.tick();
     await runtime.settler.tick();
     await runtime.payroll.tick();
   } catch (error) {

@@ -15,3 +15,4 @@ soroban-sdk = { workspace = true, features = ["hazmat-crypto"] }
 
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils", "hazmat-crypto"] }
+payline-rate-feed = { path = "../payline_rate_feed" }

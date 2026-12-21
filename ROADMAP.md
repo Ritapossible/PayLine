@@ -6,7 +6,7 @@ Payline runs on Stellar testnet today, with naira paid out through the Nomba pub
 
 ## Where it stands (December 2026)
 
-These all ran live on testnet on 18 December. Each one has its transactions on [payline.r3ta.xyz/judge](https://payline.r3ta.xyz/judge) and a command that runs it again:
+These all ran live on testnet on 18 and 21 December. Each one has its transactions on [payline.r3ta.xyz/judge](https://payline.r3ta.xyz/judge) and a command that runs it again:
 
 - payroll through the API
 - an AI agent paying a bank over x402
@@ -14,9 +14,11 @@ These all ran live on testnet on 18 December. Each one has its transactions on [
 - a passkey treasury account with an on-chain daily spending limit
 - private receipts proved with zero knowledge and checked by the contract
 - treasury funding from Base Sepolia over Circle CCTP V2
+- every naira receipt checked on chain against a SEP-40 oracle rate, and refused if the CBN rate or the quote is more than 5% off ([docs/ORACLE.md](docs/ORACLE.md))
+- proof of reserves: the contract's own count of what the anchor owes on open naira legs, against the USDC it holds, readable by anyone
 - a standard Stellar anchor (SEP-1, 6, 10, 12, 24, 31 and 38), so other wallets can pay out through Payline. It passes Stellar's own anchor test suite for SEP-1, 10, 12, 31 and 38 ([docs/ANCHOR.md](docs/ANCHOR.md))
 
-Five ways to cheat Payline are refused, on chain or in plain code: redirecting someone else's pay, overspending a leaked key, tampering with a private receipt, an agent going over its cap, and replaying an x402 payment. Two of these can be checked live from the judge page.
+Five ways to cheat Payline are refused, on chain or in plain code: redirecting someone else's pay, overspending a leaked key, tampering with a private receipt, an agent going over its cap, and replaying an x402 payment. Two of these, and the reserves, can be checked live from the judge page.
 
 What is still a stand-in:
 
@@ -56,19 +58,15 @@ The attestation reveals no other data from that session. The contract checks the
 - **Needs:** a licensed partner whose transfer-status endpoint returns a final status. The Nomba sandbox never does, so this waits for a real partner or a sandbox that settles.
 - **Done when:** a receipt on testnet carries a bank-leg attestation that the contract verified, and changing one digit of the account number makes the check fail.
 
-### Oracle check on the rate
-Every receipt already shows the rate used and its gap to the CBN official rate. Next, the contract cross-checks the quoted rate against an on-chain oracle before it writes the receipt, and refuses a quote that is further off than the payee's own `max_gap_bps`. The oracle would be Reflector's FX feed if it carries NGN; if not, a second, independent price feed. A wrong or manipulated quote then fails on chain, not only in our code.
+### An independent naira oracle
+Built on testnet (21 Dec): the contract reads USDC in dollars from Reflector and the naira in dollars from a SEP-40 feed, and refuses any naira receipt whose CBN or executed rate is more than 5% from their ratio ([docs/ORACLE.md](docs/ORACLE.md)). The naira feed is published by Payline from CoinGecko, because no Stellar oracle carries NGN on testnet. Next, that feed comes from someone else: Reflector's FX feed if it adds NGN, or a feed with several independent publishers. The registry reads any SEP-40 feed, so this is a new deploy with a different feed address, not new code.
 
-- **Done when:** a smoke test proves both cases on testnet:
-  - a quote with a rate pushed outside the band is refused
-  - a fair quote passes
+- **Done when:** the registry on testnet reads a naira price that no Payline key can write, and the bands narrow to match a licensed partner's spread.
 
-### Proof of reserves for the anchor
-The anchor publishes, on a schedule, a signed statement of:
-- the naira it holds at its partner
-- the USDC it holds on Stellar
+### Proof of reserves for the naira side
+Built on testnet (21 Dec): the contract counts what the anchor owes on open naira legs, and `reserves()` compares it with the USDC the anchor holds, with no trust in Payline. What it cannot see is the naira itself: that the partner holds naira to pay with, and that a leg marked paid reached the bank. With zkTLS (above), the anchor proves the partner's balance and each transfer from the partner's own API, and the contract stores each proof next to the count.
 
-The contract stores a hash of each statement. Payees and auditors can then check that outstanding payouts were covered at each point. With zkTLS, the naira balance itself can be proved from the partner's API rather than stated.
+- **Done when:** the judge page shows the naira balance proved from the partner's API next to the USDC count, and a leg is marked paid only with a bank-leg proof.
 
 ## Later: towards mainnet
 

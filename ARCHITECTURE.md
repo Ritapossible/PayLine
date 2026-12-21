@@ -48,10 +48,12 @@ The employer and agents never touch bank rails directly. USDC settles on-chain f
 
 ## Contract: `payline_registry`
 
-Deployed on testnet: [`CBLE4GXVGME2EKJHBLEFOWE2WRYNBG7VZ5KXM2RYVS5OCK6B6XFQ23BT`](https://stellar.expert/explorer/testnet/contract/CBLE4GXVGME2EKJHBLEFOWE2WRYNBG7VZ5KXM2RYVS5OCK6B6XFQ23BT). Source: `contracts/payline_registry`. No upgrade function, and no function changes the config after the constructor.
+Deployed on testnet: [`CA6XG37G3RV6QJ64WYXHUSII752MTRTDM2OR4T3FEH5ABZTXULM6LLKL`](https://stellar.expert/explorer/testnet/contract/CA6XG37G3RV6QJ64WYXHUSII752MTRTDM2OR4T3FEH5ABZTXULM6LLKL) (21 Dec, with the rate guard and proof of reserves; the 18 Dec deploy `CBLE4GXV…23BT` keeps its receipts). Source: `contracts/payline_registry`. No upgrade function, and no function changes the config after the constructor.
 
 ### Stored data
-- `Config { admin, treasury, token, anchor, settler, fee_to, fee_bps }`, set once in the constructor.
+- `Config { admin, treasury, token, anchor, settler, fee_to, fee_bps, rate_guard }`, set once in the constructor. `rate_guard` names the two SEP-40 feeds, their maximum ages and the two bands ([docs/ORACLE.md](docs/ORACLE.md)).
+- `Owed { usdc, kobo, open }`: what the anchor still owes on naira legs, moved only by the contract's own receipt functions; `reserves()` compares it with the anchor's USDC.
+- Instance TTL: about 30 days, renewed by any call once below half. Extending a 50 KB contract to the network maximum costs more rent than one transaction may pay.
 - `Payee { id, owner, kind: Human | Agent, agent: Option<Address>, accepted, active }`.
 - `Destination { naira_bps, usdc_wallet, bank_ref: BytesN<32> }` under its own key per payee. `bank_ref` is an **HMAC-SHA256** of the bank code and account number under a server-held key (`BANK_REF_SECRET`); a plain hash of a 10-digit NUBAN could be reversed by brute force.
 - `Receipt { source: Payroll(run_id, payee_id) | Payout(payout_id), usdc_wallet, bank_ref, gross_usdc, usdc_leg, naira_leg_usdc, ngn_out, executed_rate, reference_rate, reference_date, gap_bps, fee_usdc, quote_id, status: Settled | Paid | Refunded, bank_reference, refund_tx, ledger }`.

@@ -25,7 +25,7 @@ Scope: the code on `main` as of 17 December 2026, run on Stellar testnet with th
 | Outside AI agent (x402 or MCP) | Paying a bank account with its own USDC, inside the caps | Anything else; it holds no account with us |
 | Payline API | Building unsigned transactions, quotes, webhooks, read-back of receipts | Signing for users: it never holds an employer's or payee's key |
 | Sandbox anchor (anchor and settler keys) | Holding deposits, writing payout receipts, marking bank outcomes, refunds | Changing receipt amounts or rates (the contract refuses it) |
-| Nomba sandbox, CBN rates API, Circle attestation API, x402.org facilitator, Privy | Their own answers, checked where we can | Deciding a final payout state on their word alone where a check is possible |
+| Nomba sandbox, CBN rates API, CoinGecko and Reflector prices, Circle attestation API, x402.org facilitator, Privy | Their own answers, checked where we can | Deciding a final payout state on their word alone where a check is possible |
 | Anyone on the internet | Public reads, keyless quotes within rate limits | Everything else |
 
 ## Trust boundaries
@@ -44,6 +44,8 @@ Scope: the code on `main` as of 17 December 2026, run on Stellar testnet with th
 | An agent payee redirects its own earnings | An agent payee must name an agent address other than its owner; the agent's key is refused on `set_destination` | same |
 | A destination changes between preview and signing, so someone is paid on stale terms | Each payroll leg carries the previewed `naira_bps` and `bank_ref`; a mismatch fails the whole chunk (`DestinationChanged`) | contract |
 | The engine sends wrong numbers (fee, split, rate, gap) | The contract recomputes them itself; amounts and rates are bounded and all math is checked | contract, `packages/shared` |
+| A wrong CBN reference or an unfair quote reaches a receipt (a bug, or a compromised quote engine) | The contract checks both against an on-chain SEP-40 oracle rate and refuses either if it is more than 5% off, or if a price is stale; the anchor checks the same at quote time and refunds if the contract still refuses. The naira feed is Payline-published on testnet, so a compromised publisher key plus a compromised quote engine could pass a bad rate within the USDC feed's honest leg; an independent naira oracle closes this | `contracts/payline_registry/src/oracle.rs`, `services/anchor/src/oracle-check.ts`, `docs/ORACLE.md` |
+| The anchor takes in more than it can cover | The contract counts USDC owed on open naira legs in the same call that writes each receipt; `reserves()` compares it with the anchor's USDC for anyone to read. The naira held at the bank partner is not covered yet | contract, `GET /v1/reserves` |
 | A payroll chunk or payout is paid twice | `RunExists`, `DuplicatePayee`, `PayoutExists` | contract |
 | A receipt is edited after payment | Receipts are append-only; the bank outcome is set once (`Settled` to `Paid` or `Refunded`) | contract |
 | Partial payroll: some payees paid, receipts missing | Payments and receipts are in one Soroban call; any failure undoes the whole chunk. The treasury balance is checked first for a clear error | contract |

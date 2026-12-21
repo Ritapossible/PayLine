@@ -34,6 +34,7 @@ fn setup<'a>() -> Setup<'a> {
             settler.clone(),
             Address::generate(&env),
             50u32,
+            crate::test_oracle::feeds(&env, CBN).guard,
         ),
     );
     let client = PaylineRegistryClient::new(&env, &id);
@@ -350,6 +351,7 @@ fn leaf_matches_the_typescript_vector() {
         reference_rate: 16_000_000_000,
         reference_date: 20_261_215,
         gap_bps: 123,
+        oracle_rate: 16_000_000_000,
         fee_usdc: 5_000_000,
         quote_id: String::from_str(&env, "qt_1"),
         status: ReceiptStatus::Paid,

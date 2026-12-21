@@ -821,6 +821,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/reserves": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Proof of reserves and the oracle rate, read live from the contract (120 a minute per caller)
+         * @description The registry's `reserves()`: the anchor's USDC balance against the USDC it received for naira
+         *     legs the bank has not yet confirmed, and the naira promised on them. Every number is read from
+         *     the contract in this request; anyone can repeat the read. Also the contract's `oracle_rate()`,
+         *     the market rate every naira rate is checked against. See docs/ORACLE.md.
+         */
+        get: operations["getReserves"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/x402/payouts": {
         parameters: {
             query?: never;
@@ -959,7 +982,7 @@ export interface components {
         Settlement: "Live Stellar Testnet settlement · sandbox bank payout";
         Error: {
             /** @enum {string} */
-            code: "invalid_request" | "unauthorized" | "invalid_key" | "forbidden" | "not_found" | "quote_expired" | "identity_in_use" | "identity_conflict" | "quote_used" | "reference_used" | "account_not_found" | "invalid_amount" | "over_payment_limit" | "over_daily_limit" | "over_wallet_limit" | "payer_busy" | "too_many_keys" | "too_many_endpoints" | "burn_already_linked" | "invalid_claim" | "receipt_not_paid" | "receipt_not_committed" | "claim_not_provable" | "private_proofs_unavailable" | "rate_limited" | "upstream_error" | "bank_unavailable" | "anchor_unavailable" | "sign_in_unavailable" | "chain_unavailable" | "destination_changed" | "transaction_expired" | "transaction_mismatch" | "payee_not_ready" | "treasury_short" | "bank_account_unknown" | "internal";
+            code: "invalid_request" | "unauthorized" | "invalid_key" | "forbidden" | "not_found" | "quote_expired" | "identity_in_use" | "identity_conflict" | "quote_used" | "reference_used" | "account_not_found" | "invalid_amount" | "over_payment_limit" | "over_daily_limit" | "over_wallet_limit" | "payer_busy" | "too_many_keys" | "too_many_endpoints" | "burn_already_linked" | "invalid_claim" | "receipt_not_paid" | "receipt_not_committed" | "claim_not_provable" | "private_proofs_unavailable" | "rate_check_failed" | "rate_limited" | "upstream_error" | "bank_unavailable" | "anchor_unavailable" | "sign_in_unavailable" | "chain_unavailable" | "destination_changed" | "transaction_expired" | "transaction_mismatch" | "payee_not_ready" | "treasury_short" | "bank_account_unknown" | "internal";
             message: string;
             network?: components["schemas"]["Network"];
         };
@@ -1158,6 +1181,8 @@ export interface components {
                 /** Format: date */
                 reference_date: string;
                 gap_bps: number;
+                /** @description The price oracles' naira per USDC that the contract checked this receipt's rates against (docs/ORACLE.md). */
+                oracle_rate?: components["schemas"]["Rate"] | null;
                 /** @enum {string} */
                 status: "settled" | "paid" | "refunded";
                 bank_reference: string | null;
@@ -2958,6 +2983,51 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             422: components["responses"]["Error"];
+            429: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    getReserves: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Reserves and the oracle rate. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        contract_id: string;
+                        /** @description The anchor account whose USDC balance is read. */
+                        anchor: string;
+                        held_usdc: components["schemas"]["Usdc"];
+                        owed_usdc: components["schemas"]["Usdc"];
+                        owed_ngn: components["schemas"]["Ngn"];
+                        open_receipts: number;
+                        /** @description held_usdc is at least owed_usdc. */
+                        covered: boolean;
+                        oracle: {
+                            available: boolean;
+                            rate?: components["schemas"]["Rate"];
+                            /** Format: date-time */
+                            ngn_price_at?: string;
+                            /** Format: date-time */
+                            usdc_price_at?: string;
+                            /** @enum {string} */
+                            reason?: "stale" | "unavailable";
+                        };
+                        /** Format: date-time */
+                        read_at: string;
+                        network?: components["schemas"]["Network"];
+                    };
+                };
+            };
             429: components["responses"]["Error"];
             503: components["responses"]["Error"];
         };

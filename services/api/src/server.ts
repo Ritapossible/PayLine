@@ -13,6 +13,7 @@ import { registerPayrollRoutes } from "./routes-payroll.js";
 import type { PayrollService } from "./payroll.js";
 import { registerPayoutRoutes, type PayoutRoutesOptions } from "./routes-payouts.js";
 import { registerPublicRoutes } from "./routes-public.js";
+import { registerReservesRoutes, type ReservesReader } from "./routes-reserves.js";
 import { registerX402Routes } from "./routes-x402.js";
 import { RateLimiter } from "./rate-limit.js";
 import { registerWebhookRoutes } from "./routes-webhooks.js";
@@ -42,6 +43,8 @@ export interface ServerOptions {
   readonly funding?: FundingService;
   /** Passkey wallets for email and Google sign-ins; needs `payroll`. Its routes are left out when absent. */
   readonly passkeyWallets?: PasskeyWalletService;
+  /** Proof of reserves and the oracle rate, read from the contract; the route is left out when absent. */
+  readonly reserves?: { readonly reader: ReservesReader; readonly contractId: string };
   /** Counts keyless requests per caller; one per process unless a test passes its own. */
   readonly limiter?: RateLimiter;
   /** Trust X-Forwarded-For from a proxy in front (a hop count behind Railway and the like), so limits count real callers. */
@@ -213,6 +216,7 @@ export function buildServer(o: ServerOptions): FastifyInstance {
     registerPayoutRoutes(app, { ...o.payouts, auth: o.auth, limiter });
     registerPublicRoutes(app, { banks: o.payouts.banks, payouts: o.payouts.payouts, limiter });
   }
+  if (o.reserves) registerReservesRoutes(app, { ...o.reserves, limiter });
   if (o.payroll) registerPayrollRoutes(app, { auth: o.auth, payroll: o.payroll, limiter, ...(o.payouts ? { contractId: o.payouts.contractId } : {}) });
   if (o.passkeyWallets && o.payroll) registerPasskeyRoutes(app, { auth: o.auth, wallets: o.passkeyWallets, payroll: o.payroll, limiter });
   if (o.webhooks) registerWebhookRoutes(app, { auth: o.auth, webhooks: o.webhooks });

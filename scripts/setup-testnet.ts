@@ -35,7 +35,7 @@ import {
 const RPC_URL = "https://soroban-testnet.stellar.org";
 
 interface Role {
-  readonly name: "treasury" | "anchor" | "settler" | "fees" | "agent" | "liveDemo" | "relayer" | "passkeyRelayer";
+  readonly name: "treasury" | "anchor" | "settler" | "fees" | "agent" | "liveDemo" | "relayer" | "passkeyRelayer" | "rateFeed";
   readonly envKey: string;
   /** USDC this account should hold; null means it needs no USDC trustline. */
   readonly usdcTarget: string | null;
@@ -55,6 +55,8 @@ const ROLES: readonly Role[] = [
   { name: "relayer", envKey: "CCTP_RELAYER_SECRET", usdcTarget: null },
   // Deploys passkey wallets and pays the fee for what they approve. XLM only; never a signer on any wallet.
   { name: "passkeyRelayer", envKey: "PASSKEY_RELAYER_SECRET", usdcTarget: null },
+  // Publishes the naira's market price to Payline's SEP-40 feed. XLM for fees only; it can do nothing else.
+  { name: "rateFeed", envKey: "RATE_FEED_SECRET", usdcTarget: null },
 ];
 
 function keypairFor(env: EnvFile, role: Role): Keypair {

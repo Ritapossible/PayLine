@@ -12,7 +12,9 @@ export class QuoteError extends Error {
     readonly code:
       | "unknown_bank"
       | "unknown_bank_account"
-      | "quote_not_found" | "quote_expired" | "quote_used" | "reference_conflict" | "invalid_refund_address" | "invalid_reference",
+      | "quote_not_found" | "quote_expired" | "quote_used" | "reference_conflict" | "invalid_refund_address" | "invalid_reference"
+      | "oracle_unavailable"
+      | "rate_off_oracle",
     message: string,
   ) {
     super(message);
@@ -34,6 +36,11 @@ export interface QuoteServiceOptions {
   readonly now?: () => Date;
   /** How long the bank list is cached. */
   readonly bankCacheMs?: number;
+  /**
+   * Checks a quote's rates against the price oracles the contract uses and returns
+   * the oracle rate, or throws a QuoteError (see oracle-check.ts). Without it quotes are not checked.
+   */
+  readonly rateCheck?: (referenceRate: bigint, executedRate: bigint) => Promise<bigint>;
 }
 
 const REFERENCE = /^[A-Za-z0-9_.:-]{1,64}$/;
@@ -157,12 +164,13 @@ export class QuoteService {
     account: string | null,
     options: { client?: Queryable; expiresAt?: Date; spreadBps?: number; feeBps?: number } = {},
   ): Promise<QuoteRow> {
+    const oracleRate = await this.#o.rateCheck?.(price.referenceRate, price.executedRate);
     const now = this.#now();
     const { rows } = await (options.client ?? this.#o.db).query(
       `insert into quotes (id, amount_kobo, pay_usdc, fee_usdc, total_usdc, offered_rate, executed_rate,
          reference_rate, reference_date, reference_sha256, gap_bps, spread_bps, fee_bps,
-         bank_code, bank_name, account_number, account_name, bank_ref, expires_at, created_at, account, kind)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
+         bank_code, bank_name, account_number, account_name, bank_ref, expires_at, created_at, account, kind, oracle_rate)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
        returning *`,
       [
         newId("qt", now.getTime()),
@@ -187,6 +195,7 @@ export class QuoteService {
         now,
         account,
         kind,
+        oracleRate?.toString() ?? null,
       ],
     );
     return toQuote(rows[0] as Record<string, unknown>);
@@ -201,6 +210,8 @@ export class QuoteService {
   async createUnboundQuote(input: { amount: QuoteAmount; account: string; context: "sep6" | "sep31" }): Promise<Sep38QuoteRow> {
     const reference = await this.#o.referenceRate();
     const price = priceAmount(input.amount, { referenceRate: reference.rate, spreadBps: this.#o.spreadBps, feeBps: this.#o.feeBps });
+    // Checked now and again when the quote is tied to a bank account.
+    await this.#o.rateCheck?.(price.referenceRate, price.executedRate);
     const now = this.#now();
     const { rows } = await this.#o.db.query(
       `insert into sep38_quotes (id, account, context, amount_kobo, pay_usdc, fee_usdc, total_usdc, offered_rate, executed_rate,

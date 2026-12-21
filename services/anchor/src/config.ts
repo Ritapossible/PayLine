@@ -28,6 +28,11 @@ export interface AnchorConfig {
    * private-receipt tree, and the API (with the same key) can prove it.
    */
   readonly proofSecret?: string;
+  /**
+   * Off unless set: publishes the naira's market price to Payline's SEP-40 feed
+   * (docs/ORACLE.md) with its own key, which can do nothing else.
+   */
+  readonly rateFeed?: { readonly publisher: Keypair; readonly contractId: string; readonly intervalMs: number };
 }
 
 export class ConfigError extends Error {
@@ -106,8 +111,20 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AnchorConfig {
   const proofSecret = env["PROOF_SECRET"]?.trim();
   if (proofSecret && Buffer.byteLength(proofSecret) < 32) throw new ConfigError("PROOF_SECRET must be at least 32 bytes");
   if (proofSecret && proofSecret === bankRefSecret) throw new ConfigError("PROOF_SECRET must differ from BANK_REF_SECRET");
-  const withProofs = proofSecret ? { ...config, proofSecret } : config;
+  const withProofs: AnchorConfig = proofSecret ? { ...config, proofSecret } : config;
+
+  const feedSecret = env["RATE_FEED_SECRET"]?.trim();
+  const feedId = env["RATE_FEED_CONTRACT_ID"]?.trim();
+  if (Boolean(feedSecret) !== Boolean(feedId)) throw new ConfigError("set both RATE_FEED_SECRET and RATE_FEED_CONTRACT_ID, or neither");
+  let withFeed = withProofs;
+  if (feedSecret && feedId) {
+    if (!StrKey.isValidContract(feedId)) throw new ConfigError("RATE_FEED_CONTRACT_ID is not a contract address");
+    const publisher = secretKey(env, "RATE_FEED_SECRET");
+    const shared = [config.anchor, config.settler, config.sep10SigningKey].some((k) => k.publicKey() === publisher.publicKey());
+    if (shared) throw new ConfigError("RATE_FEED_SECRET must be its own key, not the anchor, settler or SEP-10 key");
+    withFeed = { ...withProofs, rateFeed: { publisher, contractId: feedId, intervalMs: integer(env, "RATE_FEED_INTERVAL_MS", 600_000, 60_000, 3_600_000) } };
+  }
   return nombaParts === 3
-    ? { ...withProofs, nomba: { clientId: nombaId ?? "", clientSecret: nombaSecret ?? "", accountId: nombaAccount ?? "" } }
-    : withProofs;
+    ? { ...withFeed, nomba: { clientId: nombaId ?? "", clientSecret: nombaSecret ?? "", accountId: nombaAccount ?? "" } }
+    : withFeed;
 }

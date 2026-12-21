@@ -248,6 +248,12 @@ export function refusedError(error: unknown): unknown {
       return new ApiError("invalid_amount", "the contract refused an amount in this run");
     case SPENDING_LIMIT_EXCEEDED:
       return new ApiError("over_wallet_limit", "this would send more USDC than the wallet's spending limit allows today");
+    case RegistryError.OracleUnavailable:
+    case RegistryError.OracleStale:
+      return new ApiError("rate_check_failed", "the price oracles have no fresh rate, so the contract cannot check this run's naira rates; try again shortly");
+    case RegistryError.ReferenceOffOracle:
+    case RegistryError.RateOffOracle:
+      return new ApiError("rate_check_failed", "the contract refused a naira rate that is too far from the market rate; quote the run again");
     default:
       return new ApiError("upstream_error", `the contract refused this call: ${error.message.split("\n")[0] ?? error.message}`);
   }
@@ -270,6 +276,11 @@ export function failureCode(contractError: number | null): string {
       return "treasury_short";
     case SPENDING_LIMIT_EXCEEDED:
       return "over_wallet_limit";
+    case RegistryError.OracleUnavailable:
+    case RegistryError.OracleStale:
+    case RegistryError.ReferenceOffOracle:
+    case RegistryError.RateOffOracle:
+      return "rate_check_failed";
     default:
       return `contract_error_${contractError}`;
   }

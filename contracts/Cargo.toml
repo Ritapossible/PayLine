@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["payline_registry", "payroll_bench"]
+members = ["payline_registry", "payline_rate_feed", "payroll_bench"]
 # Separate workspace on soroban-sdk 28; see treasury_account/Cargo.toml.
 exclude = ["treasury_account"]
 

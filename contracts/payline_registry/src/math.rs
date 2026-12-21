@@ -91,6 +91,30 @@ pub fn gap_bps(reference: i128, executed: i128) -> Result<i32, Error> {
     i32::try_from(gap).map_err(|_| Error::Overflow)
 }
 
+/// Naira per USDC (7 decimals) from two USD prices: USDC's (`usdc_decimals`)
+/// and the naira's (`ngn_decimals`). Rounded down.
+pub fn cross_rate(
+    usdc_usd: i128,
+    usdc_decimals: u32,
+    ngn_usd: i128,
+    ngn_decimals: u32,
+) -> Result<i128, Error> {
+    if usdc_usd <= 0 || ngn_usd <= 0 || usdc_decimals > 30 || ngn_decimals > 30 {
+        return Err(Error::OracleUnavailable);
+    }
+    // rate = usdc_usd * 10^(7 + ngn_decimals) / (ngn_usd * 10^usdc_decimals), common powers cancelled.
+    let up = 7 + ngn_decimals;
+    let common = up.min(usdc_decimals);
+    let pow = |e: u32| 10i128.checked_pow(e).ok_or(Error::Overflow);
+    let numerator = usdc_usd
+        .checked_mul(pow(up - common)?)
+        .ok_or(Error::Overflow)?;
+    let denominator = ngn_usd
+        .checked_mul(pow(usdc_decimals - common)?)
+        .ok_or(Error::Overflow)?;
+    Ok(numerator / denominator)
+}
+
 #[cfg(test)]
 mod test {
     use super::*;
@@ -125,6 +149,19 @@ mod test {
         // Past them, an error, never a panic.
         assert_eq!(gap_bps(i128::MAX, 0), Err(Error::Overflow));
         assert_eq!(gap_bps(i128::MAX / 2, i128::MAX / 4), Err(Error::Overflow));
+    }
+
+    #[test]
+    fn cross_rate_divides_two_usd_prices() {
+        // USDC at 0.9998 USD and the naira at 1/1400 USD (14 decimals, as Reflector) => 1399.72 NGN per USDC.
+        let usdc = 99_980_000_000_000;
+        let ngn = 100_000_000_000_000 / 1400;
+        assert_eq!(cross_rate(usdc, 14, ngn, 14), Ok(13_997_200_000));
+        // Mixed decimals give the same answer.
+        assert_eq!(cross_rate(9_998_000, 7, ngn, 14), Ok(13_997_200_000));
+        assert_eq!(cross_rate(0, 14, ngn, 14), Err(Error::OracleUnavailable));
+        assert_eq!(cross_rate(usdc, 14, -1, 14), Err(Error::OracleUnavailable));
+        assert_eq!(cross_rate(i128::MAX, 0, 1, 30), Err(Error::Overflow));
     }
 
     #[test]
