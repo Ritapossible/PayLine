@@ -12,9 +12,11 @@ export function middleware(request: NextRequest) {
   const dev = process.env.NODE_ENV !== "production";
   const nonce = btoa(crypto.randomUUID());
   const csp = buildCsp({
-    apiOrigin: originOf(process.env["NEXT_PUBLIC_PAYLINE_API_URL"]) ?? (dev ? "http://localhost:8788" : null),
-    privy: Boolean(validPrivyAppId(process.env["NEXT_PUBLIC_PRIVY_APP_ID"])),
-    reloadScriptHash: process.env["CSP_RELOAD_SCRIPT_HASH"] ?? "",
+    // Dot form on purpose: Next.js inlines process.env.X at build time (next.config.ts env and
+    // NEXT_PUBLIC_*), and the edge runtime has no other copy of these values.
+    apiOrigin: originOf(process.env.NEXT_PUBLIC_PAYLINE_API_URL) ?? (dev ? "http://localhost:8788" : null),
+    privy: Boolean(validPrivyAppId(process.env.NEXT_PUBLIC_PRIVY_APP_ID)),
+    reloadScriptHash: process.env.CSP_RELOAD_SCRIPT_HASH ?? "",
     nonce,
     dev,
   });
