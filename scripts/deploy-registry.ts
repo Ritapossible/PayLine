@@ -45,13 +45,17 @@ function bandBps(name: string, fallback: number): number {
   return value;
 }
 const GUARD_LIMITS = {
-  /** The CBN reference rate may differ from the market by 2% either way (GUARD_MAX_REFERENCE_DRIFT_BPS). */
-  maxReferenceDriftBps: bandBps("GUARD_MAX_REFERENCE_DRIFT_BPS", 200),
   /**
-   * A quote's executed rate (the anchor's 1% spread included) may differ from the market by 3% either way
+   * The CBN reference rate may differ from the market by 5% either way (GUARD_MAX_REFERENCE_DRIFT_BPS).
+   * The CBN's official rate and CoinGecko's market naira price are often more than 2% apart, so a
+   * tighter band would refuse ordinary days' payroll.
+   */
+  maxReferenceDriftBps: bandBps("GUARD_MAX_REFERENCE_DRIFT_BPS", 500),
+  /**
+   * A quote's executed rate (the anchor's 1% spread included) may differ from the market by 7% either way
    * (GUARD_MAX_EXECUTED_GAP_BPS). Keep it at least the reference drift plus the anchor's spread.
    */
-  maxExecutedGapBps: bandBps("GUARD_MAX_EXECUTED_GAP_BPS", 300),
+  maxExecutedGapBps: bandBps("GUARD_MAX_EXECUTED_GAP_BPS", 700),
   /** One hour: six missed naira prices. */
   ngnMaxAge: 3_600,
   /** Thirty minutes: six missed Reflector rounds. */

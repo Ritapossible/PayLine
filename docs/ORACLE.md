@@ -38,12 +38,12 @@ On every naira leg of `run_payroll`, and on every `record_payout`:
 | The naira price is fresh | 3,600 s (six missed ten-minute publishes) | `OracleStale` (#25) |
 | The USDC price is fresh | 1,800 s (six missed Reflector rounds) | `OracleStale` (#25) |
 | No price is dated more than 300 s after the ledger | 300 s of clock skew | `OracleFromFuture` (#28) |
-| The CBN reference rate is near the market | 500 bps either way on the 21 Dec deployment; 200 bps for new deployments | `ReferenceOffOracle` (#26) |
-| The executed rate, spread included, is near the market | 500 bps either way on the 21 Dec deployment; 300 bps for new deployments | `RateOffOracle` (#27) |
+| The CBN reference rate is near the market | 500 bps either way (the 21 Dec deployment and new ones) | `ReferenceOffOracle` (#26) |
+| The executed rate, spread included, is near the market | 500 bps either way on the 21 Dec deployment; 700 bps for new deployments | `RateOffOracle` (#27) |
 
 The oracle is read once per call, on the first naira leg; each leg's executed rate is then checked against it. Every naira receipt stores the oracle rate it was checked against (`oracle_rate`), next to the executed rate, the CBN rate and the gap. USDC-only legs never touch the oracle, so a stale feed pauses naira payouts but never USDC pay.
 
-The limits are set once in the constructor (`RateGuard`) and cannot be changed: the registry has no upgrade function and no setter. The constructor refuses a guard that reads the same feed and asset twice, a zero age, or a band over 2,000 bps (20%). `pnpm deploy:registry` uses 200 bps for the reference drift and 300 bps for the executed gap (the anchor's 1% spread plus the drift); `GUARD_MAX_REFERENCE_DRIFT_BPS` and `GUARD_MAX_EXECUTED_GAP_BPS` override them for a deployment. The registry deployed on 21 Dec 2026 still has 500 bps on both, until it is redeployed.
+The limits are set once in the constructor (`RateGuard`) and cannot be changed: the registry has no upgrade function and no setter. The constructor refuses a guard that reads the same feed and asset twice, a zero age, or a band over 2,000 bps (20%). `pnpm deploy:registry` uses 500 bps for the reference drift and 700 bps for the executed gap (the drift plus the anchor's 1% spread, with room to spare); `GUARD_MAX_REFERENCE_DRIFT_BPS` and `GUARD_MAX_EXECUTED_GAP_BPS` override them for a deployment. The drift is not tighter because the CBN's official rate and CoinGecko's market naira price are often more than 2% apart, and a tighter band would refuse ordinary payroll. The registry deployed on 21 Dec 2026 has 500 bps on both, until it is redeployed.
 
 A price dated a little after the ledger (up to 300 s, for clock differences) counts as fresh. One dated further ahead is refused (`OracleFromFuture`); before, a future timestamp counted as zero age, so a feed that wrote one would stay "fresh" long past its `max_age`. PayLine's own feed refuses future timestamps when they are published; Reflector is a third party, so the registry checks too.
 
@@ -64,9 +64,9 @@ The feed contract keeps the last 48 prices per asset, refuses a price of zero or
 
 ### What this does and does not prove
 
-- **It does** stop a quote that is more than the executed band (3% on new deployments, 5% on the 21 Dec one), or a CBN reference more than the drift band, from a market price from ever reaching a receipt, and it puts the market price on every receipt.
+- **It does** stop a quote that is more than the executed band (7% on new deployments, 5% on the 21 Dec one), or a CBN reference more than the drift band, from a market price from ever reaching a receipt, and it puts the market price on every receipt.
 - **The naira feed is published by Payline, so the guard checks PayLine against PayLine.** CoinGecko is independent of the CBN rate and of our quote engine, but the key that writes it is ours and runs in the anchor process, so a compromised anchor host could publish a matching bad price and a bad quote together, and payees could be shorted by up to the executed band on every leg. The two guards it still has: the USDC leg comes from Reflector, which we do not control, and every published price stays on chain for anyone to compare with CoinGecko's history. On mainnet the naira feed should be an independent oracle (Reflector's FX feed if it adds NGN, or a multi-publisher feed), which the registry can read without code changes. **An independent naira feed is required before mainnet**; until then, run the publisher with its own key on its own host, apart from the anchor.
-- **The bands are still wide.** 3% (executed) and 2% (reference) leave room for the sandbox's 1% spread and the CBN rate lagging the market by a day or more. A licensed partner would narrow them.
+- **The bands are still wide.** 7% (executed) and 5% (reference) leave room for the sandbox's 1% spread, the CBN's official rate sitting apart from the market price, and the CBN rate lagging the market by a day or more. A licensed partner with its own market feed would narrow them.
 
 ## Proof of reserves
 
