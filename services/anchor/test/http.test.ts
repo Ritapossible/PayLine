@@ -11,6 +11,7 @@ import { buildServer } from "../src/http/server.js";
 import { Sep10 } from "@payline/stellar";
 import { claimChallenge } from "../src/http/challenges.js";
 import { QuoteService } from "../src/quotes.js";
+import { RateLimiter } from "../src/http/limits.js";
 
 loadEnvFile(resolve(dirname(fileURLToPath(import.meta.url)), "../../.."));
 const url = process.env["TEST_DATABASE_URL"];
@@ -22,6 +23,8 @@ const signingKey = Keypair.random();
 const anchor = Keypair.random().publicKey();
 const alice = Keypair.random();
 const bob = Keypair.random();
+/** Signs in with SEP-10 like anyone can, but is not one of Payline's API clients. */
+const carol = Keypair.random();
 
 class FixedRail implements BankRail {
   readonly provider = "fixed";
@@ -57,6 +60,7 @@ const horizon = {
 describe.skipIf(!url)("anchor HTTP", () => {
   let db: Db;
   let app: FastifyInstance;
+  let serverOptions: Parameters<typeof buildServer>[0];
 
   beforeAll(async () => {
     db = createDb(url ?? "");
@@ -82,7 +86,7 @@ describe.skipIf(!url)("anchor HTTP", () => {
       issuer: `${BASE}/auth`,
       networkPassphrase: Networks.TESTNET,
     });
-    app = buildServer({
+    serverOptions = {
       db,
       quotes,
       sep10,
@@ -94,18 +98,21 @@ describe.skipIf(!url)("anchor HTTP", () => {
       baseUrl: BASE,
       spreadBps: 100,
       feeBps: 50,
-    });
+      // Alice and Bob stand for two Payline API deployments; Carol is any wallet.
+      apiClients: [alice.publicKey(), bob.publicKey()],
+    };
+    app = buildServer(serverOptions);
   });
   afterAll(async () => {
     await app.close();
     await db.end();
   });
   beforeEach(async () => {
-    await db.query("truncate payroll_legs, bank_account_access, bank_accounts, deposits, payouts, quotes, chain_ops, cursors, sep10_challenges restart identity cascade");
+    await db.query("truncate payroll_legs, bank_account_access, bank_accounts, deposits, payouts, quotes, chain_ops, cursors, sep10_challenges, name_check_counts restart identity cascade");
   });
 
-  async function signedChallenge(who: Keypair, signer: Keypair = who): Promise<string> {
-    const res = await app.inject({ method: "GET", url: `/auth?account=${who.publicKey()}` });
+  async function signedChallenge(who: Keypair, signer: Keypair = who, server: FastifyInstance = app): Promise<string> {
+    const res = await server.inject({ method: "GET", url: `/auth?account=${who.publicKey()}` });
     expect(res.statusCode).toBe(200);
     const { transaction, network_passphrase } = res.json<{ transaction: string; network_passphrase: string }>();
     expect(network_passphrase).toBe(Networks.TESTNET);
@@ -114,8 +121,8 @@ describe.skipIf(!url)("anchor HTTP", () => {
     return tx.toXDR();
   }
 
-  async function login(who: Keypair): Promise<string> {
-    const res = await app.inject({ method: "POST", url: "/auth", payload: { transaction: await signedChallenge(who) } });
+  async function login(who: Keypair, server: FastifyInstance = app): Promise<string> {
+    const res = await server.inject({ method: "POST", url: "/auth", payload: { transaction: await signedChallenge(who, who, server) } });
     expect(res.statusCode).toBe(200);
     return res.json<{ token: string }>().token;
   }
@@ -334,5 +341,80 @@ describe.skipIf(!url)("anchor HTTP", () => {
       payload: { run_id: "7", chunk: 0, legs: [{ payee_id: 3, quote_id: q.id }] },
     });
     expect(stolen.statusCode).toBe(404);
+  });
+
+  describe("Payline's private routes and the bank lookup limits", () => {
+    it("keeps /payouts, /bank-accounts, /payroll and the bank quote fields to the API's accounts", async () => {
+      const auth = { authorization: `Bearer ${await login(carol)}` };
+      const calls = [
+        { method: "POST" as const, url: "/bank-accounts", payload: { bank_code: "058", account_number: "0123456789" } },
+        { method: "GET" as const, url: `/bank-accounts/${"ab".repeat(32)}` },
+        { method: "POST" as const, url: "/payroll/quotes", payload: { sell_asset: USDC, sell_amount: "70", bank_ref: "ab".repeat(32) } },
+        { method: "POST" as const, url: "/payroll/legs", payload: { run_id: "1", chunk: 0, legs: [{ payee_id: 1, quote_id: "qt_x" }] } },
+        { method: "GET" as const, url: "/payroll/runs/1" },
+        { method: "POST" as const, url: "/payouts", payload: { quote_id: "qt_x", reference: "r1" } },
+        { method: "GET" as const, url: "/payouts/po_x" },
+        { method: "PUT" as const, url: "/payouts/po_x/payer", payload: { payer: carol.publicKey() } },
+        { method: "DELETE" as const, url: "/payouts/po_x/payer" },
+        { method: "POST" as const, url: "/sep38/quote", payload: quoteRequest },
+      ];
+      for (const call of calls) {
+        const res = await app.inject({ ...call, headers: auth });
+        expect(res.statusCode, `${call.method} ${call.url}`).toBe(403);
+        expect(res.json()).toMatchObject({ code: "forbidden" });
+      }
+      // A plain SEP-38 quote (no bank fields) is open to any wallet.
+      const plain: Record<string, string> = { ...quoteRequest };
+      delete plain["payline_bank_code"];
+      delete plain["payline_account_number"];
+      expect((await app.inject({ method: "POST", url: "/sep38/quote", headers: auth, payload: plain })).statusCode).toBe(201);
+    });
+
+    it("limits bank lookups per account and per IP, and API clients get more room", async () => {
+      const limited = buildServer({ ...serverOptions, limiter: new RateLimiter({ limits: { bank_api_client: 2, bank_ip: 4 } }) });
+      try {
+        const auth = { authorization: `Bearer ${await login(alice, limited)}` };
+        const register = () => limited.inject({ method: "POST", url: "/bank-accounts", headers: auth, payload: { bank_code: "058", account_number: "0123456789" } });
+        expect((await register()).statusCode).toBe(200);
+        expect((await register()).statusCode).toBe(200);
+        const third = await register();
+        expect(third.statusCode).toBe(429);
+        expect(third.json()).toMatchObject({ code: "rate_limited" });
+        expect(Number(third.headers["retry-after"])).toBeGreaterThan(0);
+        // Bob is another account, but the same IP has one lookup left this minute (Alice's refused one counted).
+        const bobAuth = { authorization: `Bearer ${await login(bob, limited)}` };
+        const bobRegister = () => limited.inject({ method: "POST", url: "/bank-accounts", headers: bobAuth, payload: { bank_code: "058", account_number: "0123456789" } });
+        expect((await bobRegister()).statusCode).toBe(200);
+        expect((await bobRegister()).statusCode).toBe(429);
+      } finally {
+        await limited.close();
+      }
+    });
+
+    it("limits every route per IP", async () => {
+      const limited = buildServer({ ...serverOptions, limiter: new RateLimiter({ limits: { general_ip: 2 } }) });
+      try {
+        expect((await limited.inject({ method: "GET", url: "/sep38/info" })).statusCode).toBe(200);
+        expect((await limited.inject({ method: "GET", url: "/sep38/info" })).statusCode).toBe(200);
+        expect((await limited.inject({ method: "GET", url: "/sep38/info" })).statusCode).toBe(429);
+        expect((await limited.inject({ method: "GET", url: "/health" })).statusCode).toBe(200); // never limited
+        expect((await limited.inject({ method: "GET", url: "/.well-known/stellar.toml" })).statusCode).toBe(200);
+      } finally {
+        await limited.close();
+      }
+    });
+
+    it("lets browser wallets call the SEP routes from any origin, and nothing else", async () => {
+      const preflight = await app.inject({ method: "OPTIONS", url: "/sep38/quote", headers: { origin: "https://wallet.example", "access-control-request-method": "POST" } });
+      expect(preflight.statusCode).toBe(204);
+      expect(preflight.headers).toMatchObject({ "access-control-allow-origin": "*", "access-control-allow-headers": "Authorization, Content-Type" });
+      expect((await app.inject({ method: "GET", url: "/sep38/info" })).headers["access-control-allow-origin"]).toBe("*");
+      expect((await app.inject({ method: "GET", url: "/auth?account=nope" })).headers["access-control-allow-origin"]).toBe("*");
+
+      const privatePreflight = await app.inject({ method: "OPTIONS", url: "/payouts", headers: { origin: "https://wallet.example" } });
+      expect(privatePreflight.statusCode).toBe(404);
+      expect(privatePreflight.headers["access-control-allow-origin"]).toBeUndefined();
+      expect((await app.inject({ method: "GET", url: "/payouts/po_x" })).headers["access-control-allow-origin"]).toBeUndefined();
+    });
   });
 });

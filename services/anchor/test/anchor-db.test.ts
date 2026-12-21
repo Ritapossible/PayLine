@@ -280,6 +280,29 @@ describe.skipIf(!url)("anchor with Postgres", () => {
     expect(await armPayout(db, a.payout.id, payer, now)).toMatchObject({ kind: "armed" }); // b no longer waits
   });
 
+  it("keeps one owner's arming from blocking another's, and refunds a transfer it cannot place", async () => {
+    const s = service();
+    const owned = async (owner: string, reference: string) => {
+      const quote = await s.createQuote({ amountKobo: parseNgn("50000"), bankCode: "058", accountNumber: "0123456789", account: owner });
+      return { payout: await s.createPayout({ quoteId: quote.id, reference, account: owner }), total: quote.totalUsdc };
+    };
+    const api = Keypair.random().publicKey();
+    const otherApi = Keypair.random().publicKey();
+    const a = await owned(api, "s7-a");
+    const b = await owned(otherApi, "s7-b");
+    expect(await armPayout(db, a.payout.id, payer, now)).toMatchObject({ kind: "armed" });
+    expect(await armPayout(db, b.payout.id, payer, now)).toMatchObject({ kind: "armed" }); // was payer_busy across owners
+    const second = await owned(api, "s7-c");
+    expect(await armPayout(db, second.payout.id, payer, now)).toEqual({ kind: "payer_busy" }); // still one per owner
+
+    // A plain transfer from the payer could be for either: it goes back, and neither is funded.
+    expect(await applyPayment(db, "c", payment(a.payout, a.total, { muxId: null }))).toMatchObject({ kind: "refund", payoutId: null, reason: expect.stringMatching(/more than one payout/) as unknown });
+    expect((await getPayout(db, a.payout.id))?.status).toBe("awaiting_funds");
+    // Naming the transaction settles it.
+    await nameTransaction(db, a.payout.id, payer, "5a".repeat(32));
+    expect(await applyPayment(db, "c", payment(a.payout, a.total, { muxId: null, txHash: "5a".repeat(32) }))).toEqual({ kind: "match", payoutId: a.payout.id });
+  });
+
   it("matches a plain transfer only through an armed payer, and refunds it when it cannot fund", async () => {
     const { payout, total } = await newPayout("x-plain");
     const plain = (overrides: Partial<IncomingPayment> = {}) => payment(payout, total, { muxId: null, ...overrides });

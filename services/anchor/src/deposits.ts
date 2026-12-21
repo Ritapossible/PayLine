@@ -96,9 +96,18 @@ async function locate(
   if (named.rows[0]) return { row: named.rows[0] as Record<string, unknown>, open: null };
   const { rows } = await tx.query(
     `${PAYOUT_SQL} where p.expected_payer = $1 and p.payer_set_at > $2::timestamptz - interval '${ARMED_LOOKBACK}'
-     order by (p.status = 'awaiting_funds' and p.expected_tx is null) desc, (p.status = 'awaiting_funds') desc, p.payer_set_at desc limit 1 for update of p`,
+     order by (p.status = 'awaiting_funds' and p.expected_tx is null) desc, (p.status = 'awaiting_funds') desc, p.payer_set_at desc limit 2 for update of p`,
     [payment.from, payment.receivedAt],
   );
+  // One wallet may be armed by two owners (each owner has its own one-at-a-time rule). A plain
+  // transfer cannot say which it is for, so it goes back rather than fund either.
+  const waiting = (r: unknown) => {
+    const p = r as { status?: unknown; expected_tx?: unknown } | undefined;
+    return p?.status === "awaiting_funds" && p.expected_tx === null;
+  };
+  if (waiting(rows[0]) && waiting(rows[1])) {
+    return { row: null, open: { kind: "refund", payoutId: null, reason: "more than one payout is waiting for a transfer from this wallet; name the transaction" } };
+  }
   return { row: rows[0] as Record<string, unknown> | undefined, open: null };
 }
 

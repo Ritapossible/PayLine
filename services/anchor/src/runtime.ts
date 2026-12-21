@@ -169,6 +169,8 @@ export async function createRuntime(config: AnchorConfig, log: (message: string)
       spreadBps: config.spreadBps,
       feeBps: registry.fee_bps,
       logger,
+      apiClients: config.apiClients,
+      trustProxy: config.trustProxy,
       sep: { customers, transactions: sepTransactions },
       ...(health === undefined ? {} : { health }),
     });

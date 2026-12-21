@@ -134,8 +134,8 @@ export function registerPayrollLegs(
         out.push(toLeg(inserted.rows[0] as Row));
         continue;
       }
-      const existing = await legOf(client, input.runId, leg.payeeId);
-      if (existing && existing.quoteId === leg.quoteId && existing.account === input.account && existing.chunk === input.chunk) {
+      const existing = await legOf(client, input.account, input.runId, leg.payeeId);
+      if (existing && existing.quoteId === leg.quoteId && existing.chunk === input.chunk) {
         out.push(existing);
         continue;
       }
@@ -146,8 +146,9 @@ export function registerPayrollLegs(
   });
 }
 
-async function legOf(q: Queryable, runId: bigint, payeeId: number): Promise<PayrollLegRow | null> {
-  const { rows } = await q.query("select * from payroll_legs where run_id = $1 and payee_id = $2", [runId.toString(), payeeId]);
+/** A leg is the registering account's own: another account's (run, payee) neither blocks nor reveals it. */
+async function legOf(q: Queryable, account: string, runId: bigint, payeeId: number): Promise<PayrollLegRow | null> {
+  const { rows } = await q.query("select * from payroll_legs where account = $1 and run_id = $2 and payee_id = $3", [account, runId.toString(), payeeId]);
   return rows[0] ? toLeg(rows[0] as Row) : null;
 }
 

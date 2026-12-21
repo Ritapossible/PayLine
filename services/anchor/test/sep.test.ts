@@ -11,6 +11,7 @@ import { createDb, migrate, type Db } from "../src/db/index.js";
 import { applyPayment } from "../src/deposits.js";
 import { claimChallenge } from "../src/http/challenges.js";
 import { buildServer } from "../src/http/server.js";
+import { RateLimiter } from "../src/http/limits.js";
 import { QuoteService } from "../src/quotes.js";
 import { CustomerService } from "../src/sep/customers.js";
 import { SepTransactions, sepStatus, type SepTransactionRow } from "../src/sep/transactions.js";
@@ -65,6 +66,7 @@ describe.skipIf(!url)("SEP-6, SEP-12, SEP-24 and SEP-31", () => {
   let app: FastifyInstance;
   let transactions: SepTransactions;
   let quoteService: QuoteService;
+  let serverOptions: Parameters<typeof buildServer>[0];
 
   beforeAll(async () => {
     db = createDb(url ?? "");
@@ -94,7 +96,7 @@ describe.skipIf(!url)("SEP-6, SEP-12, SEP-24 and SEP-31", () => {
       issuer: `${BASE}/auth`,
       networkPassphrase: Networks.TESTNET,
     });
-    app = buildServer({
+    serverOptions = {
       db,
       quotes,
       sep10,
@@ -107,7 +109,11 @@ describe.skipIf(!url)("SEP-6, SEP-12, SEP-24 and SEP-31", () => {
       spreadBps: 100,
       feeBps: 50,
       sep: { customers, transactions },
-    });
+      // These tests make many lookups from one address; the limits have tests of their own below.
+      limiter: new RateLimiter({ limits: { general_ip: 100_000, bank_ip: 100_000, bank_account: 100_000 } }),
+      dailyNameChecks: 100_000,
+    };
+    app = buildServer(serverOptions);
   });
   afterAll(async () => {
     await app.close();
@@ -115,7 +121,7 @@ describe.skipIf(!url)("SEP-6, SEP-12, SEP-24 and SEP-31", () => {
   });
   beforeEach(async () => {
     await db.query(
-      "truncate sep_transactions, sep38_quotes, sep12_customers, payroll_legs, bank_account_access, bank_accounts, deposits, payouts, quotes, sep10_challenges restart identity cascade",
+      "truncate sep_transactions, sep38_quotes, sep12_customers, payroll_legs, bank_account_access, bank_accounts, deposits, payouts, quotes, sep10_challenges, name_check_counts restart identity cascade",
     );
   });
 
@@ -534,6 +540,30 @@ describe.skipIf(!url)("SEP-6, SEP-12, SEP-24 and SEP-31", () => {
         payload: { amount: quote.sell_amount, asset_code: "USDC", quote_id: quote.id, sender_id: sender, receiver_id: theirs },
       });
       expect(res.json()).toEqual({ error: "customer_info_needed", type: "sep31-receiver" });
+    });
+  });
+
+  describe("bank lookup limits", () => {
+    it("caps the bank name checks one wallet can cause in a day, on every route that makes one", async () => {
+      const capped = buildServer({ ...serverOptions, limiter: new RateLimiter(), dailyNameChecks: 2 });
+      try {
+        const challenge = await capped.inject({ method: "GET", url: `/auth?account=${other.publicKey()}` });
+        const tx = TransactionBuilder.fromXDR(challenge.json<{ transaction: string }>().transaction, Networks.TESTNET);
+        tx.sign(other);
+        const token = (await capped.inject({ method: "POST", url: "/auth", payload: { transaction: tx.toXDR() } })).json<{ token: string }>().token;
+        const put = () => capped.inject({ method: "PUT", url: "/kyc/customer", headers: auth(token), payload: { type: "sep6-withdraw", ...receiverFields } });
+        expect((await put()).statusCode).toBe(202);
+        // Names alone never reach the bank, so they are not counted.
+        expect((await capped.inject({ method: "PUT", url: "/kyc/customer", headers: auth(token), payload: { type: "sep31-sender", first_name: "Tunde", last_name: "Bello" } })).statusCode).toBe(202);
+        expect((await put()).statusCode).toBe(202);
+        const third = await capped.inject({ method: "GET", url: "/sep6/withdraw?asset_code=USDC&amount=40", headers: auth(token) });
+        expect(third.statusCode).toBe(429);
+        expect(third.json()).toMatchObject({ code: "rate_limited", error: expect.stringMatching(/today's 2 bank account checks/) as unknown });
+        const { rows } = await db.query("select count from name_check_counts where account = $1", [other.publicKey()]);
+        expect(rows).toEqual([{ count: 3 }]);
+      } finally {
+        await capped.close();
+      }
     });
   });
 

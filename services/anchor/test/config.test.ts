@@ -12,6 +12,7 @@ const base = (): NodeJS.ProcessEnv => ({
   ANCHOR_SECRET: Keypair.random().secret(),
   SETTLER_SECRET: Keypair.random().secret(),
   SEP10_SIGNING_SECRET: Keypair.random().secret(),
+  ANCHOR_API_CLIENTS: Keypair.random().publicKey(),
 });
 
 describe("anchor config for a deployment", () => {
@@ -52,6 +53,30 @@ describe("anchor config for a deployment", () => {
     expect(() => readConfig({ ...base(), RECLAIM_ORG_SECRET: proof.RECLAIM_ORG_SECRET })).toThrow(/both/);
     expect(() => readConfig({ ...base(), ...proof, RECLAIM_ORG_SECRET: "token" })).toThrow(/org token/);
     expect(() => readConfig({ ...base(), ...proof, BANK_PROOF_CONTRACT_ID: "nope" })).toThrow(/contract address/);
+  });
+
+  it("lets only the listed API accounts use Payline's private routes, and needs at least one", () => {
+    const api = Keypair.random();
+    expect(readConfig({ ...base(), ANCHOR_API_CLIENTS: ` ${api.publicKey()} , ${api.publicKey()}` }).apiClients).toEqual([api.publicKey(), api.publicKey()]);
+    const none = base();
+    delete none["ANCHOR_API_CLIENTS"];
+    expect(() => readConfig(none)).toThrow(/ANCHOR_API_CLIENTS is not set/);
+    // One .env for local development: the API's own key is used.
+    expect(readConfig({ ...none, API_ANCHOR_CLIENT_SECRET: api.secret() }).apiClients).toEqual([api.publicKey()]);
+    expect(() => readConfig({ ...base(), ANCHOR_API_CLIENTS: "GNOTAKEY" })).toThrow(/not a G... public key/);
+  });
+
+  it("trusts forwarded addresses only as configured", () => {
+    expect(readConfig(base()).trustProxy).toBe(false);
+    expect(readConfig({ ...base(), ANCHOR_TRUST_PROXY: "1" }).trustProxy).toBe(1);
+    expect(readConfig({ ...base(), ANCHOR_TRUST_PROXY: "10.0.0.0/8, 192.168.1.1" }).trustProxy).toEqual(["10.0.0.0/8", "192.168.1.1"]);
+    expect(() => readConfig({ ...base(), ANCHOR_TRUST_PROXY: "0" })).toThrow(/hops/);
+    expect(() => readConfig({ ...base(), ANCHOR_TRUST_PROXY: "everyone" })).toThrow(/ANCHOR_TRUST_PROXY/);
+  });
+
+  it("keeps unused quotes 30 days by default", () => {
+    expect(readConfig(base()).retentionDays).toBe(30);
+    expect(readConfig({ ...base(), ANCHOR_RETENTION_DAYS: "0" }).retentionDays).toBe(0);
   });
 
   it("refuses anything but testnet", () => {

@@ -17,6 +17,12 @@ export interface AnchorConfig {
   readonly workerStaleMs: number;
   readonly sep10SigningKey: Keypair;
   readonly sep10JwtSecret: string;
+  /** SEP-10 accounts of Payline's API (ANCHOR_API_CLIENTS): the only callers of the private routes. */
+  readonly apiClients: readonly string[];
+  /** ANCHOR_TRUST_PROXY: how far to believe X-Forwarded-For for rate limits. */
+  readonly trustProxy: boolean | number | readonly string[];
+  /** Days unused quotes, SEP-38 quotes and SEP transactions that never got a payout are kept (0: forever). */
+  readonly retentionDays: number;
   readonly port: number;
   /** Public base URL; its host is the SEP-10 home domain. */
   readonly baseUrl: string;
@@ -73,6 +79,42 @@ function secretKey(env: NodeJS.ProcessEnv, name: string): Keypair {
   return Keypair.fromSecret(value);
 }
 
+/**
+ * ANCHOR_TRUST_PROXY, as the API's API_TRUST_PROXY: false; a number of proxy
+ * hops (1 behind one platform proxy such as Railway's, so a forged
+ * X-Forwarded-For changes nothing); a list of proxy addresses or CIDR ranges;
+ * or true, which believes the leftmost forwarded address.
+ */
+export function parseTrustProxy(raw: string): boolean | number | readonly string[] {
+  if (raw === "true") return true;
+  if (raw === "false") return false;
+  if (/^[0-9]+$/.test(raw)) {
+    const hops = Number(raw);
+    if (hops < 1 || hops > 10) throw new ConfigError("ANCHOR_TRUST_PROXY hops must be from 1 to 10 (use false for none)");
+    return hops;
+  }
+  const list = raw.split(",").map((a) => a.trim()).filter(Boolean);
+  if (!list.length || !list.every((a) => /^[0-9a-fA-F:.]+(\/[0-9]{1,3})?$/.test(a))) {
+    throw new ConfigError("ANCHOR_TRUST_PROXY must be false, a number of proxy hops, a comma-separated list of IP addresses or CIDR ranges, or true");
+  }
+  return list;
+}
+
+/**
+ * ANCHOR_API_CLIENTS: the G... keys the API signs in with. When unset and the
+ * API's own API_ANCHOR_CLIENT_SECRET is in the same environment (one .env for
+ * local development), its public key is used. Otherwise the anchor refuses to
+ * start: without it Payline's API could not use the anchor at all.
+ */
+function apiClients(env: NodeJS.ProcessEnv): string[] {
+  const listed = (env["ANCHOR_API_CLIENTS"] ?? "").split(",").map((k) => k.trim()).filter(Boolean);
+  for (const key of listed) if (!StrKey.isValidEd25519PublicKey(key)) throw new ConfigError(`ANCHOR_API_CLIENTS: ${key.slice(0, 8)}... is not a G... public key`);
+  if (listed.length) return listed;
+  const local = env["API_ANCHOR_CLIENT_SECRET"]?.trim();
+  if (local && StrKey.isValidEd25519SecretSeed(local)) return [Keypair.fromSecret(local).publicKey()];
+  throw new ConfigError("ANCHOR_API_CLIENTS is not set: list the public key (G...) of the API's API_ANCHOR_CLIENT_SECRET");
+}
+
 export function readConfig(env: NodeJS.ProcessEnv = process.env): AnchorConfig {
   if ((env["STELLAR_NETWORK"] ?? "testnet") !== "testnet") throw new ConfigError("Payline runs on Stellar testnet only");
   const contractId = required(env, "PAYLINE_CONTRACT_ID");
@@ -111,6 +153,9 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AnchorConfig {
     workerStaleMs: integer(env, "ANCHOR_WORKER_STALE_SECONDS", 600, 60, 86_400) * 1000,
     sep10SigningKey: secretKey(env, "SEP10_SIGNING_SECRET"),
     sep10JwtSecret,
+    apiClients: apiClients(env),
+    trustProxy: parseTrustProxy(env["ANCHOR_TRUST_PROXY"]?.trim() || "false"),
+    retentionDays: integer(env, "ANCHOR_RETENTION_DAYS", 30, 0, 3650),
     // PORT is what hosting platforms such as Railway set; ANCHOR_PORT wins when both are set.
     port: integer(env, env["ANCHOR_PORT"]?.trim() ? "ANCHOR_PORT" : "PORT", 8787, 1, 65_535),
     baseUrl,

@@ -197,6 +197,18 @@ describe.skipIf(!url)("payroll at the anchor", () => {
     expect(await legsOfRun(db, STRANGER, 42n)).toHaveLength(0);
   });
 
+  it("cannot be front-run: another account registering the same run and payee first blocks nothing", async () => {
+    const s = service();
+    // The stranger registers (run 42, payee 1) first, with a payroll quote of its own.
+    await s.registerBankAccount({ bankCode: "058", accountNumber: "0123456789", account: STRANGER });
+    const theirs = await s.createPayrollQuote({ sellUsdc: parseUsdc("70"), bankRef: ref, account: STRANGER });
+    await registerPayrollLegs(db, { runId: 42n, chunk: 0, account: STRANGER, legs: [{ payeeId: 1, quoteId: theirs.id }] });
+    const { leg } = await quotedLeg(); // the real leg still registers
+    expect(leg).toMatchObject({ account: API, runId: 42n, payeeId: 1, status: "awaiting_receipt" });
+    expect(await legsOfRun(db, API, 42n)).toHaveLength(1);
+    expect(await legsOfRun(db, STRANGER, 42n)).toHaveLength(1);
+  });
+
   function settler(chain: FakeChain, extra: { sandboxAssumePaidAfterMs?: number } = {}) {
     return new PayrollSettler({
       ...extra,

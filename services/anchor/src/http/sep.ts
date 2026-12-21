@@ -13,6 +13,7 @@ import { QuoteError, type QuoteService } from "../quotes.js";
 import { CustomerError, customerBody, isCustomerType, type CustomerService } from "../sep/customers.js";
 import { SepError, sepStatus, transactionBody, type SepProtocol, type SepTransactions, type SepView } from "../sep/transactions.js";
 import { FORM_CSP, confirmPage, formPage, messagePage, readyPage, statusPage } from "./form.js";
+import { RateLimited } from "./limits.js";
 import type { ReferenceRate } from "@payline/shared";
 
 export interface SepRouteOptions {
@@ -20,6 +21,8 @@ export interface SepRouteOptions {
   readonly transactions: SepTransactions;
   readonly quotes: QuoteService;
   readonly authed: (request: FastifyRequest) => Promise<string>;
+  /** Rate limits and the daily cap, before anything that asks the bank for an account name (limits.ts). */
+  readonly beforeBankCall?: (request: FastifyRequest, account: string) => Promise<void>;
   readonly referenceRate: () => Promise<ReferenceRate>;
   readonly usdcIssuer: string;
   readonly anchorAccount: string;
@@ -67,6 +70,7 @@ function field(source: unknown, name: string): string | undefined {
 }
 
 export function registerSepRoutes(app: FastifyInstance, o: SepRouteOptions): void {
+  const bankCall = (request: FastifyRequest, account: string) => o.beforeBankCall?.(request, account) ?? Promise.resolve();
   const usdcAsset = `stellar:USDC:${o.usdcIssuer}`;
   const ctx = () => ({ usdcAsset, anchorAccount: o.anchorAccount, baseUrl: o.baseUrl });
   const explorer = o.explorer ?? EXPLORER;
@@ -132,6 +136,7 @@ export function registerSepRoutes(app: FastifyInstance, o: SepRouteOptions): voi
         bank_account_number: field(b, "bank_account_number"),
       };
       const fields = Object.fromEntries(Object.entries(values).filter(([, v]) => v !== undefined)) as Record<string, string>;
+      if (fields["bank_number"] !== undefined || fields["bank_account_number"] !== undefined) await bankCall(request, account);
       const customer = await o.customers.put(account, { ...(id !== undefined ? { id } : {}), type, fields });
       return reply.status(202).send({ id: customer.id });
     }),
@@ -245,9 +250,11 @@ export function registerSepRoutes(app: FastifyInstance, o: SepRouteOptions): voi
         bank_account_number: field(q, "bank_account_number") ?? field(q, "dest"),
       };
       const inline = Object.fromEntries(Object.entries(sep9).filter(([, v]) => v !== undefined)) as Record<string, string>;
-      if (Object.keys(inline).length > 0) await o.customers.put(account, { type: "sep6-withdraw", fields: inline });
       // With an amount the quote is fixed now and the payment must match it; without one it is fixed on arrival.
       const amount = field(q, "amount");
+      // Both the bank fields and a firm quote ask the bank for the account name.
+      if (amount !== undefined || inline["bank_number"] !== undefined || inline["bank_account_number"] !== undefined) await bankCall(request, account);
+      if (Object.keys(inline).length > 0) await o.customers.put(account, { type: "sep6-withdraw", fields: inline });
       try {
         return await withdrawResponse(await o.transactions.withdraw(account, amount === undefined ? {} : { amountUsdc: parseUsdc(amount) }));
       } catch (error) {
@@ -268,6 +275,7 @@ export function registerSepRoutes(app: FastifyInstance, o: SepRouteOptions): voi
       if (quoteId === undefined) throw bad("quote_id is required: get a firm quote from SEP-38 (context sep6) first");
       const amount = field(q, "amount");
       if (amount === undefined) throw bad("amount is required");
+      await bankCall(request, account);
       try {
         return await withdrawResponse(await o.transactions.withdrawExchange(account, { quoteId, amountUsdc: parseUsdc(amount) }));
       } catch (error) {
@@ -371,8 +379,9 @@ export function registerSepRoutes(app: FastifyInstance, o: SepRouteOptions): voi
     const step = field(b, "step");
     const values = { bankCode: field(b, "bank_code") ?? "", accountNumber: (field(b, "account_number") ?? "").trim(), amount: (field(b, "amount") ?? "").replace(/,/g, "").trim() };
     const action = `${o.baseUrl}/sep24/form/${request.params.id}`;
+    let formAccount: string;
     try {
-      await o.transactions.formTransaction(request.params.id, token);
+      formAccount = (await o.transactions.formTransaction(request.params.id, token)).account;
     } catch (error) {
       if (error instanceof SepError) return html(reply, error.code === "transaction_not_found" ? 404 : 410, messagePage("This link can't be used", error.message));
       throw error;
@@ -389,6 +398,13 @@ export function registerSepRoutes(app: FastifyInstance, o: SepRouteOptions): voi
     }
     if (amountKobo < MIN_PAYOUT_KOBO || amountKobo > MAX_PAYOUT_KOBO) {
       return retry(`The amount must be between ₦${formatUnits(MIN_PAYOUT_KOBO, NGN_DECIMALS)} and ₦${formatUnits(MAX_PAYOUT_KOBO, NGN_DECIMALS)}.`);
+    }
+    try {
+      // Both steps ask the bank for the account name; the form counts against its wallet's limits.
+      await bankCall(request, formAccount);
+    } catch (error) {
+      if (error instanceof RateLimited) return html(reply, 429, formPage({ action, token, banks, values, error: "Too many account checks. Wait a minute, then try again." }));
+      throw error;
     }
     try {
       if (step === "confirm") {
@@ -468,6 +484,7 @@ export function registerSepRoutes(app: FastifyInstance, o: SepRouteOptions): voi
       if (amount === undefined) throw bad("amount is required");
       if (quoteId === undefined) throw bad("quote_id is required: quotes_required is true (SEP-38, context sep31)");
       if (senderId === undefined || receiverId === undefined) throw new SepHttpError(400, { error: "customer_info_needed", type: senderId === undefined ? "sep31-sender" : "sep31-receiver" });
+      await bankCall(request, account);
       try {
         const view = await o.transactions.receive(account, { quoteId, amountUsdc: parseUsdc(amount), senderId, receiverId });
         return reply.status(201).send({
