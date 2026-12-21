@@ -254,10 +254,21 @@ The MCP server holds no key and no database.
 | `LIVE_DEMO_ACCOUNT_NUMBER` | for the live demo | no | That sandbox account's 10-digit number; shown to visitors masked |
 | `LIVE_DEMO_MIN_NGN`, `LIVE_DEMO_MAX_NGN` | no | no | Naira a visitor may pick; default `1000` and `2000`, at most `50000` |
 | `LIVE_DEMO_MAX_USDC` | no | no | The most the demo wallet signs for one payout; default `5` |
+| `LIVE_DEMO_DAILY_CAP` | no | no | Live payouts a day for each running instance; default `50` |
+| `LIVE_DEMO_TOKEN_SECRET` | no | **yes** | 32+ characters that sign the live demo's ten-minute send token. Empty: a key derived one-way from `LIVE_DEMO_PAYER_SECRET` is used |
 | `LIVE_DEMO_DISABLED` | no | no | `1` switches the live step off without removing the key |
 
 The two `NEXT_PUBLIC_` variables are read when the site is built, so redeploy
-after changing them. The `LIVE_DEMO_*` variables and `PAYLINE_API_URL` are read
+after changing them. A production build without `NEXT_PUBLIC_PAYLINE_API_URL`
+turns live sign-in off and offers the sample dashboard only, rather than point
+visitors' browsers at `localhost`.
+
+The site sends a Content-Security-Policy built from the same two variables:
+`connect-src` allows only this site and the API's origin, and Privy's hosts are
+allowed only when `NEXT_PUBLIC_PRIVY_APP_ID` is set. Sign-in and the dashboard
+get a per-request nonce from `apps/web/src/middleware.ts` (they render per
+request); every other page gets a fixed policy from `next.config.ts`. If the
+dashboard can't reach the API after a domain change, rebuild with the new URL. The `LIVE_DEMO_*` variables and `PAYLINE_API_URL` are read
 on every request.
 
 ## Treasury funding over CCTP (testnet)
@@ -362,9 +373,22 @@ To turn it on:
    `PAYLINE_API_URL` if it differs from `NEXT_PUBLIC_PAYLINE_API_URL`. Redeploy.
 4. Add a rate rule at the edge for `POST /api/demo/live/payouts` (Vercel:
    Firewall → Rules → Rate limit, for example 5 requests per 10 minutes per IP).
-   The route also limits itself to 3 tries per visitor every 10 minutes and 30
-   an hour, but it counts in memory, so each running instance counts on its own.
+   This is the limit that holds across instances. The route also limits itself
+   to 3 tries per visitor every 10 minutes, 30 an hour and
+   `LIVE_DEMO_DAILY_CAP` a day, but it counts in memory, so each running
+   instance counts on its own. For one count shared by every instance, put
+   the counters in Vercel KV (Upstash Redis) instead; the demo wallet's
+   balance is the hard ceiling either way, so fund it with only what the demo
+   may spend.
 5. Open `/demo`, send ₦1,500 and check that every step turns green.
+
+How the send route tells a visitor from a script: it answers only a request
+whose `Origin` is this site (a browser always sends one on a POST; `curl`
+sends none), carrying the ten-minute token that `GET /api/demo/live` issues.
+Both can be copied by a determined script, so they raise the bar rather than
+close the door: the edge rate rule and the wallet balance are what bound the
+spend. Visitors are counted by Vercel's `x-real-ip` (or the right-most
+`x-forwarded-for` hop elsewhere), never by the client-supplied first hop.
 
 Limits to know:
 

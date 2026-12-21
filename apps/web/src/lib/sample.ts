@@ -3,7 +3,7 @@
 // touches the network, and none of these accounts or hashes exist on-chain.
 
 import { bps, fromUnits, toUnits, USDC_DECIMALS } from "./money";
-import type { BankAccountInput, DataSource, PayrollLineInput } from "./source";
+import type { BankAccountInput, DataSource, PayoutPage, PayrollLineInput } from "./source";
 import type {
   ApiKey,
   Bank,
@@ -453,6 +453,17 @@ function payslipOf(run: PayrollRun, leg: PayrollLeg, index: number): Payslip {
   } as Payslip;
 }
 
+/** An API-shaped refusal (code and status, like PaylineError) without pulling the SDK into /demo. */
+class SampleRefusal extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 const NO_PASSKEY = "Sample mode has no passkey wallet. Sign in with email or Google to make one.";
 
 export class SampleSource implements DataSource {
@@ -566,8 +577,8 @@ export class SampleSource implements DataSource {
     return found;
   }
 
-  async payouts(): Promise<Payout[]> {
-    return [...db().payouts];
+  async payouts(): Promise<PayoutPage> {
+    return { data: [...db().payouts], next_cursor: null };
   }
 
   async receipt(payoutId: string): Promise<Receipt> {
@@ -625,6 +636,21 @@ export class SampleSource implements DataSource {
     return preparedTx(s, "set_destination", payee.owner, { payee_id: payeeId });
   }
 
+  /**
+   * The sample employer (the treasury account) asking to change a payee's
+   * destination. The live API refuses this before building anything, with
+   * this same answer, because the sample employer is not the payee's owner.
+   */
+  async employerSetDestination(payeeId: number): Promise<PreparedTransaction> {
+    await wait(300);
+    const payee = db().payees.find((p) => p.id === payeeId);
+    if (!payee) throw new SampleRefusal(404, "not_found", "no such payee");
+    if (payee.owner !== TREASURY) {
+      throw new SampleRefusal(403, "forbidden", "only the payee's owner can choose where their pay goes; sign in with the owner's Stellar account");
+    }
+    throw new Error("The sample treasury owns this payee, so changing it isn't a redirect.");
+  }
+
   async payrollRuns(): Promise<PayrollRun[]> {
     return [...db().runs];
   }
@@ -664,6 +690,12 @@ export class SampleSource implements DataSource {
       run.legs = run.legs.map((l, i) => ({ ...l, status: "paid", quote_expires_at: null, bank_reference: l.naira_bps > 0 ? `NIP${hash(`${run.id}${i}`).slice(0, 18).toUpperCase()}` : null }));
       s.balance -= usdcUnits(run.totals.total_usdc);
     }
+    return tx;
+  }
+
+  async transaction(id: string): Promise<PreparedTransaction> {
+    const tx = db().txs.get(id);
+    if (!tx) throw new Error("No such transaction.");
     return tx;
   }
 

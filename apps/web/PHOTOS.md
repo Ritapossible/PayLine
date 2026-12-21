@@ -18,4 +18,5 @@ Pick photos without brand logos. To swap one, change `PHOTOS` in
 
 To serve a photo from the site itself, put it in `public/photos/` as
 `team.jpg`, `phone.jpg`, `payroll.jpg`, `market.jpg` or `developer.jpg`. The page
-uses the local file when it is there and falls back to Unsplash otherwise.
+uses the local file when it was there at build time (redeploy after adding one) and
+Unsplash otherwise.

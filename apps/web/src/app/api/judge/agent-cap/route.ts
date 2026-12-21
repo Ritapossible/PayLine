@@ -1,6 +1,6 @@
 import { checkAgentCap, type AgentCapResult } from "@/lib/judge/agent-cap";
 import { apiUrl } from "@/lib/live-demo/config";
-import { sameOrigin, visitorKey } from "@/lib/live-demo/http";
+import { fromThisSite, visitorKey } from "@/lib/live-demo/http";
 import { FixedWindowLimiter } from "@/lib/live-demo/rate-limit";
 
 export const runtime = "nodejs";
@@ -16,7 +16,7 @@ let last: { at: number; result: AgentCapResult } | null = null;
  */
 export async function POST(request: Request): Promise<Response> {
   const headers = { "Cache-Control": "no-store" };
-  if (!sameOrigin(request)) return Response.json({ error: { code: "forbidden", message: "Run this check from the PayLine site." } }, { status: 403, headers });
+  if (!fromThisSite(request)) return Response.json({ error: { code: "forbidden", message: "Run this check from the PayLine site." } }, { status: 403, headers });
   const api = apiUrl(process.env);
   if (!api) return Response.json({ error: { code: "api_not_hosted", message: "This check runs against the hosted PayLine API, which isn't connected yet." } }, { status: 503, headers });
   const limit = perVisitor.take(visitorKey(request));

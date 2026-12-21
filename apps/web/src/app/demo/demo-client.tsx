@@ -6,11 +6,12 @@ import { useEffect, useState } from "react";
 import { ArrowUpRight, Bot, Check, CheckCircle2, FileCheck2, LayoutDashboard, Play, RotateCcw, UserRound } from "lucide-react";
 import { MarketingNav } from "@/components/marketing/nav";
 import { Section, SectionIntro, SiteFooter } from "@/components/marketing/blocks";
-import { Countdown, RateLines } from "@/components/app/common";
+import { Countdown } from "@/components/app/countdown";
+import { RateLines } from "@/components/app/rate-lines";
 import { Badge, Button, ButtonLink, Card, CopyButton, Eyebrow, Field, Input, Notice, Select, cx } from "@/components/ui";
 import { ngn, parseNgnInput } from "@/lib/money";
 import { DEMO_LIMITS, demoBanks, demoQuote, demoResolve } from "@/lib/sample";
-import { useSession } from "@/lib/session";
+import { startSampleSession } from "@/lib/stored-session";
 import { SETTLEMENT_LABEL } from "@/lib/types";
 import { LiveDemo } from "./live-demo";
 
@@ -323,7 +324,6 @@ function AgentDemo() {
 
 export function DemoClient() {
   const router = useRouter();
-  const { startSample } = useSession();
 
   return (
     <>
@@ -346,7 +346,7 @@ export function DemoClient() {
               <button
                 type="button"
                 onClick={() => {
-                  startSample();
+                  startSampleSession();
                   router.push("/app");
                 }}
                 className="inline-flex h-11 items-center gap-2 rounded-full border border-line-strong bg-card px-5 text-[0.95rem] font-medium"
@@ -400,7 +400,7 @@ export function DemoClient() {
               size="lg"
               arrow
               onClick={() => {
-                startSample();
+                startSampleSession();
                 router.push("/app");
               }}
             >

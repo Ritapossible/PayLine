@@ -22,9 +22,13 @@ export function usePasskeyWallets(): boolean | null {
       setAvailable(false);
       return;
     }
+    // Cache an answer, never a failure: a blip in one visit is asked again on the next mount.
     methods ??= publicApi.methods().then(
       (m) => m.passkey_wallet === true,
-      () => false,
+      () => {
+        methods = null;
+        return false;
+      },
     );
     let cancelled = false;
     void methods.then((ok) => !cancelled && setAvailable(ok));

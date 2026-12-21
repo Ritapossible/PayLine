@@ -1,5 +1,6 @@
 import { Payline, PaylineError } from "@payline/sdk";
 import { bearerFetch } from "./auth-fetch";
+import { signingKeyFromToml } from "./toml";
 import type {
   ApiKey,
   Bank,
@@ -43,6 +44,11 @@ export interface PasskeyWalletInput {
 /** A signed transaction (Freighter), or signed authorization entries (a passkey wallet). */
 export type SignedTransaction = { envelope: string } | { auth: string[] };
 
+export interface PayoutPage {
+  data: Payout[];
+  next_cursor: string | null;
+}
+
 export interface PayrollLineInput {
   payee_id: number;
   gross_usdc: string;
@@ -66,7 +72,8 @@ export interface DataSource {
   createQuote(input: BankAccountInput & { amount_ngn: string }): Promise<Quote>;
   createPayout(input: { quote_id: string; reference: string }): Promise<Payout>;
   payout(id: string): Promise<Payout>;
-  payouts(): Promise<Payout[]>;
+  /** One page of payouts, newest first; pass `next_cursor` back as `cursor` for the next page. */
+  payouts(page?: { cursor?: string; limit?: number }): Promise<PayoutPage>;
   receipt(payoutId: string): Promise<Receipt>;
   payees(): Promise<Payee[]>;
   invitePayee(input: { owner: string; kind: "human" | "agent"; agent?: string }): Promise<PreparedTransaction>;
@@ -77,6 +84,8 @@ export interface DataSource {
   previewPayroll(lines: PayrollLineInput[]): Promise<PayrollRun>;
   payrollRun(id: string): Promise<PayrollRun>;
   submitTransaction(id: string, signed: SignedTransaction): Promise<PreparedTransaction>;
+  /** A prepared transaction as it stands now: used to follow one Stellar hasn't confirmed yet. */
+  transaction(id: string): Promise<PreparedTransaction>;
   /** A one-time challenge the new passkey signs, proving it works before a wallet is made for it. */
   passkeyChallenge(): Promise<string>;
   /** Makes the signed-in person's passkey wallet on testnet and links it to their account. */
@@ -95,7 +104,19 @@ export interface DataSource {
   webhookDeliveries(id: string): Promise<WebhookDelivery[]>;
 }
 
-export const API_URL = (process.env["NEXT_PUBLIC_PAYLINE_API_URL"] ?? "http://localhost:8788").replace(/\/+$/, "");
+const RAW_API_URL = process.env["NEXT_PUBLIC_PAYLINE_API_URL"]?.trim() ?? "";
+
+/** True in development builds, where the local API (`pnpm api`) is the default. */
+export const DEV_BUILD = process.env.NODE_ENV !== "production";
+
+/**
+ * Whether this build knows where the live API is. A production build with no
+ * NEXT_PUBLIC_PAYLINE_API_URL has no back end to talk to: it offers sample
+ * data only, instead of pointing visitors' browsers at localhost.
+ */
+export const API_CONFIGURED = RAW_API_URL !== "" || DEV_BUILD;
+
+export const API_URL = (RAW_API_URL || "http://localhost:8788").replace(/\/+$/, "");
 
 interface Answer<T> {
   data?: T;
@@ -142,7 +163,10 @@ export class LiveSource implements DataSource {
   createQuote = (input: BankAccountInput & { amount_ngn: string }) => this.client.quotes.create(input);
   createPayout = (input: { quote_id: string; reference: string }) => this.client.payouts.create(input);
   payout = (id: string) => this.client.payouts.get(id);
-  payouts = async () => (await this.client.payouts.list({ limit: 50 })).data;
+  payouts = async (page: { cursor?: string; limit?: number } = {}): Promise<PayoutPage> => {
+    const answer = await this.client.payouts.list({ limit: page.limit ?? 50, ...(page.cursor ? { cursor: page.cursor } : {}) });
+    return { data: answer.data, next_cursor: answer.next_cursor ?? null };
+  };
   receipt = (payoutId: string) => this.client.receipts.get(payoutId);
   payees = async () => (await unwrap(this.raw.GET("/v1/payees"))).data;
   invitePayee = (input: { owner: string; kind: "human" | "agent"; agent?: string }) => unwrap(this.raw.POST("/v1/payees", { body: input }));
@@ -156,6 +180,7 @@ export class LiveSource implements DataSource {
   payrollRun = (id: string) => unwrap(this.raw.GET("/v1/payroll-runs/{id}", { params: { path: { id } } }));
   submitTransaction = (id: string, signed: SignedTransaction) =>
     unwrap(this.raw.POST("/v1/transactions/{id}/submit", { params: { path: { id } }, body: signed }));
+  transaction = (id: string) => unwrap(this.raw.GET("/v1/transactions/{id}", { params: { path: { id } } }));
   passkeyChallenge = async () => (await unwrap(this.raw.POST("/v1/passkey-wallet/challenge"))).challenge;
   createPasskeyWallet = (input: PasskeyWalletInput) => unwrap(this.raw.POST("/v1/passkey-wallet", { body: input }));
   passkeyWallet = () => unwrap(this.raw.GET("/v1/passkey-wallet"));
@@ -185,6 +210,14 @@ export const publicApi = {
     if (!res.ok) throw await asError(res);
     return (await res.json()) as { transaction: string; network_passphrase: string };
   },
+  /** The key that signs the API's SEP-10 challenges, from its stellar.toml. */
+  async stellarSigningKey(): Promise<string> {
+    const res = await fetch(`${API_URL}/.well-known/stellar.toml`);
+    if (!res.ok) throw new PaylineError(res.status, "internal", `The API's stellar.toml answered HTTP ${res.status}`);
+    const key = signingKeyFromToml(await res.text());
+    if (!key) throw new PaylineError(res.status, "internal", "The API's stellar.toml has no SIGNING_KEY, so sign-in can't be checked.");
+    return key;
+  },
   async stellarToken(transaction: string): Promise<string> {
     const res = await fetch(`${API_URL}/v1/auth/stellar`, {
       method: "POST",
@@ -193,6 +226,22 @@ export const publicApi = {
     });
     if (!res.ok) throw await asError(res);
     return ((await res.json()) as { token: string }).token;
+  },
+  /**
+   * The public receipt of any payout, by its unguessable id: no sign-in.
+   * Older APIs only have the x402 route, so a 404 falls back to it; the
+   * answer says which route gave it.
+   */
+  async receipt(payoutId: string): Promise<{ receipt: Receipt; via: "public" | "x402" }> {
+    const res = await fetch(`${API_URL}/v1/public/receipts/${encodeURIComponent(payoutId)}`);
+    if (res.ok) return { receipt: (await res.json()) as Receipt, via: "public" };
+    const first = await asError(res);
+    if (res.status !== 404) throw first;
+    try {
+      return { receipt: await publicApi.agentReceipt(payoutId), via: "x402" };
+    } catch {
+      throw first;
+    }
   },
   async agentReceipt(payoutId: string): Promise<Receipt> {
     const res = await fetch(`${API_URL}/v1/x402/payouts/${encodeURIComponent(payoutId)}/receipt`);
@@ -212,8 +261,32 @@ async function asError(res: Response): Promise<PaylineError> {
 
 export function errorMessage(error: unknown): string {
   if (error instanceof PaylineError) {
-    if (error.code === "network_error") return `Can't reach the PayLine API at ${API_URL}.`;
+    if (error.code === "network_error") return DEV_BUILD ? `Can't reach the PayLine API at ${API_URL}.` : "Can't reach PayLine's servers right now. Check your connection and try again.";
     return error.message;
   }
   return error instanceof Error ? error.message : String(error);
+}
+
+/** The API refused because this account isn't allowed (for example, not the registry's employer). */
+export function isForbidden(error: unknown): boolean {
+  if (error instanceof PaylineError) return error.code === "forbidden" || error.status === 403;
+  // Sample mode's refusals carry the same code without the SDK's class.
+  return error instanceof Error && (error as { code?: unknown }).code === "forbidden";
+}
+
+/** The session is no longer valid: an expired or revoked token. */
+export function isUnauthorized(error: unknown): boolean {
+  return error instanceof PaylineError && (error.status === 401 || error.code === "unauthorized" || error.code === "invalid_key");
+}
+
+/** Every payout, page by page, up to `max` (the API serves at most 100 a page). */
+export async function allPayouts(source: DataSource, max = 5_000): Promise<{ data: Payout[]; complete: boolean }> {
+  const data: Payout[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await source.payouts({ limit: 100, ...(cursor ? { cursor } : {}) });
+    data.push(...page.data);
+    cursor = page.next_cursor ?? undefined;
+  } while (cursor && data.length < max);
+  return { data, complete: !cursor };
 }

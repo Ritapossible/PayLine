@@ -4,10 +4,10 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { AlertTriangle, ArrowUpRight, Bot, CheckCircle2, Printer, ShieldCheck } from "lucide-react";
 import { LogoMark } from "@/components/logo";
-import { RateLines } from "@/components/app/common";
+import { RateLines } from "@/components/app/rate-lines";
 import { Badge, Button, ButtonLink, Card, Mono, Row, StatusBadge } from "@/components/ui";
 import { SampleSource } from "@/lib/sample";
-import { errorMessage, publicApi } from "@/lib/source";
+import { API_CONFIGURED, errorMessage, publicApi } from "@/lib/source";
 import { ngn, shortAddress } from "@/lib/money";
 import type { Receipt } from "@/lib/types";
 
@@ -25,11 +25,22 @@ function Explorer({ hash, sample }: { hash: string | null; sample: boolean }) {
 export function ReceiptView({ id }: { id: string }) {
   const sample = id === "sample";
   const [receipt, setReceipt] = useState<Receipt | null>(null);
+  const [agent, setAgent] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const load = sample ? new SampleSource().sampleReceipt() : publicApi.agentReceipt(id);
-    load.then(setReceipt, (e: unknown) => setError(errorMessage(e)));
+    if (!sample && !API_CONFIGURED) {
+      setError("The live back end isn't up yet, so live receipts can't be shown.");
+      return;
+    }
+    const load = sample ? new SampleSource().sampleReceipt().then((r) => ({ receipt: r, via: "x402" as const })) : publicApi.receipt(id);
+    load.then(
+      ({ receipt: r, via }) => {
+        setReceipt(r);
+        setAgent(via === "x402");
+      },
+      (e: unknown) => setError(errorMessage(e)),
+    );
   }, [id, sample]);
 
   return (
@@ -50,7 +61,7 @@ export function ReceiptView({ id }: { id: string }) {
             <AlertTriangle className="mx-auto size-8 text-warn" aria-hidden />
             <p className="mt-4 font-semibold">This receipt isn&apos;t available</p>
             <p className="mt-1 text-sm text-muted">{error}</p>
-            <p className="mt-1 text-sm text-muted">Public receipts exist for agent payouts made over x402.</p>
+            <p className="mt-1 text-sm text-muted">A payout&apos;s public receipt appears once its receipt is written on-chain. Check the link, or ask whoever sent it.</p>
             <ButtonLink href="/receipt/sample" variant="secondary" className="mt-6">
               See a sample receipt
             </ButtonLink>
@@ -74,9 +85,11 @@ export function ReceiptView({ id }: { id: string }) {
                     {receipt.status === "paid" ? <CheckCircle2 className="size-3.5 text-ok" aria-hidden /> : null}
                     {receipt.status.replace(/_/g, " ")}
                   </span>
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-xs">
-                    <Bot className="size-3.5" aria-hidden /> Paid by an agent over x402
-                  </span>
+                  {agent && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-xs">
+                      <Bot className="size-3.5" aria-hidden /> Paid by an agent over x402
+                    </span>
+                  )}
                 </div>
               </div>
             </div>

@@ -9,6 +9,8 @@ import type { Payout } from "@/lib/types";
 
 const STORAGE_KEY = "payline-live-demo-v1";
 const POLL_MS = 4_000;
+/** Stop following a payout after this long; a bank payout that takes longer needs a person, not a spinner. */
+const FOLLOW_MAX_MS = 15 * 60_000;
 const EXPLORER = "https://stellar.expert/explorer/testnet";
 
 interface LiveStatus {
@@ -19,6 +21,17 @@ interface LiveStatus {
   limits?: { min_amount_ngn: number; max_amount_ngn: number; max_usdc: string };
   bank?: { bank_code: string; account_masked: string };
   payer?: string;
+  /** Short-lived; the send route asks for it. */
+  token?: string | null;
+}
+
+async function readStatus(): Promise<LiveStatus> {
+  try {
+    const body = await readJson<LiveStatus>(await fetch("/api/demo/live", { cache: "no-store" }));
+    return body.enabled === undefined ? { enabled: false, reason: "unreachable", message: null, settlement: "" } : body;
+  } catch {
+    return { enabled: false, reason: "unreachable", message: null, settlement: "" };
+  }
 }
 
 type ApiFailure = { error?: { code?: string; message?: string } };
@@ -74,18 +87,16 @@ export function LiveDemo() {
   const [paymentTx, setPaymentTx] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [stalled, setStalled] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     let live = true;
-    fetch("/api/demo/live", { cache: "no-store" })
-      .then((res) => readJson<LiveStatus>(res))
-      .then((body) => {
-        if (!live) return;
-        setStatus(body.enabled === undefined ? { enabled: false, reason: "unreachable", message: null, settlement: "" } : body);
-        if (body.limits) setAmount(String(Math.min(Math.max(1500, body.limits.min_amount_ngn), body.limits.max_amount_ngn)));
-      })
-      .catch(() => live && setStatus({ enabled: false, reason: "unreachable", message: null, settlement: "" }));
+    void readStatus().then((body) => {
+      if (!live) return;
+      setStatus(body);
+      if (body.limits) setAmount(String(Math.min(Math.max(1500, body.limits.min_amount_ngn), body.limits.max_amount_ngn)));
+    });
     return () => {
       live = false;
     };
@@ -93,6 +104,8 @@ export function LiveDemo() {
 
   const follow = useCallback((id: string) => {
     if (timer.current) clearTimeout(timer.current);
+    setStalled(false);
+    const until = Date.now() + FOLLOW_MAX_MS;
     const tick = async () => {
       try {
         const res = await fetch(`/api/demo/live/payouts/${encodeURIComponent(id)}`, { cache: "no-store" });
@@ -108,6 +121,10 @@ export function LiveDemo() {
         }
       } catch {
         // A missed poll is fine; try again on the next tick.
+      }
+      if (Date.now() >= until) {
+        setStalled(true);
+        return;
       }
       timer.current = setTimeout(() => void tick(), POLL_MS);
     };
@@ -141,8 +158,21 @@ export function LiveDemo() {
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch("/api/demo/live/payouts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ amount_ngn: whole }) });
-      const body = await readJson<{ payout?: Payout; payment_tx?: string | null }>(res);
+      const post = (token: string | null | undefined) =>
+        fetch("/api/demo/live/payouts", {
+          method: "POST",
+          headers: { "content-type": "application/json", ...(token ? { "x-live-demo-token": token } : {}) },
+          body: JSON.stringify({ amount_ngn: whole }),
+        });
+      let res = await post(status.token);
+      let body = await readJson<{ payout?: Payout; payment_tx?: string | null }>(res);
+      if (res.status === 403 && body.error?.code === "token_expired") {
+        // The page sat open past the token's ten minutes: get a fresh one and try once more.
+        const fresh = await readStatus();
+        setStatus(fresh);
+        res = await post(fresh.token);
+        body = await readJson<{ payout?: Payout; payment_tx?: string | null }>(res);
+      }
       if (res.status !== 201 || !body.payout) {
         setError(body.error?.message ?? "The live payout couldn't start.");
       } else {
@@ -159,6 +189,7 @@ export function LiveDemo() {
 
   function reset() {
     if (timer.current) clearTimeout(timer.current);
+    setStalled(false);
     window.localStorage.removeItem(STORAGE_KEY);
     setPayout(null);
     setPaymentTx(null);
@@ -231,6 +262,14 @@ export function LiveDemo() {
           {problem && (
             <div className="mt-5">
               <Notice tone="warn">{problem}</Notice>
+            </div>
+          )}
+          {stalled && !done && (
+            <div className="mt-5 flex flex-wrap items-center gap-3">
+              <Notice tone="info">Stopped checking after 15 minutes. The payout may still finish: check again, or follow its receipt on stellar.expert.</Notice>
+              <Button variant="secondary" size="sm" onClick={() => follow(payout.id)}>
+                Check again
+              </Button>
             </div>
           )}
           <div className="mt-6 flex flex-wrap items-center gap-3 border-t border-line pt-5 text-xs text-muted">

@@ -1,0 +1,283 @@
+"use client";
+
+import Link from "next/link";
+import { ArrowUpRight, Lock, Send, UserPlus, Wallet, WalletCards } from "lucide-react";
+import { ErrorPanel, formatDate, LoadingCard, RefreshNote, SectionTitle, SettlementLine, TxLink, useEmployer } from "@/components/app/common";
+import { ButtonLink, Card, CopyButton, EmptyState, Mono, PageHeader, StatusBadge, Table } from "@/components/ui";
+import { useData, useSession } from "@/lib/session";
+import { isForbidden } from "@/lib/source";
+import { fromUnits, ngn, shortAddress, toUnits, usdc } from "@/lib/money";
+import type { Me, Payee, Payout, PayrollRun, Treasury } from "@/lib/types";
+
+const PAGE = 100;
+
+export default function Overview() {
+  const data = useData(async (s) => {
+    const [me, page, payees] = await Promise.all([s.me(), s.payouts({ limit: PAGE }), s.payees()]);
+    return { me, payouts: page.data, morePayouts: page.next_cursor !== null, payees };
+  });
+  const employer = useEmployer();
+  // Payroll runs belong to the employer; the API refuses them to everyone else.
+  const runs = useData((s) => s.payrollRuns().catch((e: unknown) => (isForbidden(e) ? null : Promise.reject(e))));
+
+  if (data.error) return <ErrorPanel error={data.error} retry={data.reload} />;
+  if (employer.error) return <ErrorPanel error={employer.error} retry={employer.reload} />;
+  if (!data.data || !employer.data) return <LoadingCard rows={6} />;
+  const { treasury } = employer.data;
+  if (!treasury) return <PayeeOverview {...data.data} />;
+  return <EmployerOverview {...data.data} treasury={treasury} runs={runs.data ?? []} runsError={runs.error} refreshError={data.refreshError} />;
+}
+
+function paidTotals(payouts: Payout[]) {
+  const paid = payouts.filter((p) => p.status === "paid");
+  return { count: paid.length, ngn: fromUnits(paid.reduce((t, p) => t + toUnits(p.amount_ngn, 2), 0n), 2) };
+}
+
+function PaidCard({ payouts, more }: { payouts: Payout[]; more: boolean }) {
+  const paid = paidTotals(payouts);
+  return (
+    <Card className="p-4 sm:p-5">
+      <p className="text-xs font-medium uppercase tracking-[0.12em] text-muted">Paid to banks</p>
+      <p className="tabular mt-2 text-lg font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-2xl">{ngn(paid.ngn)}</p>
+      <p className="mt-1 text-sm text-muted">
+        {paid.count} payouts{more ? ` in your latest ${PAGE}` : ""}
+      </p>
+    </Card>
+  );
+}
+
+function RecentPayouts({ payouts }: { payouts: Payout[] }) {
+  return (
+    <div>
+      <SectionTitle
+        action={
+          <Link href="/app/payouts" className="text-sm font-medium hover:underline">
+            All payouts
+          </Link>
+        }
+      >
+        Recent payouts
+      </SectionTitle>
+      <Card className="overflow-hidden">
+        {payouts.length === 0 ? (
+          <EmptyState icon={<Send className="size-5" />} title="No payouts yet" action={<ButtonLink href="/app/payouts/new">New payout</ButtonLink>}>
+            Pay a bank account from USDC and it shows up here.
+          </EmptyState>
+        ) : (
+          <Table head={["Reference", "Status", "Naira", "Created"]}>
+            {payouts.slice(0, 5).map((p) => (
+              <tr key={p.id} className="hover:bg-canvas/60">
+                <td className="px-5 py-3.5">
+                  <Link href={`/app/payouts/${p.id}`} className="font-medium hover:underline">
+                    {p.reference}
+                  </Link>
+                  {p.x402 && <span className="ml-2 rounded-full bg-ink px-2 py-0.5 text-[0.65rem] font-medium text-white">Agent</span>}
+                </td>
+                <td className="px-5 py-3.5">
+                  <StatusBadge status={p.status} />
+                </td>
+                <td className="tabular px-5 py-3.5 font-medium">{ngn(p.amount_ngn)}</td>
+                <td className="px-5 py-3.5 text-right text-muted">{formatDate(p.created_at)}</td>
+              </tr>
+            ))}
+          </Table>
+        )}
+      </Card>
+      <SettlementLine className="mt-2" />
+    </div>
+  );
+}
+
+/** For an account that isn't the registry's employer: its own payouts, its pay, and how payroll reaches it. */
+function PayeeOverview({ me, payouts, morePayouts, payees }: { me: Me; payouts: Payout[]; morePayouts: boolean; payees: Payee[] }) {
+  const { viewer } = useSession();
+  const mine = payees.filter((p) => p.owner === viewer);
+  const invited = mine.filter((p) => p.status === "invited").length;
+  return (
+    <div className="space-y-8">
+      <PageHeader
+        eyebrow={me.organization.name}
+        title="Overview"
+        description="Your payouts to Nigerian banks, and your own pay."
+        actions={
+          <ButtonLink href="/app/payouts/new" arrow>
+            New payout
+          </ButtonLink>
+        }
+      />
+
+      <div className="grid gap-4 md:grid-cols-3">
+        <PaidCard payouts={payouts} more={morePayouts} />
+        <Link href="/app/me" className="group">
+          <Card className="flex h-full flex-col justify-between p-4 transition-colors sm:p-5 group-hover:border-ink/30">
+            <p className="flex items-center gap-2 text-xs font-medium uppercase tracking-[0.12em] text-muted">
+              <Wallet className="size-3.5" aria-hidden /> My pay
+            </p>
+            <p className="mt-2 text-sm">
+              {mine.length === 0 ? "No employer has invited your wallet yet." : invited > 0 ? `${invited} invite${invited === 1 ? "" : "s"} waiting for you to accept.` : `${mine.length} pay setup${mine.length === 1 ? "" : "s"}, all chosen by you.`}
+            </p>
+            <span className="mt-3 inline-flex items-center gap-1 text-sm font-medium">
+              Open My pay <ArrowUpRight className="size-3.5" aria-hidden />
+            </span>
+          </Card>
+        </Link>
+        <Card className="p-4 sm:p-5">
+          <p className="flex items-center gap-2 text-xs font-medium uppercase tracking-[0.12em] text-muted">
+            <Lock className="size-3.5" aria-hidden /> How payroll works
+          </p>
+          <p className="mt-2 text-sm text-muted">
+            An employer&apos;s treasury invites your Stellar address. You accept in My pay and choose your split and bank account with your own signature; only you can change it. Each run pays everyone in one transaction and writes a receipt for every leg.
+          </p>
+        </Card>
+      </div>
+
+      <RecentPayouts payouts={payouts} />
+    </div>
+  );
+}
+
+function EmployerOverview({
+  me,
+  treasury,
+  payouts,
+  morePayouts,
+  runs,
+  runsError,
+  payees,
+  refreshError,
+}: {
+  me: Me;
+  treasury: Treasury;
+  payouts: Payout[];
+  morePayouts: boolean;
+  runs: PayrollRun[];
+  runsError: unknown;
+  payees: Payee[];
+  refreshError: unknown;
+}) {
+  const active = payees.filter((p) => p.status === "active").length;
+  const lastRun = runs[0];
+
+  return (
+    <div className="space-y-8">
+      <PageHeader
+        eyebrow={me.organization.name}
+        title="Overview"
+        description="Your treasury, recent payouts and payroll at a glance."
+        actions={
+          <>
+            <ButtonLink href="/app/payroll" variant="secondary">
+              Run payroll
+            </ButtonLink>
+            <ButtonLink href="/app/payouts/new" arrow>
+              New payout
+            </ButtonLink>
+          </>
+        }
+      />
+      <RefreshNote error={refreshError} />
+
+      <div className="grid gap-4 lg:grid-cols-[1.25fr_1fr]">
+        <div className="dot-grid relative overflow-hidden rounded-[var(--radius-card)] bg-ink p-7 text-white">
+          <div className="relative">
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-white/60">Treasury balance</p>
+            <p className="tabular mt-3 text-4xl font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-5xl">
+              {usdc(treasury.usdc_balance)} <span className="text-2xl text-white/60">USDC</span>
+            </p>
+            <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-white/70">
+              <span className="inline-flex items-center gap-1">
+                <Mono>{shortAddress(treasury.account, 6)}</Mono>
+                <span className="[&_button]:text-white/60 [&_button:hover]:bg-white/10 [&_button:hover]:text-white">
+                  <CopyButton value={treasury.account} label="Copy treasury address" />
+                </span>
+              </span>
+              <span>Fee {treasury.fee_bps / 100}% per payout</span>
+              {treasury.url && treasury.url !== "#" && (
+                <a href={treasury.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:text-white">
+                  View on explorer <ArrowUpRight className="size-3.5" aria-hidden />
+                </a>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-4">
+          <PaidCard payouts={payouts} more={morePayouts} />
+          <Card className="p-4 sm:p-5">
+            <p className="text-xs font-medium uppercase tracking-[0.12em] text-muted">Active payees</p>
+            <p className="tabular mt-2 text-lg font-semibold tracking-tight sm:text-2xl">{active}</p>
+            <p className="mt-1 text-sm text-muted">{payees.length - active} invited</p>
+          </Card>
+          <Link href="/app/payouts/new" className="group col-span-1">
+            <Card className="flex h-full items-center gap-3 p-4 transition-colors sm:p-5 group-hover:border-ink/30">
+              <Send className="size-5" aria-hidden />
+              <span className="text-sm font-medium">Pay a bank account</span>
+            </Card>
+          </Link>
+          <Link href="/app/payees" className="group col-span-1">
+            <Card className="flex h-full items-center gap-3 p-4 transition-colors sm:p-5 group-hover:border-ink/30">
+              <UserPlus className="size-5" aria-hidden />
+              <span className="text-sm font-medium">Invite a payee</span>
+            </Card>
+          </Link>
+        </div>
+      </div>
+
+      <div className="grid gap-6 xl:grid-cols-[1.6fr_1fr]">
+        <RecentPayouts payouts={payouts} />
+
+        <div>
+          <SectionTitle
+            action={
+              <Link href="/app/payroll" className="text-sm font-medium hover:underline">
+                Payroll
+              </Link>
+            }
+          >
+            Latest payroll
+          </SectionTitle>
+          <Card className="p-6">
+            {runsError ? (
+              <p className="text-sm text-muted">Payroll runs didn&apos;t load. Open Payroll to try again.</p>
+            ) : lastRun ? (
+              <>
+                <div className="flex items-center justify-between">
+                  <p className="font-semibold">Run {lastRun.run_id}</p>
+                  <StatusBadge status={lastRun.status} />
+                </div>
+                <p className="mt-1 text-sm text-muted">{formatDate(lastRun.created_at)} · {lastRun.legs.length} payees</p>
+                <dl className="mt-5 space-y-2.5 text-sm">
+                  <div className="flex justify-between">
+                    <dt className="text-muted">Gross</dt>
+                    <dd className="tabular font-medium">{usdc(lastRun.totals.gross_usdc)} USDC</dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-muted">Naira paid</dt>
+                    <dd className="tabular font-medium">{ngn(lastRun.totals.amount_ngn)}</dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-muted">Fees</dt>
+                    <dd className="tabular font-medium">{usdc(lastRun.totals.fee_usdc)} USDC</dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-muted">Transaction</dt>
+                    <dd>
+                      <TxLink hash={lastRun.transactions[0]?.hash} url={lastRun.transactions[0]?.url} />
+                    </dd>
+                  </div>
+                </dl>
+                <ButtonLink href={`/app/payroll/${lastRun.id}`} variant="secondary" className="mt-6 w-full">
+                  Open run
+                </ButtonLink>
+              </>
+            ) : (
+              <EmptyState icon={<WalletCards className="size-5" />} title="No payroll runs yet" action={<ButtonLink href="/app/payroll">Start a run</ButtonLink>}>
+                Invite your team, then pay everyone in one signature.
+              </EmptyState>
+            )}
+          </Card>
+        </div>
+      </div>
+    </div>
+  );
+}

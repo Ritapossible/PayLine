@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 /**
- * Each photo loads from apps/web/public/photos/<key>.jpg when that file is
- * there, and otherwise from Unsplash. Photos from Unsplash, free to use under the Unsplash License
+ * Each photo loads from apps/web/public/photos/<key>.jpg when that file was
+ * there at build time (next.config.ts lists them), and otherwise from
+ * Unsplash, so a missing local file never costs a 404. Photos from Unsplash, free to use under the Unsplash License
  * (https://unsplash.com/license). Served from Unsplash's own image CDN, as
  * Unsplash asks. Credits are listed in apps/web/PHOTOS.md.
  */
@@ -44,6 +44,9 @@ export const PHOTOS = {
 
 export type PhotoKey = keyof typeof PHOTOS;
 
+/** The photos in public/photos when the site was built. */
+const LOCAL = new Set((process.env["NEXT_PUBLIC_LOCAL_PHOTOS"] ?? "").split(",").filter(Boolean));
+
 function url(src: string, width: number): string {
   return `https://images.unsplash.com/${src}?w=${width}&q=78&auto=format&fit=crop`;
 }
@@ -54,26 +57,11 @@ function url(src: string, width: number): string {
  */
 export function HeroPhoto({ photo, children, position = "center" }: { photo: PhotoKey; children?: ReactNode; position?: string }) {
   const p = PHOTOS[photo];
-  const [local, setLocal] = useState(true);
-  const ref = useRef<HTMLImageElement>(null);
-  // An error that fired before hydration never reaches onError, so check once.
-  useEffect(() => {
-    const img = ref.current;
-    if (img && img.complete && img.naturalWidth === 0) setLocal(false);
-  }, []);
   return (
     <figure className="mx-auto max-w-6xl">
       <div className="relative aspect-[4/3] overflow-hidden rounded-[2rem] bg-canvas-deep sm:aspect-[21/9]">
-        {local ? (
-          <img
-            ref={ref}
-            src={`/photos/${photo}.jpg`}
-            alt={p.alt}
-            decoding="async"
-            onError={() => setLocal(false)}
-            className="absolute inset-0 size-full object-cover"
-            style={{ objectPosition: position }}
-          />
+        {LOCAL.has(photo) ? (
+          <img src={`/photos/${photo}.jpg`} alt={p.alt} decoding="async" className="absolute inset-0 size-full object-cover" style={{ objectPosition: position }} />
         ) : (
           <img
             src={url(p.src, 1800)}
