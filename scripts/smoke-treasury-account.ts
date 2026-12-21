@@ -141,6 +141,8 @@ async function main(): Promise<void> {
     (error: unknown) => (error instanceof Error ? error.message : String(error)),
   );
   assert(bare !== null, "an API key can't send USDC outside run_payroll");
+  // PayrollOnly (#4105) in treasury_account: refused for being outside payroll, not for another reason.
+  assert(bare.includes("Error(Contract, #4105)"), `refused for another reason: ${bare.split("\n")[0]}`);
   console.log("4. API key's bare transfer refused by the account's check (API keys only run payroll)");
 
   hashes.ownerPays = (await send(owner, pay(USDC(3)))).hash;
