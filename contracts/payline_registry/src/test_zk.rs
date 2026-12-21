@@ -69,7 +69,7 @@ fn paid_payout(s: &Setup, id: u64) -> ReceiptSource {
         reference_date: 20_261_215,
         fee_usdc: USDC / 2,
         quote_id: String::from_str(&s.env, "qt_9"),
-        deposit_tx: BytesN::from_array(&s.env, &[1; 32]),
+        deposit_tx: crate::test::deposit_tx(&s.env, id),
     });
     let source = ReceiptSource::Payout(id);
     s.client
@@ -192,7 +192,7 @@ fn only_paid_receipts_can_be_committed() {
         reference_date: 20_261_215,
         fee_usdc: USDC / 2,
         quote_id: String::from_str(&s.env, "qt_9"),
-        deposit_tx: BytesN::from_array(&s.env, &[1; 32]),
+        deposit_tx: crate::test::deposit_tx(&s.env, 5),
     });
     let source = ReceiptSource::Payout(5);
     let holder = n(&s.env, 1);
@@ -281,7 +281,7 @@ fn only_the_settler_commits_a_payout_and_only_the_owner_a_payroll_leg() {
         &payee,
         &Destination {
             naira_bps: 0,
-            usdc_wallet: wallet,
+            usdc_wallet: wallet.clone(),
             bank_ref: BytesN::from_array(&s.env, &[3; 32]),
         },
     );
@@ -292,6 +292,7 @@ fn only_the_settler_commits_a_payout_and_only_the_owner_a_payroll_leg() {
             gross_usdc: 200 * USDC,
             expected_naira_bps: 0,
             expected_bank_ref: BytesN::from_array(&s.env, &[3; 32]),
+            expected_usdc_wallet: wallet.clone(),
             ngn_out: 0,
             quote_id: String::from_str(&s.env, ""),
         },
