@@ -90,15 +90,11 @@ export async function createRuntime(config: AnchorConfig, log: (message: string)
   // With a Reclaim org token, transfers go through the zkTLS attestor and come back with a signed proof.
   const rail: BankRail = config.bankProof ? new ProvingRail(nomba, reclaimProver({ orgToken: config.bankProof.reclaimOrgToken }), log) : nomba;
   if (config.bankProof) await checkBankProofContract(chain, config, log);
-  // Sandbox only: applies only while the rail cannot check status (no Nomba account). See sandbox.ts.
+  // Sandbox only: config refuses it with a Nomba account, whose rail reports real status. See sandbox.ts.
   const assumeMs = config.sandboxAssumePaidAfterSeconds * 1000;
   const sandboxAssume = assumeMs > 0 && !rail.canQueryStatus ? { sandboxAssumePaidAfterMs: assumeMs } : {};
   if (assumeMs > 0) {
-    log(
-      rail.canQueryStatus
-        ? "SANDBOX_ASSUME_PAID_AFTER_SECONDS is ignored: the bank rail reports real transfer status"
-        : `SANDBOX ONLY: transfers the bank accepted are treated as paid after ${config.sandboxAssumePaidAfterSeconds}s (bank reference sandbox-assumed-...)`,
-    );
+    log(`SANDBOX ONLY: transfers the bank accepted are treated as paid after ${config.sandboxAssumePaidAfterSeconds}s (bank reference sandbox-assumed-...)`);
   }
   const rates = cachedRate(() => fetchCbnUsdRate(), 10 * 60_000);
   // The contract checks every naira rate against the oracles; the anchor checks first so nobody pays into a refused quote.

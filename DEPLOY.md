@@ -31,6 +31,10 @@ migrations at start, one process at a time behind an advisory lock.
    that URL. Its host is the anchor's SEP-10 home domain. At start the anchor
    reads the contract and refuses to start unless `ANCHOR_SECRET`,
    `SETTLER_SECRET` and `USDC_ISSUER` are the ones the contract was built with.
+   Set `ANCHOR_API_CLIENTS` to the public key (G...) of the API's
+   `API_ANCHOR_CLIENT_SECRET`: only that account may use the anchor's private
+   routes (`/payouts`, `/bank-accounts`, `/payroll`), and the anchor refuses to
+   start without it.
 3. **api.** Set `ANCHOR_URL` to the same URL as the anchor's `ANCHOR_BASE_URL`
    (the API signs in to the anchor with SEP-10, and the home domain has to
    match). At start the API reads the anchor's `stellar.toml`; if the anchor is
@@ -69,7 +73,7 @@ These are the steps in Railway's dashboard. One project, four services:
    `ANCHOR_URL=https://${{anchor.RAILWAY_PUBLIC_DOMAIN}}` and
    `API_BASE_URL=https://${{api.RAILWAY_PUBLIC_DOMAIN}}` (on the API),
    `PAYLINE_API_URL=https://${{api.RAILWAY_PUBLIC_DOMAIN}}` (on the MCP server).
-4. Behind Railway's proxy set `API_TRUST_PROXY=1` and `MCP_TRUST_PROXY=1`. One
+4. Behind Railway's proxy set `API_TRUST_PROXY=1`, `ANCHOR_TRUST_PROXY=1` and `MCP_TRUST_PROXY=1`. One
    trusted hop means the rate limits count the address Railway's proxy saw, and
    a forged `X-Forwarded-For` changes nothing. A hop count is only right for a
    service that can be reached solely through that proxy. Anything else in the
@@ -152,27 +156,29 @@ step on `/demo`, goes on the web host as a server-only variable (no
 | `SEP10_SIGNING_SECRET` | yes | yes | Signs SEP-10 challenges only |
 | `SEP10_JWT_SECRET` | yes | yes | Signs SEP-10 tokens (32+ bytes) |
 | `BANK_REF_SECRET` | yes | yes | Keys the on-chain bank references (32+ bytes). Never change it once payouts exist |
-| `ANCHOR_BASE_URL` | yes on a host | no | The anchor's public https URL (default `http://localhost:8787`). `stellar.toml`, the SEP-10 issuer and the SEP-24 form links are built from it, so wallets reach the anchor only if it is right |
+| `ANCHOR_BASE_URL` | yes on a host | no | The anchor's public https URL (default `http://localhost:8787`, refused when `NODE_ENV=production` or `RAILWAY_ENVIRONMENT` is set). `stellar.toml`, the SEP-10 issuer and the SEP-24 form links are built from it, so wallets reach the anchor only if it is right |
+| `ANCHOR_API_CLIENTS` | yes | no | Comma-separated public keys (G...) of the API's `API_ANCHOR_CLIENT_SECRET`. Only these SEP-10 accounts may use `/payouts`, `/bank-accounts`, `/payroll` and the `payline_bank_*` quote fields. Locally, with one shared `.env`, it may be left empty: the public key of `API_ANCHOR_CLIENT_SECRET` is used |
+| `ANCHOR_TRUST_PROXY` | yes on a host | no | `1` behind Railway's proxy, so the per-address rate limits count the address the proxy saw. Also takes `false` (default), a list of proxy addresses, or `true` |
 | `PORT` | set by the host | no | The port to listen on; `ANCHOR_PORT` wins if both are set |
 | `ANCHOR_PORT` | no | no | Local port (default 8787) |
 | `ANCHOR_SPREAD_BPS` | no | no | Spread below the CBN rate (default 100) |
 | `QUOTE_TTL_SECONDS` | no | no | How long a quote lasts (default 300) |
 | `ANCHOR_POLL_MS` | no | no | How often the worker reads Horizon (default 5000) |
+| `ANCHOR_WORKER_STALE_SECONDS` | no | no | `/health` answers 503 on the worker's process once no worker stage has finished for this long (default 600), so the host restarts a stuck worker. Standby copies answer 200 |
+| `ANCHOR_RETENTION_DAYS` | no | no | Quotes, SEP-38 quotes and SEP transactions that never became a payout are deleted this many days after they expired (default 30; `0` keeps them) |
 | `NOMBA_CLIENT_ID` | no | yes | Nomba sandbox; set all three or none |
 | `NOMBA_CLIENT_SECRET` | no | yes | Nomba sandbox |
 | `NOMBA_ACCOUNT_ID` | no | no | Nomba sandbox |
-| `SANDBOX_ASSUME_PAID_AFTER_SECONDS` | no | no | Sandbox only. Leave `0` when the Nomba keys are set |
+| `SANDBOX_ASSUME_PAID_AFTER_SECONDS` | no | no | Sandbox only. Refused when the Nomba keys are set, and on a public https `ANCHOR_BASE_URL` unless `ANCHOR_ALLOW_SANDBOX_ASSUME_PAID=true` |
+| `ANCHOR_ALLOW_SANDBOX_ASSUME_PAID` | with the above on a host | no | `true` confirms that a public demo anchor may treat accepted sandbox transfers as paid |
 | `RATE_FEED_SECRET` | yes, for naira payouts | yes | Publishes the naira's market price to Payline's SEP-40 feed. Its own key (refused if it is the anchor, settler or SEP-10 key): it holds XLM only and can do nothing but publish. Without it the feed goes stale within an hour and the contract refuses every naira leg (`docs/ORACLE.md`) |
 | `RATE_FEED_CONTRACT_ID` | with `RATE_FEED_SECRET` | no | The `payline_rate_feed` contract from `pnpm deploy:registry`; must be the naira feed the registry reads, or the anchor refuses to start |
 | `RATE_FEED_INTERVAL_MS` | no | no | How often the naira price is published (default 600000, ten minutes) |
 | `RECLAIM_ORG_SECRET` | no | yes | zkTLS bank proofs, off when empty: a Reclaim Builder organisation token (`rorg_…`). Set it with `BANK_PROOF_CONTRACT_ID` or not at all. Anchor server only; the host needs outbound access to `wss://attestor.reclaimprotocol.org` (`docs/BANK_PROOF.md`) |
 | `BANK_PROOF_CONTRACT_ID` | with `RECLAIM_ORG_SECRET` | no | The `payline_bank_proof` contract from `pnpm deploy:bank-proof`; the anchor refuses to start if it reads another registry or proves another endpoint |
 | `PROOF_SECRET` | no | yes | Private receipts, off when empty: the anchor commits each paid payout to the contract's private-receipt tree under a holder derived from it (32+ bytes, not `BANK_REF_SECRET`). Set it only on a contract deployed with `commit_receipt`, and never change it once receipts are committed (`PRIVATE_RECEIPTS.md`) |
-| `PASSKEY_RELAYER_SECRET` | no | yes | The passkey wallet relayer: a testnet account that holds XLM only, deploys each person's passkey wallet and pays the fee for what that wallet approves. It is never a signer on any wallet. Empty turns `/v1/passkey-wallet` off |
-| `TREASURY_KIT_WEBAUTHN_VERIFIER` | with the relayer | no | The passkey verifier contract from `pnpm deploy:treasury-kit` |
-| `TREASURY_KIT_THRESHOLD_POLICY` | with the relayer | no | The threshold policy contract from `pnpm deploy:treasury-kit` |
-| `TREASURY_KIT_SPENDING_POLICY` | with the relayer | no | The spending-limit policy contract from `pnpm deploy:treasury-kit` |
-| `TREASURY_KIT_ACCOUNT_WASM_HASH` | with the relayer | no | The wallet code hash (64 hex) from `pnpm deploy:treasury-kit` |
+
+`ANCHOR_SECRET`, `SETTLER_SECRET` and `SEP10_SIGNING_SECRET` must be three different keys; the anchor refuses to start otherwise. The passkey relayer and treasury-kit variables (`PASSKEY_RELAYER_SECRET`, `TREASURY_KIT_*`) belong to the API only.
 
 ### api
 
@@ -204,6 +210,11 @@ step on `/demo`, goes on the web host as a server-only variable (no
 | `CCTP_IRIS_URL` | no | no | Circle's attestation API (default `https://iris-api-sandbox.circle.com`; the mainnet URL is refused) |
 | `CCTP_MAX_FEE_USDC` | no | no | Highest fee Circle may take from a burn (default `0.0005`) |
 | `CCTP_MIN_FINALITY` | no | no | `2000` Standard (default) or `1000` Fast |
+| `PASSKEY_RELAYER_SECRET` | no | yes | The passkey wallet relayer: a testnet account that holds XLM only, deploys each person's passkey wallet and pays the fee for what that wallet approves. It is never a signer on any wallet. Empty turns `/v1/passkey-wallet` off |
+| `TREASURY_KIT_WEBAUTHN_VERIFIER` | with the relayer | no | The passkey verifier contract from `pnpm deploy:treasury-kit` |
+| `TREASURY_KIT_THRESHOLD_POLICY` | with the relayer | no | The threshold policy contract from `pnpm deploy:treasury-kit` |
+| `TREASURY_KIT_SPENDING_POLICY` | with the relayer | no | The spending-limit policy contract from `pnpm deploy:treasury-kit` |
+| `TREASURY_KIT_ACCOUNT_WASM_HASH` | with the relayer | no | The wallet code hash (64 hex) from `pnpm deploy:treasury-kit` |
 | `PROOF_SECRET` | no | yes | Exactly the anchor's `PROOF_SECRET`. Turns on `GET /v1/receipts/{id}/private-proof`, which builds a Groth16 proof from `packages/zk/artifacts` (answers 503 when empty) |
 
 ### mcp

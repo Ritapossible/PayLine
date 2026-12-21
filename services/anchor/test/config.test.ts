@@ -63,6 +63,10 @@ describe("anchor config for a deployment", () => {
     expect(() => readConfig(none)).toThrow(/ANCHOR_API_CLIENTS is not set/);
     // One .env for local development: the API's own key is used.
     expect(readConfig({ ...none, API_ANCHOR_CLIENT_SECRET: api.secret() }).apiClients).toEqual([api.publicKey()]);
+    // Not on a host, where it must be listed.
+    expect(() => readConfig({ ...none, API_ANCHOR_CLIENT_SECRET: api.secret(), RAILWAY_ENVIRONMENT: "production", ANCHOR_BASE_URL: "https://a.example.com" })).toThrow(
+      /ANCHOR_API_CLIENTS is not set/,
+    );
     expect(() => readConfig({ ...base(), ANCHOR_API_CLIENTS: "GNOTAKEY" })).toThrow(/not a G... public key/);
   });
 

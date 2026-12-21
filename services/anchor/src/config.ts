@@ -100,23 +100,24 @@ export function parseTrustProxy(raw: string): boolean | number | readonly string
   return list;
 }
 
+/** Railway, or NODE_ENV=production: the anchor is on a host, not a laptop. */
+const hosted = (env: NodeJS.ProcessEnv) => env["NODE_ENV"] === "production" || Boolean(env["RAILWAY_ENVIRONMENT"]?.trim());
+
 /**
- * ANCHOR_API_CLIENTS: the G... keys the API signs in with. When unset and the
- * API's own API_ANCHOR_CLIENT_SECRET is in the same environment (one .env for
- * local development), its public key is used. Otherwise the anchor refuses to
- * start: without it Payline's API could not use the anchor at all.
+ * ANCHOR_API_CLIENTS: the G... keys the API signs in with. When unset off a
+ * host and the API's own API_ANCHOR_CLIENT_SECRET is in the same environment
+ * (one .env for local development), its public key is used. Otherwise the
+ * anchor refuses to start: without it Payline's API could not use the anchor.
  */
 function apiClients(env: NodeJS.ProcessEnv): string[] {
   const listed = (env["ANCHOR_API_CLIENTS"] ?? "").split(",").map((k) => k.trim()).filter(Boolean);
   for (const key of listed) if (!StrKey.isValidEd25519PublicKey(key)) throw new ConfigError(`ANCHOR_API_CLIENTS: ${key.slice(0, 8)}... is not a G... public key`);
   if (listed.length) return listed;
-  const local = env["API_ANCHOR_CLIENT_SECRET"]?.trim();
+  // Only on a laptop: on a host the anchor should not hold the API's secret at all.
+  const local = hosted(env) ? undefined : env["API_ANCHOR_CLIENT_SECRET"]?.trim();
   if (local && StrKey.isValidEd25519SecretSeed(local)) return [Keypair.fromSecret(local).publicKey()];
   throw new ConfigError("ANCHOR_API_CLIENTS is not set: list the public key (G...) of the API's API_ANCHOR_CLIENT_SECRET");
 }
-
-/** Railway, or NODE_ENV=production: the anchor is on a host, not a laptop. */
-const hosted = (env: NodeJS.ProcessEnv) => env["NODE_ENV"] === "production" || Boolean(env["RAILWAY_ENVIRONMENT"]?.trim());
 
 export function readConfig(env: NodeJS.ProcessEnv = process.env): AnchorConfig {
   if ((env["STELLAR_NETWORK"] ?? "testnet") !== "testnet") throw new ConfigError("Payline runs on Stellar testnet only");
