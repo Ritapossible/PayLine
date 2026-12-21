@@ -278,3 +278,37 @@ export function useEmployer() {
     }
   });
 }
+
+/**
+ * A destructive action that asks once more in place: the first press shows
+ * what will happen and a confirm button; nothing runs until that is pressed.
+ */
+export function ConfirmButton({ label, confirm, warning, busy, onConfirm }: { label: string; confirm: string; warning: string; busy: boolean; onConfirm: () => void }) {
+  const [asking, setAsking] = useState(false);
+  if (!asking) {
+    return (
+      <Button variant="danger" size="sm" busy={busy} onClick={() => setAsking(true)}>
+        {label}
+      </Button>
+    );
+  }
+  return (
+    <span className="inline-flex flex-wrap items-center justify-end gap-2" role="group" aria-label={warning}>
+      <span className="text-xs text-bad">{warning}</span>
+      <Button
+        variant="danger"
+        size="sm"
+        busy={busy}
+        onClick={() => {
+          setAsking(false);
+          onConfirm();
+        }}
+      >
+        {confirm}
+      </Button>
+      <Button variant="ghost" size="sm" onClick={() => setAsking(false)}>
+        Cancel
+      </Button>
+    </span>
+  );
+}

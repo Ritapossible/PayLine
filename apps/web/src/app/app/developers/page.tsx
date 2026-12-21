@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { ChevronDown, KeyRound, ShieldAlert, Webhook } from "lucide-react";
-import { ErrorPanel, formatDate, InlineError, LoadingCard, SectionTitle } from "@/components/app/common";
+import { ConfirmButton, ErrorPanel, formatDate, InlineError, LoadingCard, SectionTitle } from "@/components/app/common";
 import { Button, Card, CopyButton, cx, EmptyState, Field, Input, Mono, PageHeader, StatusBadge, Table } from "@/components/ui";
 import { useData, useSession } from "@/lib/session";
 import { API_URL, errorMessage } from "@/lib/source";
@@ -144,14 +144,18 @@ export default function Developers() {
                         {k.revoked_at ? (
                           <StatusBadge status="cancelled" />
                         ) : (
-                          <Button variant="danger" size="sm" busy={busy === k.id} onClick={() =>
+                          <ConfirmButton
+                            label="Revoke"
+                            confirm="Revoke key"
+                            warning="Calls with this key stop working at once. This can't be undone."
+                            busy={busy === k.id}
+                            onConfirm={() =>
                               void act(k.id, async () => {
                                 await source?.revokeApiKey(k.id);
                                 keys.reload();
                               })
-                            }>
-                            Revoke
-                          </Button>
+                            }
+                          />
                         )}
                       </td>
                     </tr>
@@ -199,14 +203,18 @@ export default function Developers() {
                         <Button variant="ghost" size="sm" onClick={() => setOpen(open === h.id ? null : h.id)}>
                           Deliveries <ChevronDown className={cx("size-4 transition-transform", open === h.id && "rotate-180")} aria-hidden />
                         </Button>
-                        <Button variant="danger" size="sm" busy={busy === h.id} onClick={() =>
+                        <ConfirmButton
+                          label="Disable"
+                          confirm="Disable endpoint"
+                          warning="No more events are sent to this URL."
+                          busy={busy === h.id}
+                          onConfirm={() =>
                             void act(h.id, async () => {
                               await source?.deleteWebhookEndpoint(h.id);
                               hooks.reload();
                             })
-                          }>
-                          Disable
-                        </Button>
+                          }
+                        />
                       </div>
                       {open === h.id && <Deliveries endpoint={h} />}
                     </li>

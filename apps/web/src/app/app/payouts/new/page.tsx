@@ -219,7 +219,7 @@ export default function NewPayout() {
                     Create payout for {ngn(quote.amount_ngn)}
                   </Button>
                 )}
-                <p className="mt-3 text-xs text-muted">Next you send the USDC total to this payout&apos;s own deposit address. If the bank can&apos;t be paid, the USDC comes back to you.</p>
+                <p className="mt-3 text-xs text-muted">Next you send the USDC total to this payout&apos;s own deposit address. If the bank can&apos;t be paid, the USDC goes back to the wallet that sent it.</p>
               </>
             ) : (
               <p className="mt-4 text-sm text-muted">Check the account name and enter an amount. The quote shows our rate, the CBN official rate, the gap and the fee on its own line.</p>
