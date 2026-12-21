@@ -56,6 +56,8 @@ export class FakeAnchor {
   readonly calls: string[] = [];
   /** Account names by account number; anything else is "rejected" by the bank. */
   accountNames = new Map<string, string>([["0123456789", "ADA OKAFOR"], ["0123456780", "BAYO ADE"], ["0123456781", "CHIOMA EZE"], ["0000000001", "=HYPERLINK(\"x\")"]]);
+  /** When set, POST /payouts waits for it, as a slow anchor would. */
+  payoutGate: Promise<void> | null = null;
   /** When set, every non-auth request fails this way. */
   failWith: { status: number; code: string } | null = null;
   quoteTtlMs = 300_000;
@@ -220,6 +222,7 @@ export class FakeAnchor {
 
     app.post<{ Body: { quote_id: string; reference: string; refund_to?: string } }>("/payouts", async (req, reply) => {
       const account = await authed(req.headers.authorization);
+      if (this.payoutGate) await this.payoutGate;
       const b = req.body;
       const quote = this.quotes.get(b.quote_id);
       if (!quote || quote.account !== account) return reply.status(404).send({ error: "quote not found", code: "quote_not_found" });
@@ -300,6 +303,7 @@ export class FakeAnchor {
     this.referenceDates = [];
     this.calls.length = 0;
     this.failWith = null;
+    this.payoutGate = null;
     this.quoteTtlMs = 300_000;
   }
 

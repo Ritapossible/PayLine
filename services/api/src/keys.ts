@@ -140,16 +140,31 @@ export async function keyLimits(q: Queryable, keyId: string): Promise<KeyLimits 
   return { dailyKobo: row.daily_limit_kobo === null ? null : big(row.daily_limit_kobo), dailyUsdc: row.daily_limit_usdc === null ? null : big(row.daily_limit_usdc) };
 }
 
+/** How long a hold on a key's limits lasts if its request never finishes (the anchor call gives up after 15 s). */
+export const KEY_HOLD_MS = 2 * 60_000;
+
 /**
- * Refuses a payout that would take a key past its daily limits. The caller
- * holds the key's lock (keyLimitLock) in the same transaction as the insert,
- * so two payouts cannot both pass. Expired payouts moved no money and do not count.
+ * Refuses a payout that would take a key past its daily limits, counting the
+ * key's payouts of the last 24 hours and the holds of payouts still being
+ * created (all but `reference`'s own, a repeat of the same request). The
+ * caller holds the key's lock (keyLimitLock) in the same transaction as the
+ * hold it then takes, so two payouts cannot both pass. Expired payouts moved
+ * no money and do not count.
  */
-export async function checkKeyLimits(q: Queryable, keyId: string, limits: KeyLimits, add: { kobo: bigint; usdc: bigint }, now: Date): Promise<void> {
+export async function checkKeyLimits(
+  q: Queryable,
+  keyId: string,
+  limits: KeyLimits,
+  add: { kobo: bigint; usdc: bigint; reference: string },
+  now: Date,
+): Promise<void> {
   const { rows } = await q.query<{ kobo: string; usdc: string }>(
-    `select coalesce(sum(amount_kobo), 0)::text as kobo, coalesce(sum(total_usdc), 0)::text as usdc
-     from payouts where created_by_key = $1 and created_at > $2 and status <> 'expired'`,
-    [keyId, new Date(now.getTime() - 24 * 60 * 60_000)],
+    `select (coalesce(sum(kobo), 0))::text as kobo, (coalesce(sum(usdc), 0))::text as usdc from (
+       select amount_kobo as kobo, total_usdc as usdc from payouts where created_by_key = $1 and created_at > $2 and status <> 'expired'
+       union all
+       select amount_kobo, total_usdc from key_limit_holds where key_id = $1 and expires_at > $3 and reference <> $4
+     ) counted`,
+    [keyId, new Date(now.getTime() - 24 * 60 * 60_000), now, add.reference],
   );
   const used = rows[0];
   if (limits.dailyKobo !== null && BigInt(used?.kobo ?? "0") + add.kobo > limits.dailyKobo) {
@@ -163,4 +178,19 @@ export async function checkKeyLimits(q: Queryable, keyId: string, limits: KeyLim
 /** Serialises payout creation per key while its limits are checked. */
 export async function keyLimitLock(q: Queryable, keyId: string): Promise<void> {
   await q.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`key-limit:${keyId}`]);
+}
+
+/** Holds a payout's amount against its key's limits while it is created; call under keyLimitLock, after checkKeyLimits. */
+export async function holdKeyLimit(q: Queryable, keyId: string, hold: { reference: string; kobo: bigint; usdc: bigint }, now: Date): Promise<void> {
+  await q.query("delete from key_limit_holds where key_id = $1 and expires_at <= $2", [keyId, now]);
+  await q.query(
+    `insert into key_limit_holds (key_id, reference, amount_kobo, total_usdc, expires_at) values ($1, $2, $3, $4, $5)
+     on conflict (key_id, reference) do update set amount_kobo = excluded.amount_kobo, total_usdc = excluded.total_usdc, expires_at = excluded.expires_at`,
+    [keyId, hold.reference, hold.kobo, hold.usdc, new Date(now.getTime() + KEY_HOLD_MS)],
+  );
+}
+
+/** Lets a hold go: the payout is recorded (and counts itself) or its request failed. */
+export async function releaseKeyLimit(q: Queryable, keyId: string, reference: string): Promise<void> {
+  await q.query("delete from key_limit_holds where key_id = $1 and reference = $2", [keyId, reference]);
 }

@@ -116,6 +116,31 @@ describe.skipIf(!url)("API keys", () => {
     await h.app.inject({ method: "PATCH", url: `/v1/api-keys/${key.id}`, headers: bearer(owner), payload: { daily_limit_usdc: null } });
     expect((await pay("f", "1000")).statusCode).toBe(201);
 
+    // While the anchor is slow to create one payout, its amount is held, but the key's lock is not:
+    // another payout that fits goes through meanwhile, and one that would not fit is refused.
+    await h.app.inject({ method: "PATCH", url: `/v1/api-keys/${key.id}`, headers: bearer(owner), payload: { daily_limit_ngn: "100000" } });
+    await h.db.query("update payouts set status = 'expired' where created_by_key = $1", [key.id]);
+    let open: () => void = () => undefined;
+    h.anchor.payoutGate = new Promise((resolve) => (open = resolve));
+    const slow = pay("slow");
+    const held = async () => (await h.db.query("select reference from key_limit_holds where key_id = $1", [key.id])).rows.map((r) => (r as { reference: string }).reference);
+    for (let i = 0; i < 200 && !(await held()).includes("slow"); i++) await new Promise((r) => setTimeout(r, 10));
+    expect(await held()).toEqual(["slow"]);
+    h.anchor.payoutGate = null;
+    expect((await pay("beside")).statusCode).toBe(201);
+    expect((await pay("over")).json()).toMatchObject({ code: "over_key_limit" });
+    open();
+    expect((await slow).statusCode).toBe(201);
+    // Recorded payouts replace their holds; a refused or failed one leaves none.
+    expect(await held()).toEqual([]);
+    await h.db.query("update payouts set status = 'expired' where created_by_key = $1", [key.id]);
+    const quote = await h.app.inject({ method: "POST", url: "/v1/quotes", headers: bearer(secret), payload: { amount_ngn: "1000", bank_code: "058", account_number: "0123456789" } });
+    h.anchor.failWith = { status: 503, code: "internal" };
+    const failed = await h.app.inject({ method: "POST", url: "/v1/payouts", headers: bearer(secret), payload: { quote_id: quote.json<{ id: string }>().id, reference: "anchor-down" } });
+    h.anchor.failWith = null;
+    expect(failed.json()).toMatchObject({ code: "anchor_unavailable" });
+    expect(await held()).toEqual([]);
+
     // Only a signed-in owner sets limits, never the key itself; nonsense is refused.
     expect((await h.app.inject({ method: "PATCH", url: `/v1/api-keys/${key.id}`, headers: bearer(secret), payload: { daily_limit_ngn: null } })).statusCode).toBe(403);
     expect((await h.app.inject({ method: "PATCH", url: `/v1/api-keys/${key.id}`, headers: bearer(owner), payload: { daily_limit_ngn: "0" } })).statusCode).toBe(400);

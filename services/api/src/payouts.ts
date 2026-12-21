@@ -6,7 +6,7 @@ import { AnchorError, type AnchorClient, type AnchorPayout, type AnchorPayoutSta
 import { payoutBody } from "./bodies.js";
 import { ApiError } from "./errors.js";
 import { recordEvent } from "./events.js";
-import { checkKeyLimits, keyLimitLock, keyLimits } from "./keys.js";
+import { checkKeyLimits, holdKeyLimit, keyLimitLock, keyLimits, releaseKeyLimit } from "./keys.js";
 
 export type PayoutStatus = AnchorPayoutStatus;
 export const PAYOUT_STATUSES: readonly PayoutStatus[] = ["awaiting_funds", "funded", "settled", "paying_bank", "paid", "expired", "refunding", "refunded", "needs_support"];
@@ -314,23 +314,39 @@ export class PayoutService {
       throw new ApiError("quote_used", "this quote already has a payout");
     }
 
-    // A key with daily limits: check and create under the key's lock, so two payouts cannot both slip under.
+    // A key with daily limits: check and hold the amount under the key's lock, so two payouts cannot
+    // both slip under. The lock is let go before the anchor is asked; the hold counts meanwhile, and
+    // the payout replaces it in one transaction once recorded.
     const limits = actor.keyId ? await keyLimits(this.#db, actor.keyId) : null;
     if (actor.keyId && limits) {
       const keyId = actor.keyId;
-      return withTransaction(this.#db, async (client) => {
+      const repeat = await withTransaction(this.#db, async (client) => {
         await keyLimitLock(client, keyId);
         const again = await this.#byReference(client, actor.organizationId, input.reference);
         if (again) return { payout: sameRequest(again, input), created: false };
-        await checkKeyLimits(client, keyId, limits, { kobo: quote.amountKobo, usdc: quote.totalUsdc }, this.#now());
-        return this.#create(client, actor, input, quote);
+        const hold = { reference: input.reference, kobo: quote.amountKobo, usdc: quote.totalUsdc };
+        await checkKeyLimits(client, keyId, limits, hold, this.#now());
+        await holdKeyLimit(client, keyId, hold, this.#now());
+        return null;
       });
+      if (repeat) return repeat;
+      try {
+        const a = await this.#askAnchor(actor, input, quote);
+        return await withTransaction(this.#db, async (client) => {
+          const recorded = await this.#record(client, actor, input, quote, a);
+          await releaseKeyLimit(client, keyId, input.reference);
+          return recorded;
+        });
+      } catch (error) {
+        await releaseKeyLimit(this.#db, keyId, input.reference).catch(() => undefined);
+        throw error;
+      }
     }
-    return this.#create(this.#db, actor, input, quote);
+    return this.#record(this.#db, actor, input, quote, await this.#askAnchor(actor, input, quote));
   }
 
-  /** Asks the anchor for the payout and records it (the anchor's reference makes a retry reach the same one). */
-  async #create(q: Queryable, actor: Actor, input: { quoteId: string; reference: string; refundTo?: string }, quote: Quote): Promise<{ payout: Payout; created: boolean }> {
+  /** Asks the anchor for the payout (the anchor's reference makes a retry reach the same one). */
+  async #askAnchor(actor: Actor, input: { quoteId: string; reference: string; refundTo?: string }, quote: Quote): Promise<AnchorPayout> {
     const a = await call(() =>
       this.#anchor.createPayout({
         quoteId: quote.anchorQuoteId,
@@ -341,7 +357,17 @@ export class PayoutService {
     if (a.quoteId !== quote.anchorQuoteId || a.totalUsdc !== quote.totalUsdc) {
       throw new ApiError("upstream_error", "the payout service answered for a different quote");
     }
+    return a;
+  }
 
+  /** Records the anchor's payout; a concurrent request with the same reference may have done so first. */
+  async #record(
+    q: Queryable,
+    actor: Actor,
+    input: { quoteId: string; reference: string; refundTo?: string },
+    quote: Quote,
+    a: AnchorPayout,
+  ): Promise<{ payout: Payout; created: boolean }> {
     const inserted = await q.query(
       `insert into payouts (id, organization_id, quote_id, reference, anchor_payout_id, status, funding_mode, deposit_address,
          funds_deadline, total_usdc, amount_kobo, refund_to, deposit_tx, receipt_tx, refund_tx, bank_transfer_id, bank_reference,
