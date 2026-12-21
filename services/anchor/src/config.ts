@@ -13,6 +13,8 @@ export interface AnchorConfig {
   readonly spreadBps: number;
   readonly quoteTtlSeconds: number;
   readonly pollIntervalMs: number;
+  /** /health fails (503) on the worker's process once no worker stage has finished for this long. */
+  readonly workerStaleMs: number;
   readonly sep10SigningKey: Keypair;
   readonly sep10JwtSecret: string;
   readonly port: number;
@@ -106,6 +108,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AnchorConfig {
     spreadBps: integer(env, "ANCHOR_SPREAD_BPS", 100, 0, 1000),
     quoteTtlSeconds: integer(env, "QUOTE_TTL_SECONDS", 300, 60, 3600),
     pollIntervalMs: integer(env, "ANCHOR_POLL_MS", 5000, 1000, 60_000),
+    workerStaleMs: integer(env, "ANCHOR_WORKER_STALE_SECONDS", 600, 60, 86_400) * 1000,
     sep10SigningKey: secretKey(env, "SEP10_SIGNING_SECRET"),
     sep10JwtSecret,
     // PORT is what hosting platforms such as Railway set; ANCHOR_PORT wins when both are set.

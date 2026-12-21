@@ -11,6 +11,7 @@ import { big, withTransaction, type Db, type Queryable } from "./db/index.js";
 import { ChainBusy, SimulationRefused } from "./chain.js";
 import { getQuote, type QuoteRow } from "./store.js";
 import { sandboxAssumedPaid } from "./sandbox.js";
+import { runParts } from "./worker.js";
 
 export type PayrollLegStatus =
   | "awaiting_receipt"
@@ -274,10 +275,19 @@ export class PayrollSettler {
   }
 
   async tick(): Promise<void> {
-    for (const leg of await legsIn(this.#o.db, "awaiting_receipt")) await this.#guard(leg, () => this.#checkReceipt(leg));
-    for (const leg of await legsIn(this.#o.db, "settled")) await this.#guard(leg, () => this.#sendToBank(leg));
-    for (const leg of await legsIn(this.#o.db, "paying_bank")) await this.#guard(leg, () => this.#checkBank(leg));
-    for (const leg of await legsIn(this.#o.db, "refunding")) await this.#guard(leg, () => this.#refund(leg));
+    const each = (status: PayrollLegStatus, step: (leg: PayrollLegRow) => Promise<void>) => async () => {
+      for (const leg of await legsIn(this.#o.db, status)) await this.#guard(leg, () => step(leg));
+    };
+    await runParts(
+      "payroll",
+      [
+        ["awaiting_receipt", each("awaiting_receipt", (leg) => this.#checkReceipt(leg))],
+        ["settled", each("settled", (leg) => this.#sendToBank(leg))],
+        ["paying_bank", each("paying_bank", (leg) => this.#checkBank(leg))],
+        ["refunding", each("refunding", (leg) => this.#refund(leg))],
+      ],
+      this.#o.log,
+    );
   }
 
   async #guard(leg: PayrollLegRow, step: () => Promise<void>): Promise<void> {

@@ -32,6 +32,8 @@ export interface ServerOptions {
   readonly logger?: boolean;
   /** SEP-6, SEP-12, SEP-24 and SEP-31. Left out, only SEP-10, SEP-38 and Payline's own routes are served. */
   readonly sep?: { readonly customers: CustomerService; readonly transactions: SepTransactions };
+  /** What /health answers (health.ts). Left out, /health only says the HTTP side is up. */
+  readonly health?: () => Promise<{ readonly status: number; readonly body: unknown }>;
 }
 
 /** Errors that are the caller's fault, mapped to a status and a stable code. */
@@ -103,7 +105,11 @@ export function buildServer(o: ServerOptions): FastifyInstance {
   };
   const challengeStepAsync = <T>(work: () => Promise<T>): Promise<T> => work().catch(asBadRequest);
 
-  app.get("/health", () => ({ ok: true }));
+  app.get("/health", async (_request, reply) => {
+    if (!o.health) return { ok: true };
+    const report = await o.health();
+    return reply.status(report.status).header("cache-control", "no-store").send(report.body);
+  });
 
   app.get("/.well-known/stellar.toml", (_request, reply) =>
     reply

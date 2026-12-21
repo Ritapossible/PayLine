@@ -9,9 +9,11 @@ import {
   transition,
   updateBankStatus,
   type PayoutRow,
+  type PayoutStatus,
   type QuoteRow,
 } from "./store.js";
 import { sandboxAssumedPaid } from "./sandbox.js";
+import { runParts } from "./worker.js";
 import { holderOf, payoutSecret } from "@payline/zk";
 
 export interface SettlerOptions {
@@ -57,12 +59,22 @@ export class Settler {
 
   /** One pass over everything that can move. Safe to run repeatedly; each step is idempotent. */
   async tick(): Promise<void> {
-    await this.#expire();
-    await this.#refundStrayDeposits();
-    for (const p of await payoutsIn(this.#o.db, "funded")) await this.#guard(p, () => this.#record(p));
-    for (const p of await payoutsIn(this.#o.db, "settled")) await this.#guard(p, () => this.#sendToBank(p));
-    for (const p of await payoutsIn(this.#o.db, "paying_bank")) await this.#guard(p, () => this.#checkBank(p));
-    for (const p of await payoutsIn(this.#o.db, "refunding")) await this.#guard(p, () => this.#refund(p));
+    const each = (status: PayoutStatus, step: (payout: PayoutRow) => Promise<void>) => async () => {
+      for (const p of await payoutsIn(this.#o.db, status)) await this.#guard(p, () => step(p));
+    };
+    // Each part runs even if another fails: a stuck refund queue must not stop bank payouts.
+    await runParts(
+      "settler",
+      [
+        ["expire", () => this.#expire()],
+        ["stray refunds", () => this.#refundStrayDeposits()],
+        ["funded", each("funded", (p) => this.#record(p))],
+        ["settled", each("settled", (p) => this.#sendToBank(p))],
+        ["paying_bank", each("paying_bank", (p) => this.#checkBank(p))],
+        ["refunding", each("refunding", (p) => this.#refund(p))],
+      ],
+      this.#o.log,
+    );
   }
 
   /** Transient trouble waits for the next tick; anything else stops the payout for a person. */

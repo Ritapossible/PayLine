@@ -8,7 +8,7 @@ import { createDb, type Db } from "./db/index.js";
 import { QuoteService } from "./quotes.js";
 import { Settler } from "./settler.js";
 import { PayrollSettler } from "./payroll.js";
-import { buildServer } from "./http/server.js";
+import { buildServer, type ServerOptions } from "./http/server.js";
 import { Sep10 } from "@payline/stellar";
 import { claimChallenge } from "./http/challenges.js";
 import { CustomerService } from "./sep/customers.js";
@@ -38,7 +38,7 @@ export interface Runtime {
   /** Puts zkTLS bank proofs on chain, when RECLAIM_ORG_SECRET and BANK_PROOF_CONTRACT_ID are set. */
   readonly bankProofs: BankProofSubmitter | null;
   /** Builds the HTTP server (SEP-10, SEP-38, payouts). Not listening until the caller says so. */
-  readonly http: (logger?: boolean) => FastifyInstance;
+  readonly http: (logger?: boolean, health?: ServerOptions["health"]) => FastifyInstance;
 }
 
 interface RegistryConfig {
@@ -154,7 +154,7 @@ export async function createRuntime(config: AnchorConfig, log: (message: string)
   });
   const customers = new CustomerService({ db, rail, bankName: async (code) => (await quotes.bank(code)).name });
   const sepTransactions = new SepTransactions({ db, quotes, customers, log });
-  const http = (logger = false) =>
+  const http = (logger = false, health?: ServerOptions["health"]) =>
     buildServer({
       db,
       quotes,
@@ -169,6 +169,7 @@ export async function createRuntime(config: AnchorConfig, log: (message: string)
       feeBps: registry.fee_bps,
       logger,
       sep: { customers, transactions: sepTransactions },
+      ...(health === undefined ? {} : { health }),
     });
   return {
     db,
