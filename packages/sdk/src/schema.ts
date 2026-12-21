@@ -859,7 +859,9 @@ export interface paths {
         /**
          * Pay a bank account in naira with the agent's own USDC over x402
          * @description Without a payment header: `402` with x402 v2 requirements (also in the
-         *     `PAYMENT-REQUIRED` header), the firm quote and the payout. Sign the USDC
+         *     `PAYMENT-REQUIRED` header), the firm quote and the payout. The quote's
+         *     `bank.account_name` is masked to first letters (`A** O*****`): check
+         *     the full name with the keyless name check first. Sign the USDC
          *     transfer and repeat the same request with `PAYMENT-SIGNATURE`
          *     (`X-PAYMENT` for v1 clients): `200` once settled, `202` while a
          *     settlement is in flight. Limits (per payout and per 24 hours, for the
@@ -897,7 +899,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** An x402 payout's receipt with its on-chain proof */
+        /**
+         * An x402 payout's receipt with its on-chain proof
+         * @description The account holder's name is masked until the payout is funded.
+         */
         get: operations["getX402Receipt"];
         put?: never;
         post?: never;

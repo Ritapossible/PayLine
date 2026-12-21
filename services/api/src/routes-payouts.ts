@@ -63,7 +63,8 @@ export function registerPayoutRoutes(app: FastifyInstance, o: PayoutRoutesOption
     },
     async (request) => {
       const who = await principal(request.headers.authorization);
-      o.limiter.hit("lookup", who.organizationId);
+      await o.limiter.hitIp("name_ip", request.ip);
+      await o.limiter.hit("lookup", who.organizationId);
       const r = await o.banks.resolve(request.body.bank_code, request.body.account_number);
       return { bank_code: r.bankCode, bank_name: r.bankName, account_number: r.accountNumber, account_name: r.accountName };
     },
@@ -83,7 +84,8 @@ export function registerPayoutRoutes(app: FastifyInstance, o: PayoutRoutesOption
     },
     async (request, reply) => {
       const who = await principal(request.headers.authorization);
-      o.limiter.hit("quote", who.organizationId);
+      await o.limiter.hitIp("name_ip", request.ip);
+      await o.limiter.hit("quote", who.organizationId);
       const b = request.body;
       const quote = await o.payouts.createQuote(who.organizationId, { amountKobo: parseNgn(b.amount_ngn), bankCode: b.bank_code, accountNumber: b.account_number });
       return reply.status(201).send(quoteBody(quote));
@@ -148,7 +150,7 @@ export function registerPayoutRoutes(app: FastifyInstance, o: PayoutRoutesOption
       const query = claimQuery(request.query);
       const payout = await o.payouts.getPayout(who.organizationId, request.params.id);
       if (!o.privateProofs) throw new ApiError("private_proofs_unavailable", "private-receipt proofs are not set up on this server");
-      o.limiter.hit("private_proof", who.organizationId);
+      await o.limiter.hit("private_proof", who.organizationId);
       const payoutId = payoutIdOf(payout.depositAddress);
       if (payoutId === null) throw new ApiError("receipt_not_committed", "this payout has no on-chain id");
       try {

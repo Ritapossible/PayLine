@@ -273,7 +273,9 @@ export function registerPayrollRoutes(app: FastifyInstance, o: PayrollRoutesOpti
       },
     },
     async (request, reply) => {
-      o.limiter.hit("lookup", (await session(request.headers.authorization)).organizationId);
+      const who = await session(request.headers.authorization);
+      await o.limiter.hitIp("name_ip", request.ip);
+      await o.limiter.hit("lookup", who.organizationId);
       const b = await o.payroll.registerBankAccount({ bankCode: request.body.bank_code, accountNumber: request.body.account_number });
       return reply.status(201).send(bankAccountBody(b));
     },
@@ -308,7 +310,7 @@ export function registerPayrollRoutes(app: FastifyInstance, o: PayrollRoutesOpti
     },
     async (request, reply) => {
       const who = await session(request.headers.authorization);
-      o.limiter.hit("payroll_preview", who.organizationId);
+      await o.limiter.hit("payroll_preview", who.organizationId);
       const run = await o.payroll.preview(
         who,
         request.body.lines.map((l) => ({ payeeId: l.payee_id, grossUsdc: parseUsdc(l.gross_usdc) })),

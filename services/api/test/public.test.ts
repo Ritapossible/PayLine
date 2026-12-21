@@ -17,7 +17,7 @@ describe.skipIf(!url)("keyless routes for agents", () => {
   let h: Harness;
   beforeAll(async () => {
     // The MCP server runs beside the API and forwards each agent's address; only it is believed.
-    h = await harness({ limits: { resolve: 3, price: 2, x402: 1000, read: 1000, quote: 2, lookup: 2 }, trustProxy: ["127.0.0.1"] });
+    h = await harness({ limits: { resolve: 3, price: 2, x402: 1000, read: 1000, quote: 2, lookup: 2, name_ip: 1000, auth: 1000 }, trustProxy: ["127.0.0.1"] });
   });
   afterAll(() => h.close());
   beforeEach(async () => {
@@ -70,6 +70,58 @@ describe.skipIf(!url)("keyless routes for agents", () => {
     expect((await quote(await keyFor("did:privy:ratelimit02"))).statusCode).toBe(201);
   });
 
+  it("limits name checks per caller IP as well, so new sign-ins (new organizations) do not reset the count", async () => {
+    const limited = await harness({ limits: { name_ip: 3 } });
+    try {
+      const keyFor = async (did: string) => {
+        const user = await limited.privyToken(did);
+        return (await limited.app.inject({ method: "POST", url: "/v1/api-keys", headers: bearer(user), payload: { name: "k" } })).json<{ secret: string }>().secret;
+      };
+      const resolve = async (key: string, remoteAddress: string) =>
+        (await limited.app.inject({ method: "POST", url: "/v1/bank-accounts/resolve", remoteAddress, headers: bearer(key), payload: { bank_code: "058", account_number: "0123456789" } }))
+          .statusCode;
+      // Three organizations, one IP: the IP's count runs out.
+      expect(await resolve(await keyFor("did:privy:ipcount01"), "10.9.0.1")).toBe(200);
+      expect(await resolve(await keyFor("did:privy:ipcount02"), "10.9.0.1")).toBe(200);
+      const third = await keyFor("did:privy:ipcount03");
+      const quote = await limited.app.inject({
+        method: "POST",
+        url: "/v1/quotes",
+        remoteAddress: "10.9.0.1",
+        headers: bearer(third),
+        payload: { amount_ngn: "1500", bank_code: "058", account_number: "0123456789" },
+      });
+      expect(quote.statusCode).toBe(201);
+      expect(await resolve(third, "10.9.0.1")).toBe(429);
+      // IPv6 callers count by their /64: a fresh address in the same /64 is the same caller.
+      expect(await resolve(third, "2001:db8:aa:bb::1")).toBe(200);
+      expect(await resolve(third, "2001:db8:aa:bb::2")).toBe(200);
+      expect(await resolve(third, "2001:db8:aa:bb:ffff::9")).toBe(200);
+      expect(await resolve(third, "2001:db8:aa:bb:1:2:3:4")).toBe(429);
+      expect(await resolve(third, "2001:db8:aa:bc::1")).toBe(200);
+    } finally {
+      await limited.close();
+    }
+  });
+
+  it("limits sign-in per caller IP", async () => {
+    const limited = await harness({ limits: { auth: 2 } });
+    try {
+      const challenge = (remoteAddress: string) =>
+        limited.app.inject({ method: "GET", url: `/v1/auth/stellar?account=${Keypair.random().publicKey()}`, remoteAddress });
+      expect((await challenge("10.8.0.1")).statusCode).toBe(200);
+      expect((await challenge("10.8.0.1")).statusCode).toBe(200);
+      const refused = await challenge("10.8.0.1");
+      expect(refused.statusCode).toBe(429);
+      expect(refused.json()).toMatchObject({ code: "rate_limited" });
+      const token = await limited.app.inject({ method: "POST", url: "/v1/auth/stellar", remoteAddress: "10.8.0.1", payload: { transaction: "AAAA" } });
+      expect(token.statusCode).toBe(429);
+      expect((await challenge("10.8.0.2")).statusCode).toBe(200);
+    } finally {
+      await limited.close();
+    }
+  });
+
   it("counts agents behind a trusted proxy (the MCP server) one by one, and ignores the header from anyone else", async () => {
     const viaMcp = (agentIp: string, remoteAddress = "127.0.0.1") =>
       h.app.inject({ method: "GET", url: "/v1/public/price?amount_ngn=50000", remoteAddress, headers: { "x-forwarded-for": agentIp } });
@@ -118,7 +170,8 @@ describe.skipIf(!url)("keyless routes for agents", () => {
       reference_rate: "1397.0317000",
       gap_bps: 100,
       gap: "You received 1% fewer naira than the CBN rate",
-      bank: { account_name: "ADA OKAFOR", account_number: "******6789" },
+      // Not funded yet: the name is masked, so reading an unpaid payout is no free name lookup.
+      bank: { account_name: "A** O*****", account_number: "******6789" },
       receipt: null,
       settlement: "Live Stellar Testnet settlement · sandbox bank payout",
     });
@@ -130,6 +183,7 @@ describe.skipIf(!url)("keyless routes for agents", () => {
       status: "paid",
       bank_reference: "API-TRANSFER-1",
       receipt: { tx: "e".repeat(64), url: `https://stellar.expert/explorer/testnet/tx/${"e".repeat(64)}` },
+      bank: { account_name: "ADA OKAFOR" },
     });
 
     const unknown = await h.app.inject({ method: "GET", url: "/v1/x402/payouts/po_nope/receipt" });

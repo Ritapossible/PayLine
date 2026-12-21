@@ -134,9 +134,9 @@ The API never signs. Each change comes back as a **prepared transaction**: `sour
 
 ### Keyless routes
 
-These need no key, for agents and the MCP server. Each is limited per caller IP (`429 rate_limited`, the message says when to try again): name checks 10 a minute, prices 30, x402 payout creation 30, reads 120.
+These need no key, for agents and the MCP server. Each is limited per caller IP (`429 rate_limited`, the message says when to try again): name checks 10 a minute, prices 30, x402 payout creation 30, reads 120. IPv6 callers are counted by their /64.
 
-Signed-in and API-key routes are limited per organization too: quotes 60 a minute, name checks and bank-account registration 30, payroll previews 10 (`429 rate_limited`).
+Signed-in and API-key routes are limited per organization too: quotes 60 a minute, name checks and bank-account registration 30, payroll previews 10, payee lists 30 (`429 rate_limited`). The routes that reveal an account holder's name (name checks, bank-account registration, quotes) are also limited to 60 a minute per caller IP across organizations, and sign-in (`GET` and `POST /v1/auth/stellar`, `POST /v1/me/sign-in-methods`) to 30 a minute per IP, because a new sign-in makes a new organization. Counts live in Postgres, so they hold across every copy of the API.
 
 | Method and path | What it does |
 |---|---|
@@ -144,7 +144,7 @@ Signed-in and API-key routes are limited per organization too: quotes 60 a minut
 | `POST /v1/public/bank-accounts/resolve` | `{ bank_code, account_number }` to `{ bank_code, bank_name, account_number, account_name }`, with the number masked |
 | `GET /v1/public/price?amount_ngn=` | Indicative price from the anchor's SEP-38 `GET /price`: `pay_usdc`, `fee_usdc`, `total_usdc`, `indicative: true`. Creates no quote; the firm price comes with the x402 payout |
 | `POST /v1/x402/payouts`, `GET /v1/x402/payouts/{id}` | Agent payouts over x402 (below) |
-| `GET /v1/x402/payouts/{id}/receipt` | The payout's rate receipt: executed rate, CBN rate and its source, `gap_bps` with a plain sentence, the fee on its own line, the masked bank account, the bank reference and the on-chain receipt (`null` until the settler writes it) |
+| `GET /v1/x402/payouts/{id}/receipt` | The payout's rate receipt: executed rate, CBN rate and its source, `gap_bps` with a plain sentence, the fee on its own line, the masked bank account, the bank reference and the on-chain receipt (`null` until the settler writes it). Until the payout is funded the account holder's name is masked (`A** O*****`) |
 
 Behind a proxy, set `API_TRUST_PROXY` so limits count the forwarded caller, not the proxy: `1` behind one platform proxy such as Railway's (a forged `X-Forwarded-For` changes nothing), or the addresses of the proxies in front. `true` believes the leftmost forwarded address and only suits a proxy that overwrites the header. See `DEPLOY.md`.
 
@@ -218,8 +218,8 @@ Any 2xx within 10 seconds acknowledges. Anything else is retried with exponentia
 
 `POST /v1/x402/payouts` with `{ amount_ngn, bank_code, account_number, reference, refund_to }`. No account and no key: the payment is the authorisation. `refund_to` is the agent's own G... wallet; refunds go there and it scopes `reference`.
 
-1. The first call returns `402 Payment Required`. The `PAYMENT-REQUIRED` header (and the body) carry x402 v2 requirements: `scheme: exact`, `network: stellar:testnet`, `asset` the USDC contract, `amount` the quote's total in 7-decimal units, `payTo` the anchor account behind the payout's deposit address, `maxTimeoutSeconds: 120`, fees sponsored. The body adds the quote (with `account_name` and the fee as its own line) and the payout.
-2. The agent checks the name and the amount, signs the USDC transfer and repeats the same request with `PAYMENT-SIGNATURE` (`X-PAYMENT` is accepted for v1 clients).
+1. The first call returns `402 Payment Required`. The `PAYMENT-REQUIRED` header (and the body) carry x402 v2 requirements: `scheme: exact`, `network: stellar:testnet`, `asset` the USDC contract, `amount` the quote's total in 7-decimal units, `payTo` the anchor account behind the payout's deposit address, `maxTimeoutSeconds: 120`, fees sponsored. The body adds the quote (the fee as its own line, `account_name` masked to first letters such as `A** O*****`, so an unpaid 402 is no free name lookup) and the payout.
+2. The agent checks the full name first with `POST /v1/public/bank-accounts/resolve`, compares it with the masked one and the amount, signs the USDC transfer and repeats the same request with `PAYMENT-SIGNATURE` (`X-PAYMENT` is accepted for v1 clients).
 3. Payline verifies through the facilitator, checks the limits, settles once, and answers `200` with the Payout, `x402.transaction` and a `PAYMENT-RESPONSE` header. The payout's `status` then advances as the anchor sees the deposit: `funded`, `settled` (on-chain receipt), `paying_bank`, `paid`.
 4. The agent reads `GET /v1/x402/payouts/{id}` (public by id, x402 payouts only) until `paid`.
 

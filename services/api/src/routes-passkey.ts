@@ -49,7 +49,7 @@ export function registerPasskeyRoutes(app: FastifyInstance, o: PasskeyRoutesOpti
 
   app.post("/v1/passkey-wallet/challenge", async (request) => {
     const who = await session(request.headers.authorization);
-    o.limiter.hit("passkey_wallet", who.userId);
+    await o.limiter.hit("passkey_wallet", who.userId);
     const { challenge, expiresAt } = await o.wallets.challenge(who);
     return { challenge, expires_at: expiresAt.toISOString() };
   });
@@ -86,7 +86,7 @@ export function registerPasskeyRoutes(app: FastifyInstance, o: PasskeyRoutesOpti
     },
     async (request, reply) => {
       const who = await session(request.headers.authorization);
-      o.limiter.hit("passkey_wallet", who.userId);
+      await o.limiter.hit("passkey_wallet", who.userId);
       const b = request.body;
       const wallet = await o.wallets.create(who, {
         credentialId: b.credential_id,

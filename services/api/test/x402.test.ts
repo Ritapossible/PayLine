@@ -52,7 +52,7 @@ describe.skipIf(!url)("x402 payouts for agents", () => {
     return res.json<Required402>();
   }
 
-  it("answers 402 with x402 requirements to the anchor's plain address and the bank's account name", async () => {
+  it("answers 402 with x402 requirements to the anchor's plain address and the account name masked", async () => {
     const res = await call(body());
     expect(res.statusCode).toBe(402);
     expect(res.headers["cache-control"]).toBe("private, no-store");
@@ -72,8 +72,11 @@ describe.skipIf(!url)("x402 payouts for agents", () => {
       extra: { areFeesSponsored: true },
     });
     expect(b.payout.funding.deposit_address).toMatch(/^M/);
-    expect(b.quote).toMatchObject({ amount_ngn: "20000.00", total_usdc: "36.3324439", bank: { account_name: "ADA OKAFOR" } });
-    expect(b.resource.description).toContain("ADA OKAFOR");
+    // An unpaid 402 is no free name lookup: the name is masked (the public name check is limited per IP).
+    expect(b.quote).toMatchObject({ amount_ngn: "20000.00", total_usdc: "36.3324439", bank: { account_name: "A** O*****" } });
+    expect(b.resource.description).toContain("A** O*****");
+    expect(JSON.stringify(b)).not.toContain("OKAFOR");
+    expect(String(res.headers["payment-required"])).not.toContain("OKAFOR");
     expect(b.resource.description).toContain("Live Stellar Testnet settlement · sandbox bank payout");
   });
 

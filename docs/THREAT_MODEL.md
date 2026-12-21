@@ -57,7 +57,7 @@ Scope: the code on `main` as of 17 December 2026, run on Stellar testnet with th
 | A failed bank payout keeps the user's money | The naira leg's USDC goes back to the payee's own wallet (payroll) or `refund_to` (payout); `mark_refunded` records it | anchor settler, contract |
 | A late or wrong-amount deposit is kept | It is refunded, never kept | `services/anchor/src/deposits.ts` |
 | An agent drains a bank account or a wallet over x402 | Caps in code: per payout and per rolling 24 hours, counted for the paying wallet, the refund wallet and the bank account, with advisory locks so two requests cannot both pass | `services/api/src/x402.ts` |
-| Enumerating bank account names | Name lookups are limited to 10 a minute per caller | `services/api/src/rate-limit.ts` |
+| Enumerating bank account names | Keyless name lookups are limited to 10 a minute per IP (IPv6 by /64). Signed-in name checks, bank-account registration and quotes are limited per organization and per IP, since a new organization costs only a new Stellar key; sign-in itself is limited per IP. The x402 `402` answer and the receipt of an unfunded x402 payout show the account name masked (`A** O*****`). Counts are in Postgres, shared by every copy | `services/api/src/rate-limit.ts` |
 | Forged `X-Forwarded-For` to dodge rate limits | The API and MCP server trust forwarding headers only from configured proxies (`API_TRUST_PROXY`, `MCP_TRUST_PROXY`) | `services/api/src/server.ts` |
 | Webhook forgery | Deliveries are signed with HMAC-SHA256 over timestamp and body; the SDK's `verifyWebhook()` checks them | `services/api/src/webhooks.ts`, `packages/sdk` |
 | Webhook SSRF into our network | https on a public host only; every send re-resolves DNS and refuses private, loopback and link-local addresses; no redirects | `services/api/src/webhooks.ts` |
@@ -84,7 +84,7 @@ These remain open. Each is acceptable on testnet and must be closed before real 
 | Single-contribution Groth16 phase 2 | Whoever kept that randomness could forge private-receipt proofs | Multi-party ceremony before any real use |
 | Anchor is our own sandbox | It is trusted to hold deposits and run refunds correctly | A licensed anchor, with SEP-24/31 where it applies |
 | Settler key can mark a receipt paid or refunded once | A stolen settler key could record a false bank outcome (but not change amounts) | KMS signer; reconcile against the bank's own records |
-| In-memory public rate limits | Several API copies each allow the full rate | Shared store (Postgres or Redis) or a platform WAF rule |
+| Rate limits per IP | A caller with many IPv4 addresses or many /64s gets more | A platform WAF rule; per-account limits at the bank rail |
 | Webhook master key | One leak exposes every endpoint secret | Versioned secrets and rotation (`ARCHITECTURE.md`, "Webhooks") |
 | No upgrade path in the contract | Fixes need a redeploy and a new contract id | Deliberate for now; reviewed before mainnet |
 | Persistent storage grows with every receipt | Rent cost over time | Archival plan in `ARCHITECTURE.md`, "Storage and archival" |

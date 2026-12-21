@@ -1,6 +1,6 @@
 // x402 for agents: an agent with no Payline account pays a Nigerian bank
-// account over HTTP. The first call answers 402 with a firm quote (and the
-// bank's account name) and x402 payment requirements for exactly the payout's
+// account over HTTP. The first call answers 402 with a firm quote (with the
+// account holder's name masked) and x402 payment requirements for exactly the payout's
 // total in USDC. The agent signs a USDC transfer and retries; we verify, check
 // the limits, tell the anchor which wallet will pay, then the facilitator
 // settles it on Stellar and the anchor takes it from there.
@@ -20,6 +20,7 @@ import type { PaymentPayload, PaymentRequired, PaymentRequirements, SettleRespon
 import { NGN_DECIMALS, formatUnits, newId } from "@payline/shared";
 import { withTransaction, type Db } from "./db.js";
 import { ApiError } from "./errors.js";
+import { maskName } from "./bodies.js";
 import type { Payout, PayoutService, Quote } from "./payouts.js";
 
 export const X402_NETWORK = "stellar:testnet";
@@ -213,7 +214,7 @@ export class X402Service {
       requirements,
       {
         url: this.#o.resourceUrl,
-        description: `Pay ${naira(quote.amountKobo)} to ${quote.bank.accountName} at ${quote.bank.name} (Live Stellar Testnet settlement · sandbox bank payout)`,
+        description: `Pay ${naira(quote.amountKobo)} to ${maskName(quote.bank.accountName)} at ${quote.bank.name} (Live Stellar Testnet settlement · sandbox bank payout)`,
         mimeType: "application/json",
         serviceName: "Payline",
       },

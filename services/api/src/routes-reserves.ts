@@ -26,7 +26,7 @@ const at = (seconds: number) => new Date(seconds * 1000).toISOString();
 
 export function registerReservesRoutes(app: FastifyInstance, o: ReservesRoutesOptions): void {
   app.get("/v1/reserves", async (request) => {
-    o.limiter.hit("read", request.ip);
+    await o.limiter.hitIp("read", request.ip);
     let reserves: ChainReserves;
     let oracle: ChainOracleRate;
     try {

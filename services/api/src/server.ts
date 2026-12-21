@@ -15,7 +15,7 @@ import { registerPayoutRoutes, type PayoutRoutesOptions } from "./routes-payouts
 import { registerPublicRoutes } from "./routes-public.js";
 import { registerReservesRoutes, type ReservesReader } from "./routes-reserves.js";
 import { registerX402Routes } from "./routes-x402.js";
-import { RateLimiter } from "./rate-limit.js";
+import { PgRateStore, RateLimiter } from "./rate-limit.js";
 import { registerWebhookRoutes } from "./routes-webhooks.js";
 import type { WebhookService } from "./webhooks.js";
 import type { WorkerStatus } from "./worker.js";
@@ -46,7 +46,7 @@ export interface ServerOptions {
   readonly passkeyWallets?: PasskeyWalletService;
   /** Proof of reserves and the oracle rate, read from the contract; the route is left out when absent. */
   readonly reserves?: { readonly reader: ReservesReader; readonly contractId: string };
-  /** Counts keyless requests per caller; one per process unless a test passes its own. */
+  /** Counts requests per caller and group; by default in Postgres, shared by every copy of the API. */
   readonly limiter?: RateLimiter;
   /** Trust X-Forwarded-For from a proxy in front (a hop count behind Railway and the like), so limits count real callers. */
   readonly trustProxy?: boolean | number | readonly string[];
@@ -192,11 +192,15 @@ export function buildServer(o: ServerOptions): FastifyInstance {
       .send([`NETWORK_PASSPHRASE="${o.networkPassphrase}"`, `SIGNING_KEY="${o.signingKey}"`, `WEB_AUTH_ENDPOINT="${o.baseUrl}/v1/auth/stellar"`, ""].join("\n")),
   );
 
+  const limiter = o.limiter ?? new RateLimiter({ store: new PgRateStore(o.db) });
+
   // Stellar sign-in (SEP-10): GET a challenge for an account, sign it, POST it back for a token.
+  // Limited per caller IP: a sign-in creates an organization, and every new organization gets fresh limits.
   app.get<{ Querystring: { account: string } }>(
     "/v1/auth/stellar",
     { schema: { querystring: { type: "object", required: ["account"], properties: { account: { type: "string", maxLength: 56 } } } } },
-    (request) => {
+    async (request) => {
+      await limiter.hitIp("auth", request.ip);
       try {
         return { transaction: o.sep10.challenge(request.query.account), network_passphrase: o.networkPassphrase };
       } catch (error) {
@@ -208,7 +212,10 @@ export function buildServer(o: ServerOptions): FastifyInstance {
   app.post<{ Body: { transaction: string } }>(
     "/v1/auth/stellar",
     { schema: { body: { type: "object", required: ["transaction"], properties: { transaction: { type: "string", maxLength: 8192 } } } } },
-    async (request) => ({ token: await o.sep10.token(request.body.transaction) }),
+    async (request) => {
+      await limiter.hitIp("auth", request.ip);
+      return { token: await o.sep10.token(request.body.transaction) };
+    },
   );
 
   app.get("/v1/auth/methods", () => ({ privy: o.auth.privyEnabled, stellar: true, passkey_wallet: Boolean(o.passkeyWallets && o.payroll) }));
@@ -220,6 +227,7 @@ export function buildServer(o: ServerOptions): FastifyInstance {
     "/v1/me/sign-in-methods",
     { schema: { body: { type: "object", required: ["token"], properties: { token: { type: "string", maxLength: 8192 } } } } },
     async (request) => {
+      await limiter.hitIp("auth", request.ip);
       const session = await o.auth.session(request.headers.authorization);
       await linkIdentity(o.db, session.userId, await o.auth.identity(request.body.token));
       return meBody(await getMe(o.db, session));
@@ -252,7 +260,6 @@ export function buildServer(o: ServerOptions): FastifyInstance {
     keyBody(await revokeKey(o.db, await o.auth.session(request.headers.authorization), request.params.id)),
   );
 
-  const limiter = o.limiter ?? new RateLimiter();
   if (o.payouts) {
     registerPayoutRoutes(app, { ...o.payouts, auth: o.auth, limiter });
     registerPublicRoutes(app, { banks: o.payouts.banks, payouts: o.payouts.payouts, limiter });
