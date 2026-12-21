@@ -64,7 +64,7 @@ describe.skipIf(!url)("treasury funding over CCTP", () => {
   /** One worker pass, then the clock past any backoff. */
   const tick = async () => {
     await h.funding.syncDue();
-    h.clock.offsetMs += 61_000;
+    h.clock.offsetMs += 121_000;
   };
   /** The message Circle would attest for this intent's burn. */
   const attest = (f: FundingBody, o: { feeExecuted?: bigint; nonce?: `0x${string}`; tweak?: (m: BurnMessageV2) => BurnMessageV2 } = {}) => {
@@ -300,6 +300,44 @@ describe.skipIf(!url)("treasury funding over CCTP", () => {
     h.receiver.down = false;
     await tick();
     expect(h.receiver.sent).toHaveLength(1);
+  });
+
+  it("backs off while Circle has no attestation, and gives up a day after the burn was linked", async () => {
+    const f = await burned();
+    const next = async () =>
+      (await h.db.query<{ next_check_at: Date; checks: number }>("select next_check_at, checks from funding_intents where id = $1", [f.id])).rows[0];
+    const delays: number[] = [];
+    for (let i = 0; i < 7; i++) {
+      const now = Date.now() + h.clock.offsetMs;
+      await h.funding.syncDue();
+      delays.push(Math.round(((await next())?.next_check_at.getTime() ?? 0) - now) / 1000);
+      h.clock.offsetMs += 121_000;
+    }
+    // 5 s doubling to two minutes, by the number of checks, instead of every 5 s for ever.
+    expect(delays.map((d) => Math.round(d))).toEqual([5, 10, 20, 40, 80, 120, 120]);
+    expect(h.attestations.asked).toHaveLength(7);
+
+    h.clock.offsetMs += 24 * 60 * 60_000;
+    await h.funding.syncDue();
+    expect((await read(f.id)).body).toMatchObject({ status: "failed", failure: { code: "attestation_timeout" } });
+    const calls = h.attestations.asked.length;
+    h.clock.offsetMs += 121_000;
+    await h.funding.syncDue();
+    expect(h.attestations.asked).toHaveLength(calls);
+  });
+
+  it("caps the intents an organization has in progress at once", async () => {
+    for (let i = 0; i < 10; i++) expect((await create({ source_chain: "base_sepolia", amount_usdc: "25", reference: `cap-${i}` })).status).toBe(201);
+    const over = await create({ source_chain: "base_sepolia", amount_usdc: "25", reference: "cap-10" });
+    expect(over.status).toBe(422);
+    expect(over.body).toMatchObject({ code: "too_many_funding_intents" });
+    // A repeat of an existing reference is still answered.
+    expect((await create({ source_chain: "base_sepolia", amount_usdc: "25", reference: "cap-3" })).status).toBe(200);
+    // One that ended frees a place; so does one with no burn after a day.
+    await h.db.query("update funding_intents set status = 'failed', failure_code = 'message_mismatch', failure_message = 'x' where reference = 'cap-0'");
+    expect((await create({ source_chain: "base_sepolia", amount_usdc: "25", reference: "cap-10" })).status).toBe(201);
+    await h.db.query("update funding_intents set created_at = now() - interval '25 hours' where reference = 'cap-1'");
+    expect((await create({ source_chain: "base_sepolia", amount_usdc: "25", reference: "cap-11" })).status).toBe(201);
   });
 
   it("builds a message the decoder reads back as Circle's layout", () => {

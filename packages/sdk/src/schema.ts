@@ -1013,7 +1013,7 @@ export interface components {
         };
         Error: {
             /** @enum {string} */
-            code: "invalid_request" | "unauthorized" | "invalid_key" | "forbidden" | "not_found" | "quote_expired" | "identity_in_use" | "identity_conflict" | "quote_used" | "reference_used" | "account_not_found" | "invalid_amount" | "over_payment_limit" | "over_daily_limit" | "over_wallet_limit" | "payer_busy" | "too_many_keys" | "too_many_endpoints" | "burn_already_linked" | "invalid_claim" | "receipt_not_paid" | "receipt_not_committed" | "claim_not_provable" | "private_proofs_unavailable" | "rate_check_failed" | "rate_limited" | "upstream_error" | "bank_unavailable" | "anchor_unavailable" | "sign_in_unavailable" | "chain_unavailable" | "destination_changed" | "transaction_expired" | "transaction_mismatch" | "payee_not_ready" | "treasury_short" | "bank_account_unknown" | "x402_unavailable" | "internal";
+            code: "invalid_request" | "unauthorized" | "invalid_key" | "forbidden" | "not_found" | "quote_expired" | "identity_in_use" | "identity_conflict" | "quote_used" | "reference_used" | "account_not_found" | "invalid_amount" | "over_payment_limit" | "over_daily_limit" | "over_wallet_limit" | "payer_busy" | "too_many_keys" | "too_many_endpoints" | "too_many_funding_intents" | "burn_already_linked" | "invalid_claim" | "receipt_not_paid" | "receipt_not_committed" | "claim_not_provable" | "private_proofs_unavailable" | "rate_check_failed" | "rate_limited" | "upstream_error" | "bank_unavailable" | "anchor_unavailable" | "sign_in_unavailable" | "chain_unavailable" | "destination_changed" | "transaction_expired" | "transaction_mismatch" | "payee_not_ready" | "treasury_short" | "bank_account_unknown" | "x402_unavailable" | "internal";
             message: string;
             network?: components["schemas"]["Network"];
         };
@@ -1562,7 +1562,7 @@ export interface components {
             received_at?: string | null;
             failure?: {
                 /** @enum {string} */
-                code: "ambiguous_burn" | "message_mismatch" | "nonce_used" | "receive_refused" | "receive_failed";
+                code: "ambiguous_burn" | "message_mismatch" | "nonce_used" | "receive_refused" | "receive_failed" | "attestation_timeout";
                 message: string;
             } | null;
             /** Format: date-time */

@@ -1505,6 +1505,7 @@ components:
             - payer_busy
             - too_many_keys
             - too_many_endpoints
+            - too_many_funding_intents
             - burn_already_linked
             - invalid_claim
             - receipt_not_paid
@@ -2104,7 +2105,7 @@ components:
           type: [object, "null"]
           required: [code, message]
           properties:
-            code: { type: string, enum: [ambiguous_burn, message_mismatch, nonce_used, receive_refused, receive_failed] }
+            code: { type: string, enum: [ambiguous_burn, message_mismatch, nonce_used, receive_refused, receive_failed, attestation_timeout] }
             message: { type: string }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }

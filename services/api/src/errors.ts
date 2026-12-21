@@ -24,6 +24,7 @@ export const ERROR_STATUS = {
   bank_account_unknown: 422,
   too_many_keys: 422,
   too_many_endpoints: 422,
+  too_many_funding_intents: 422,
   burn_already_linked: 409,
   invalid_claim: 400,
   receipt_not_paid: 409,
