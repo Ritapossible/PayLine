@@ -142,7 +142,7 @@ export interface paths {
         put?: never;
         /**
          * Create an API key
-         * @description The secret (`pl_test_...`) is in this response only. At most 20 active keys per organization.
+         * @description The secret (`pl_test_...`) is in this response only. At most 20 active keys per organization. Optional daily limits cap the naira and the USDC of payouts created with the key per rolling 24 hours (`422 over_key_limit`).
          */
         post: operations["createApiKey"];
         delete?: never;
@@ -168,7 +168,11 @@ export interface paths {
         delete: operations["revokeApiKey"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Set or clear an API key's daily limits
+         * @description Signed-in owner only. Send the limits to change; `null` removes one. They apply to payouts created from now on, counting the key's payouts of the last 24 hours (expired ones excluded).
+         */
+        patch: operations["updateApiKey"];
         trace?: never;
     };
     "/v1/banks": {
@@ -1038,7 +1042,7 @@ export interface components {
         };
         Error: {
             /** @enum {string} */
-            code: "invalid_request" | "unauthorized" | "invalid_key" | "forbidden" | "not_found" | "quote_expired" | "identity_in_use" | "identity_conflict" | "quote_used" | "reference_used" | "account_not_found" | "invalid_amount" | "over_payment_limit" | "over_daily_limit" | "over_wallet_limit" | "payer_busy" | "too_many_keys" | "too_many_endpoints" | "too_many_funding_intents" | "burn_already_linked" | "invalid_claim" | "receipt_not_paid" | "receipt_not_committed" | "claim_not_provable" | "private_proofs_unavailable" | "rate_check_failed" | "rate_limited" | "relayer_budget_exceeded" | "upstream_error" | "bank_unavailable" | "anchor_unavailable" | "sign_in_unavailable" | "chain_unavailable" | "destination_changed" | "transaction_expired" | "transaction_mismatch" | "payee_not_ready" | "treasury_short" | "bank_account_unknown" | "x402_unavailable" | "internal";
+            code: "invalid_request" | "unauthorized" | "invalid_key" | "forbidden" | "not_found" | "quote_expired" | "identity_in_use" | "identity_conflict" | "quote_used" | "reference_used" | "account_not_found" | "invalid_amount" | "over_payment_limit" | "over_daily_limit" | "over_key_limit" | "over_wallet_limit" | "payer_busy" | "too_many_keys" | "too_many_endpoints" | "too_many_funding_intents" | "burn_already_linked" | "invalid_claim" | "receipt_not_paid" | "receipt_not_committed" | "claim_not_provable" | "private_proofs_unavailable" | "rate_check_failed" | "rate_limited" | "relayer_budget_exceeded" | "upstream_error" | "bank_unavailable" | "anchor_unavailable" | "sign_in_unavailable" | "chain_unavailable" | "destination_changed" | "transaction_expired" | "transaction_mismatch" | "payee_not_ready" | "treasury_short" | "bank_account_unknown" | "x402_unavailable" | "internal";
             message: string;
             network?: components["schemas"]["Network"];
         };
@@ -1072,8 +1076,16 @@ export interface components {
             last_used_at: string | null;
             /** Format: date-time */
             revoked_at: string | null;
+            /** @description Most naira of payouts created with this key per rolling 24 hours; null: no limit */
+            daily_limit_ngn: string | null;
+            /** @description Most USDC (payout totals) created with this key per rolling 24 hours; null: no limit */
+            daily_limit_usdc: string | null;
             network?: components["schemas"]["Network"];
         };
+        /** @description Naira per rolling 24 hours, above zero; null for no limit. */
+        DailyLimitNgn: string | null;
+        /** @description USDC per rolling 24 hours, above zero; null for no limit. */
+        DailyLimitUsdc: string | null;
         Bank: {
             code: string;
             name: string;
@@ -1915,6 +1927,8 @@ export interface operations {
             content: {
                 "application/json": {
                     name: string;
+                    daily_limit_ngn?: components["schemas"]["DailyLimitNgn"];
+                    daily_limit_usdc?: components["schemas"]["DailyLimitUsdc"];
                 };
             };
         };
@@ -1956,6 +1970,39 @@ export interface operations {
                     "application/json": components["schemas"]["ApiKey"];
                 };
             };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    updateApiKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    daily_limit_ngn?: components["schemas"]["DailyLimitNgn"];
+                    daily_limit_usdc?: components["schemas"]["DailyLimitUsdc"];
+                };
+            };
+        };
+        responses: {
+            /** @description The key with its limits. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiKey"];
+                };
+            };
+            400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];

@@ -6,6 +6,7 @@ import { AnchorError, type AnchorClient, type AnchorPayout, type AnchorPayoutSta
 import { payoutBody } from "./bodies.js";
 import { ApiError } from "./errors.js";
 import { recordEvent } from "./events.js";
+import { checkKeyLimits, keyLimitLock, keyLimits } from "./keys.js";
 
 export type PayoutStatus = AnchorPayoutStatus;
 export const PAYOUT_STATUSES: readonly PayoutStatus[] = ["awaiting_funds", "funded", "settled", "paying_bank", "paid", "expired", "refunding", "refunded", "needs_support"];
@@ -305,6 +306,23 @@ export class PayoutService {
       throw new ApiError("quote_used", "this quote already has a payout");
     }
 
+    // A key with daily limits: check and create under the key's lock, so two payouts cannot both slip under.
+    const limits = actor.keyId ? await keyLimits(this.#db, actor.keyId) : null;
+    if (actor.keyId && limits) {
+      const keyId = actor.keyId;
+      return withTransaction(this.#db, async (client) => {
+        await keyLimitLock(client, keyId);
+        const again = await this.#byReference(client, actor.organizationId, input.reference);
+        if (again) return { payout: sameRequest(again, input), created: false };
+        await checkKeyLimits(client, keyId, limits, { kobo: quote.amountKobo, usdc: quote.totalUsdc }, this.#now());
+        return this.#create(client, actor, input, quote);
+      });
+    }
+    return this.#create(this.#db, actor, input, quote);
+  }
+
+  /** Asks the anchor for the payout and records it (the anchor's reference makes a retry reach the same one). */
+  async #create(q: Queryable, actor: Actor, input: { quoteId: string; reference: string; refundTo?: string }, quote: Quote): Promise<{ payout: Payout; created: boolean }> {
     const a = await call(() =>
       this.#anchor.createPayout({
         quoteId: quote.anchorQuoteId,
@@ -316,7 +334,7 @@ export class PayoutService {
       throw new ApiError("upstream_error", "the payout service answered for a different quote");
     }
 
-    const inserted = await this.#db.query(
+    const inserted = await q.query(
       `insert into payouts (id, organization_id, quote_id, reference, anchor_payout_id, status, funding_mode, deposit_address,
          funds_deadline, total_usdc, amount_kobo, refund_to, deposit_tx, receipt_tx, refund_tx, bank_transfer_id, bank_reference,
          failure, created_by_key, created_by_user, created_by_agent, next_sync_at)
@@ -348,7 +366,7 @@ export class PayoutService {
     );
     if (inserted.rows[0]) return { payout: toPayout(inserted.rows[0] as Row), created: true };
     // A concurrent request with the same reference won the insert; answer with its payout.
-    const winner = await this.#byReference(this.#db, actor.organizationId, input.reference);
+    const winner = await this.#byReference(q, actor.organizationId, input.reference);
     if (!winner) throw new ApiError("quote_used", "this quote already has a payout");
     return { payout: sameRequest(winner, input), created: false };
   }

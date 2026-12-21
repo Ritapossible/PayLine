@@ -4,7 +4,8 @@ import { getMe, linkIdentity, renameOrganization, type Me } from "./accounts.js"
 import type { Authenticator } from "./auth.js";
 import type { Db } from "./db.js";
 import { ApiError } from "./errors.js";
-import { createKey, listKeys, revokeKey, type ApiKey } from "./keys.js";
+import { NGN_DECIMALS, USDC_DECIMALS, formatUnits, parseNgn, parseUsdc } from "@payline/shared";
+import { createKey, listKeys, revokeKey, updateKeyLimits, type ApiKey, type KeyLimits } from "./keys.js";
 import { registerFundingRoutes } from "./routes-funding.js";
 import type { FundingService } from "./funding.js";
 import { registerPasskeyRoutes } from "./routes-passkey.js";
@@ -64,7 +65,21 @@ const keyBody = (k: ApiKey) => ({
   created_at: k.createdAt.toISOString(),
   last_used_at: k.lastUsedAt?.toISOString() ?? null,
   revoked_at: k.revokedAt?.toISOString() ?? null,
+  daily_limit_ngn: k.limits.dailyKobo === null ? null : formatUnits(k.limits.dailyKobo, NGN_DECIMALS, NGN_DECIMALS),
+  daily_limit_usdc: k.limits.dailyUsdc === null ? null : formatUnits(k.limits.dailyUsdc, USDC_DECIMALS, USDC_DECIMALS),
 });
+
+/** Daily limits as the API takes them: decimal strings, null for none. */
+const LIMIT_NGN = { type: ["string", "null"], pattern: "^[0-9]{1,10}(\\.[0-9]{1,2})?$" } as const;
+const LIMIT_USDC = { type: ["string", "null"], pattern: "^[0-9]{1,12}(\\.[0-9]{1,7})?$" } as const;
+
+function limitsFrom(body: { daily_limit_ngn?: string | null; daily_limit_usdc?: string | null }): Partial<KeyLimits> {
+  const out: { dailyKobo?: bigint | null; dailyUsdc?: bigint | null } = {};
+  if (body.daily_limit_ngn !== undefined) out.dailyKobo = body.daily_limit_ngn === null ? null : parseNgn(body.daily_limit_ngn);
+  if (body.daily_limit_usdc !== undefined) out.dailyUsdc = body.daily_limit_usdc === null ? null : parseUsdc(body.daily_limit_usdc);
+  if (out.dailyKobo === 0n || out.dailyUsdc === 0n) throw new ApiError("invalid_request", "a daily limit must be above zero; send null for no limit");
+  return out;
+}
 
 const meBody = (me: Me) => ({
   id: me.userId,
@@ -246,14 +261,30 @@ export function buildServer(o: ServerOptions): FastifyInstance {
 
   app.get("/v1/api-keys", async (request) => ({ data: (await listKeys(o.db, await o.auth.session(request.headers.authorization))).map(keyBody) }));
 
-  app.post<{ Body: { name: string } }>(
+  app.post<{ Body: { name: string; daily_limit_ngn?: string | null; daily_limit_usdc?: string | null } }>(
     "/v1/api-keys",
-    { schema: { body: { type: "object", required: ["name"], additionalProperties: false, properties: { name: name(60) } } } },
+    {
+      schema: {
+        body: { type: "object", required: ["name"], additionalProperties: false, properties: { name: name(60), daily_limit_ngn: LIMIT_NGN, daily_limit_usdc: LIMIT_USDC } },
+      },
+    },
     async (request, reply) => {
       const session = await o.auth.session(request.headers.authorization);
-      const { key, secret } = await createKey(o.db, session, request.body.name.trim());
+      const limits = limitsFrom(request.body);
+      const { key, secret } = await createKey(o.db, session, request.body.name.trim(), { dailyKobo: limits.dailyKobo ?? null, dailyUsdc: limits.dailyUsdc ?? null });
       return reply.status(201).send({ ...keyBody(key), secret });
     },
+  );
+
+  // The owner sets or clears a key's daily limits; enforced on every payout made with the key.
+  app.patch<{ Params: { id: string }; Body: { daily_limit_ngn?: string | null; daily_limit_usdc?: string | null } }>(
+    "/v1/api-keys/:id",
+    {
+      schema: {
+        body: { type: "object", additionalProperties: false, minProperties: 1, properties: { daily_limit_ngn: LIMIT_NGN, daily_limit_usdc: LIMIT_USDC } },
+      },
+    },
+    async (request) => keyBody(await updateKeyLimits(o.db, await o.auth.session(request.headers.authorization), request.params.id, limitsFrom(request.body))),
   );
 
   app.delete<{ Params: { id: string } }>("/v1/api-keys/:id", async (request) =>

@@ -242,7 +242,10 @@ paths:
       tags: [API keys]
       operationId: createApiKey
       summary: Create an API key
-      description: The secret (`pl_test_...`) is in this response only. At most 20 active keys per organization.
+      description: >-
+        The secret (`pl_test_...`) is in this response only. At most 20 active keys per organization.
+        Optional daily limits cap the naira and the USDC of payouts created with the key per rolling
+        24 hours (`422 over_key_limit`).
       requestBody:
         required: true
         content:
@@ -253,6 +256,8 @@ paths:
               additionalProperties: false
               properties:
                 name: { type: string, minLength: 1, maxLength: 60 }
+                daily_limit_ngn: { $ref: "#/components/schemas/DailyLimitNgn" }
+                daily_limit_usdc: { $ref: "#/components/schemas/DailyLimitUsdc" }
       responses:
         "201":
           description: The new key and its secret.
@@ -271,6 +276,36 @@ paths:
         "422": { $ref: "#/components/responses/Error" }
 
   /v1/api-keys/{id}:
+    patch:
+      tags: [API keys]
+      operationId: updateApiKey
+      summary: Set or clear an API key's daily limits
+      description: >-
+        Signed-in owner only. Send the limits to change; `null` removes one. They apply to payouts
+        created from now on, counting the key's payouts of the last 24 hours (expired ones excluded).
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              additionalProperties: false
+              properties:
+                daily_limit_ngn: { $ref: "#/components/schemas/DailyLimitNgn" }
+                daily_limit_usdc: { $ref: "#/components/schemas/DailyLimitUsdc" }
+      responses:
+        "200":
+          description: The key with its limits.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiKey" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
     delete:
       tags: [API keys]
       operationId: revokeApiKey
@@ -1523,6 +1558,7 @@ components:
             - invalid_amount
             - over_payment_limit
             - over_daily_limit
+            - over_key_limit
             - over_wallet_limit
             - payer_busy
             - too_many_keys
@@ -1579,7 +1615,7 @@ components:
 
     ApiKey:
       type: object
-      required: [id, name, hint, created_at, last_used_at, revoked_at]
+      required: [id, name, hint, created_at, last_used_at, revoked_at, daily_limit_ngn, daily_limit_usdc]
       properties:
         id: { type: string }
         name: { type: string }
@@ -1587,7 +1623,17 @@ components:
         created_at: { type: string, format: date-time }
         last_used_at: { type: [string, "null"], format: date-time }
         revoked_at: { type: [string, "null"], format: date-time }
+        daily_limit_ngn: { type: [string, "null"], description: "Most naira of payouts created with this key per rolling 24 hours; null: no limit" }
+        daily_limit_usdc: { type: [string, "null"], description: "Most USDC (payout totals) created with this key per rolling 24 hours; null: no limit" }
         network: { $ref: "#/components/schemas/Network" }
+    DailyLimitNgn:
+      type: [string, "null"]
+      pattern: "^[0-9]{1,10}(\\.[0-9]{1,2})?$"
+      description: Naira per rolling 24 hours, above zero; null for no limit.
+    DailyLimitUsdc:
+      type: [string, "null"]
+      pattern: "^[0-9]{1,12}(\\.[0-9]{1,7})?$"
+      description: USDC per rolling 24 hours, above zero; null for no limit.
 
     Bank:
       type: object

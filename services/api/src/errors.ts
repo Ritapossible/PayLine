@@ -14,6 +14,7 @@ export const ERROR_STATUS = {
   invalid_amount: 422,
   over_payment_limit: 422,
   over_daily_limit: 422,
+  over_key_limit: 422,
   payer_busy: 409,
   destination_changed: 409,
   transaction_expired: 410,
