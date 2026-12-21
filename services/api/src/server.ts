@@ -197,7 +197,8 @@ export function buildServer(o: ServerOptions): FastifyInstance {
                 last_started_at: l.lastStartedAt?.toISOString() ?? null,
                 last_ok_at: l.lastOkAt?.toISOString() ?? null,
                 last_error_at: l.lastErrorAt?.toISOString() ?? null,
-                last_error: l.lastError,
+                // Anyone can read /health: the error's own text (hosts, queries, upstream answers) stays in the logs.
+                last_error: l.lastError === null ? null : "failed",
               },
             ]),
           ),

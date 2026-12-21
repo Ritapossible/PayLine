@@ -1553,7 +1553,10 @@ components:
                       last_started_at: { type: [string, "null"], format: date-time }
                       last_ok_at: { type: [string, "null"], format: date-time }
                       last_error_at: { type: [string, "null"], format: date-time }
-                      last_error: { type: [string, "null"] }
+                      last_error:
+                        type: [string, "null"]
+                        enum: [failed, null]
+                        description: Set to failed once a pass of this loop has failed (when is last_error_at); the error text is only in the logs.
         network: { $ref: "#/components/schemas/Network" }
 
     Error:

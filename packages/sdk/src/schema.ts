@@ -1034,7 +1034,11 @@ export interface components {
                         last_ok_at: string | null;
                         /** Format: date-time */
                         last_error_at: string | null;
-                        last_error: string | null;
+                        /**
+                         * @description Set to failed once a pass of this loop has failed (when is last_error_at); the error text is only in the logs.
+                         * @enum {string|null}
+                         */
+                        last_error: "failed" | null;
                     };
                 };
             };

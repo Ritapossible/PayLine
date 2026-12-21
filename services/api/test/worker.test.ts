@@ -167,14 +167,24 @@ describe.skipIf(!url)("GET /health", () => {
     const status = new WorkerStatus();
     status.setLeader(true, new Date("2026-12-21T10:00:00Z"));
     status.record("payout sync", { lastOkAt: new Date("2026-12-21T10:00:03Z"), passes: 1 });
+    status.record("webhook delivery", { lastErrorAt: new Date("2026-12-21T10:00:04Z"), lastError: "connect ECONNREFUSED 10.0.3.7:5432 (select * from webhook_deliveries)", passes: 1 });
     const app = server(db, status);
     const res = await app.inject({ method: "GET", url: "/health" });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({
       ok: true,
       database: "up",
-      worker: { leader: true, leader_since: "2026-12-21T10:00:00.000Z", loops: { "payout sync": { passes: 1, last_ok_at: "2026-12-21T10:00:03.000Z" } } },
+      worker: {
+        leader: true,
+        leader_since: "2026-12-21T10:00:00.000Z",
+        loops: {
+          "payout sync": { passes: 1, last_ok_at: "2026-12-21T10:00:03.000Z", last_error: null },
+          // The error's text is for the logs, not for anyone who reads /health.
+          "webhook delivery": { last_error_at: "2026-12-21T10:00:04.000Z", last_error: "failed" },
+        },
+      },
     });
+    expect(res.body).not.toContain("ECONNREFUSED");
     await app.close();
   });
 
