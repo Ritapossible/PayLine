@@ -17,12 +17,18 @@
 //!   secp256k1 signature, which must come from one of the attestors fixed in
 //!   the constructor;
 //! - keeps one proof per receipt. Anyone may submit it: the proof is the
-//!   authority, not the sender.
+//!   authority, not the sender. A proof of a transfer still in progress (for
+//!   example `PENDING_BILLING`) can later be replaced, once, by a proof that
+//!   the same transfer reached `SUCCESS`; a final proof is never replaced.
+//!   `is_final` and `final_transfer_id` say whether the stored proof is final.
+//! - refuses a receipt that was refunded, and a claim whose status says the
+//!   transfer failed or was reversed.
 //!
 //! The account number, account name and bank code are secret parameters of
-//! the request: the attestor saw them go to the bank, but they are never in
-//! the claim and never on chain. What this proves and what it does not is in
-//! `docs/BANK_PROOF.md`.
+//! the request: the attestor saw them go to the bank (inside TLS), but they
+//! are never in the claim and never on chain, so **the proof does not show
+//! which account received the naira**. What this proves and what it does not
+//! is in `docs/BANK_PROOF.md`.
 //!
 //! No admin, no upgrade, no setter. A new attestor or endpoint means a new
 //! deploy.
@@ -64,6 +70,13 @@ pub enum Error {
     ProofExists = 7,
     /// The claim is dated in the future.
     ClaimFromFuture = 8,
+    /// The receipt was refunded: there is no paid transfer to prove.
+    ReceiptRefunded = 9,
+    /// The bank's status says the transfer failed or was reversed.
+    TransferFailed = 10,
+    /// A final proof replacing a pending one must be for the same transfer,
+    /// observed later.
+    TransferMismatch = 11,
 }
 
 /// The values the attestor extracted from an accepted transfer.
@@ -76,6 +89,27 @@ pub struct AcceptedTransfer {
     pub status: String,
     /// The bank's own transfer id.
     pub transfer_id: String,
+}
+
+/// The bank's status for a transfer that has settled. Nomba's (see
+/// `packages/bank-rail/src/nomba.ts`, `mapStatus`).
+const FINAL_STATUS: &str = "SUCCESS";
+/// Statuses that mean the transfer failed or was reversed.
+const FAILED_STATUSES: [&str; 4] = [
+    "REFUND",
+    "REVERSED_BY_VENDOR",
+    "CANCELLED",
+    "PAYMENT_FAILED",
+];
+
+fn is_final_status(env: &Env, status: &String) -> bool {
+    *status == String::from_str(env, FINAL_STATUS)
+}
+
+fn is_failed_status(env: &Env, status: &String) -> bool {
+    FAILED_STATUSES
+        .iter()
+        .any(|s| *status == String::from_str(env, s))
 }
 
 /// One Reclaim claim about a Payline transfer, with its attestor signature.
@@ -154,6 +188,16 @@ fn config(env: &Env) -> Config {
         .expect("constructor sets the config")
 }
 
+fn load_proof(env: &Env, source: &ReceiptSource) -> Option<BankProof> {
+    let key = DataKey::Proof(source.clone());
+    let proof: Option<BankProof> = env.storage().persistent().get(&key);
+    if proof.is_some() {
+        let max = env.storage().max_ttl();
+        env.storage().persistent().extend_ttl(&key, max / 2, max);
+    }
+    proof
+}
+
 fn bump_instance(env: &Env) {
     let extend_to = INSTANCE_TTL.min(env.storage().max_ttl());
     env.storage()
@@ -218,6 +262,10 @@ impl BankProofContract {
 
     /// Checks a Reclaim claim about the bank transfer for `source` and records
     /// it. Anyone may call this; the attestor's signature is the authority.
+    ///
+    /// A stored proof is final once its status is `SUCCESS`. Until then, a
+    /// new claim that the same transfer reached `SUCCESS`, observed later,
+    /// replaces it; anything else is refused with `ProofExists`.
     pub fn prove_transfer(
         env: Env,
         source: ReceiptSource,
@@ -225,11 +273,18 @@ impl BankProofContract {
     ) -> Result<BankProof, Error> {
         bump_instance(&env);
         let key = DataKey::Proof(source.clone());
-        if env.storage().persistent().has(&key) {
-            return Err(Error::ProofExists);
+        let existing: Option<BankProof> = env.storage().persistent().get(&key);
+        if let Some(old) = &existing {
+            if is_final_status(&env, &old.status) || !is_final_status(&env, &claim.accepted.status)
+            {
+                return Err(Error::ProofExists);
+            }
         }
         let cfg = config(&env);
         check_claim(&env, &claim)?;
+        if is_failed_status(&env, &claim.accepted.status) {
+            return Err(Error::TransferFailed);
+        }
         if claim.timestamp_s > env.ledger().timestamp().saturating_add(MAX_CLOCK_SKEW) {
             return Err(Error::ClaimFromFuture);
         }
@@ -240,6 +295,9 @@ impl BankProofContract {
         };
         if receipt.ngn_out <= 0 {
             return Err(Error::NoNairaLeg);
+        }
+        if receipt.status == ReceiptStatus::Refunded {
+            return Err(Error::ReceiptRefunded);
         }
         let amount_kobo = claim::parse_naira(&claim.accepted.amount)?;
         if amount_kobo != receipt.ngn_out {
@@ -273,6 +331,12 @@ impl BankProofContract {
         if !cfg.attestors.contains(&attestor) {
             return Err(Error::BadSignature);
         }
+        if let Some(old) = &existing {
+            if old.transfer_id != claim.accepted.transfer_id || claim.timestamp_s <= old.observed_at
+            {
+                return Err(Error::TransferMismatch);
+            }
+        }
 
         let proof = BankProof {
             source: source.clone(),
@@ -301,7 +365,21 @@ impl BankProofContract {
 
     /// The bank proof for a receipt, if one was recorded.
     pub fn proof(env: Env, source: ReceiptSource) -> Option<BankProof> {
-        env.storage().persistent().get(&DataKey::Proof(source))
+        load_proof(&env, &source)
+    }
+
+    /// Whether the stored proof shows the transfer settled (`SUCCESS`), not
+    /// only accepted. False when there is no proof.
+    pub fn is_final(env: Env, source: ReceiptSource) -> bool {
+        load_proof(&env, &source).is_some_and(|p| is_final_status(&env, &p.status))
+    }
+
+    /// The bank's transfer id when the stored proof is final, else none. The
+    /// registry reads this before `mark_bank_paid` when bank proofs are required.
+    pub fn final_transfer_id(env: Env, source: ReceiptSource) -> Option<String> {
+        load_proof(&env, &source)
+            .filter(|p| is_final_status(&env, &p.status))
+            .map(|p| p.transfer_id)
     }
 
     /// The transfer reference Payline sends the bank for a receipt.
