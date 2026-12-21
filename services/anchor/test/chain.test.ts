@@ -1,9 +1,9 @@
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { Account, Keypair, Networks, Operation, TransactionBuilder, rpc, xdr, type Transaction } from "@stellar/stellar-sdk";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { Account, Keypair, Networks, NotFoundError, Operation, TransactionBuilder, rpc, xdr, type Horizon, type Transaction } from "@stellar/stellar-sdk";
 import { loadEnvFile } from "../src/config.js";
-import { Chain, ChainBusy, ChainOpFailed } from "../src/chain.js";
+import { Chain, ChainBusy, ChainOpFailed, ChainRejected, horizonHistory, isTransportError, type TxHistory } from "../src/chain.js";
 import { createDb, migrate, type Db } from "../src/db/index.js";
 
 loadEnvFile(resolve(dirname(fileURLToPath(import.meta.url)), "../../.."));
@@ -32,11 +32,19 @@ class FakeServer {
   sent: string[] = [];
   nextSend: { status: string; code?: string } = { status: "PENDING" };
   landOnSend: Landed = "SUCCESS";
+  /** The source account's current sequence number, as RPC reports it. */
+  sequence = "0";
+  sendThrows: Error | undefined;
+
+  getAccount(id: string) {
+    return Promise.resolve(new Account(id, this.sequence));
+  }
 
   getTransaction(hash: string) {
     return Promise.resolve({ status: this.landed.get(hash) ?? "NOT_FOUND" });
   }
   sendTransaction(tx: Transaction) {
+    if (this.sendThrows) return Promise.reject(this.sendThrows);
     const hash = Buffer.from(tx.hash()).toString("hex");
     this.sent.push(hash);
     const reply = this.nextSend;
@@ -60,7 +68,24 @@ describe.skipIf(!url)("Chain.once", () => {
   let server: FakeServer;
   let now = T0;
   let built = 0;
-  const chain = () => new Chain({ db, server: server as unknown as rpc.Server, networkPassphrase: Networks.TESTNET, now: () => now });
+  let history: TxHistory | undefined;
+  const chain = () =>
+    new Chain({ db, server: server as unknown as rpc.Server, networkPassphrase: Networks.TESTNET, now: () => now, ...(history ? { history } : {}) });
+  /** A history (Horizon) that knows `known`, and covers ledgers closed between `elder` and `latest`. */
+  const fakeHistory = (known: Map<string, "success" | "failed">, latest: number, elder = T0 - 86_400_000): TxHistory => ({
+    lookup: (hash) => Promise.resolve(known.get(hash) ?? "missing"),
+    coverage: () => Promise.resolve({ latestClosedAt: new Date(latest), elderClosedAt: new Date(elder) }),
+  });
+  /** Stores a transaction as if it was sent before a crash; it can land until T0 + 60 s. */
+  async function stored(subject: string, sequence: string): Promise<string> {
+    const tx = signedTx(sequence, T0);
+    const hash = Buffer.from(tx.hash()).toString("hex");
+    await db.query(
+      "insert into chain_ops (subject, kind, tx_hash, envelope_xdr, max_time, status, created_at) values ($1, 'refund', $2, $3, $4, 'prepared', $5)",
+      [subject, hash, tx.toXDR(), new Date(T0 + 60_000), new Date(T0)],
+    );
+    return hash;
+  }
   const prepare = () => {
     built++;
     return Promise.resolve(signedTx(String(built), now));
@@ -78,6 +103,7 @@ describe.skipIf(!url)("Chain.once", () => {
     server = new FakeServer();
     now = T0;
     built = 0;
+    history = undefined;
     await db.query("truncate chain_ops");
   });
 
@@ -134,6 +160,61 @@ describe.skipIf(!url)("Chain.once", () => {
     ]);
   });
 
+  it("never rebuilds a resent payment that RPC refuses with txBadSeq while it could still have landed", async () => {
+    const hash = await stored("po_b2a", "20");
+    server.nextSend = { status: "ERROR", code: "txBadSeq" };
+    server.sequence = "21"; // the sequence was used: maybe by this very transaction, with RPC lagging
+    await expect(chain().once("po_b2a", "refund", prepare)).rejects.toBeInstanceOf(ChainBusy);
+    expect(built).toBe(0);
+    const { rows } = await db.query("select tx_hash, status from chain_ops where subject = 'po_b2a'");
+    expect(rows).toEqual([{ tx_hash: hash, status: "prepared" }]);
+  });
+
+  it("finds an expired transaction RPC forgot in the full history instead of paying again", async () => {
+    const hash = await stored("po_b2b", "30");
+    now = T0 + 60_000 + 16_000;
+    server.sequence = "31";
+    history = fakeHistory(new Map([[hash, "success"]]), now);
+    expect(await chain().once("po_b2b", "refund", prepare)).toBe(hash);
+    expect(built).toBe(0);
+    expect(server.sent).toEqual([]);
+  });
+
+  it("waits when the sequence was used and the history cannot yet rule the transaction out", async () => {
+    const hash = await stored("po_b2c", "40");
+    now = T0 + 60_000 + 16_000;
+    server.sequence = "41";
+    await expect(chain().once("po_b2c", "refund", prepare)).rejects.toThrow(/no history is configured/);
+    history = fakeHistory(new Map(), T0 + 60_000); // Horizon has not ingested the ledger where it expired
+    await expect(chain().once("po_b2c", "refund", prepare)).rejects.toBeInstanceOf(ChainBusy);
+    history = fakeHistory(new Map(), now, T0 - 60_000); // history starts after the transaction was built
+    await expect(chain().once("po_b2c", "refund", prepare)).rejects.toThrow(/does not reach back/);
+    expect(built).toBe(0);
+    history = fakeHistory(new Map(), now);
+    const replacement = await chain().once("po_b2c", "refund", prepare);
+    expect(replacement).not.toBe(hash);
+    expect(built).toBe(1);
+  });
+
+  it("treats a network failure while sending as busy, and keeps the stored envelope", async () => {
+    server.sendThrows = Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNRESET" } });
+    await expect(chain().once("po_b3a", "refund", prepare)).rejects.toBeInstanceOf(ChainBusy);
+    const { rows } = await db.query("select status from chain_ops where subject = 'po_b3a'");
+    expect(rows).toEqual([{ status: "prepared" }]);
+  });
+
+  it("drops a fresh transaction the network refused, and says whether to wait or count it", async () => {
+    server.nextSend = { status: "ERROR", code: "txInsufficientFee" };
+    await expect(chain().once("po_b3b", "refund", prepare)).rejects.toBeInstanceOf(ChainBusy);
+    server.nextSend = { status: "ERROR", code: "txNoAccount" };
+    await expect(chain().once("po_b3c", "refund", prepare)).rejects.toBeInstanceOf(ChainRejected);
+    const { rows } = await db.query("select subject, status from chain_ops where subject in ('po_b3b', 'po_b3c') order by subject");
+    expect(rows).toEqual([
+      { subject: "po_b3b", status: "dropped" },
+      { subject: "po_b3c", status: "dropped" },
+    ]);
+  });
+
   it("rebuilds after a bad sequence number, which can never land", async () => {
     server.nextSend = { status: "ERROR", code: "txBadSeq" };
     const pending = chain().once("po_5", "refund", async () => {
@@ -156,6 +237,45 @@ describe.skipIf(!url)("Chain.once", () => {
     await expect(chain().once("po_7", "refund", prepare)).rejects.toBeInstanceOf(ChainBusy);
     const { rows } = await db.query("select status from chain_ops where subject = 'po_7'");
     expect(rows).toEqual([{ status: "prepared" }]);
+  });
+});
+
+describe("horizonHistory", () => {
+  it("looks transactions up and reads the range of ledgers Horizon holds", async () => {
+    const horizon = {
+      transactions: () => ({
+        transaction: (hash: string) => ({
+          call: () => (hash === "aa" ? Promise.resolve({ successful: true }) : hash === "bb" ? Promise.resolve({ successful: false }) : Promise.reject(new NotFoundError("nope", {}))),
+        }),
+      }),
+      ledgers: () => ({ ledger: (n: number) => ({ call: () => Promise.resolve({ sequence: n, closed_at: "2025-01-01T00:00:00Z" }) }) }),
+    } as unknown as Horizon.Server;
+    const fetchMock = vi.fn(() =>
+      Promise.resolve(new Response(JSON.stringify({ history_latest_ledger_closed_at: "2026-12-21T10:00:00Z", history_elder_ledger: 2 }), { status: 200 })),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const history = horizonHistory(horizon, "https://horizon.test/");
+      expect(await history.lookup("aa")).toBe("success");
+      expect(await history.lookup("bb")).toBe("failed");
+      expect(await history.lookup("cc")).toBe("missing");
+      expect(await history.coverage()).toEqual({ latestClosedAt: new Date("2026-12-21T10:00:00Z"), elderClosedAt: new Date("2025-01-01T00:00:00Z") });
+      expect(fetchMock).toHaveBeenCalledWith("https://horizon.test/", expect.anything());
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("isTransportError", () => {
+  it("knows network trouble from an answer", () => {
+    expect(isTransportError(new TypeError("fetch failed"))).toBe(true);
+    expect(isTransportError({ message: "Request failed", response: { status: 502 } })).toBe(true);
+    expect(isTransportError({ message: "Too many", response: { status: 429 } })).toBe(true);
+    expect(isTransportError(Object.assign(new Error("x"), { code: "ETIMEDOUT" }))).toBe(true);
+    expect(isTransportError(new Error("wrapped", { cause: Object.assign(new Error("y"), { code: "ECONNREFUSED" }) }))).toBe(true);
+    expect(isTransportError(new Error("Account not found: GABC"))).toBe(false);
+    expect(isTransportError({ message: "bad request", response: { status: 400 } })).toBe(false);
   });
 });
 

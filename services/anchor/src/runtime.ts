@@ -2,7 +2,7 @@ import { Asset, Horizon, Networks, rpc, scValToNative } from "@stellar/stellar-s
 import { NOMBA_TRANSFER_ENDPOINT, NombaRail, ProvingRail, type BankRail } from "@payline/bank-rail";
 import { fetchCbnUsdRate, type ReferenceRate } from "@payline/shared";
 import { HORIZON_URL, RPC_URL } from "@payline/stellar";
-import { Chain } from "./chain.js";
+import { Chain, horizonHistory } from "./chain.js";
 import type { AnchorConfig } from "./config.js";
 import { createDb, type Db } from "./db/index.js";
 import { QuoteService } from "./quotes.js";
@@ -63,7 +63,9 @@ interface RegistryConfig {
 export async function createRuntime(config: AnchorConfig, log: (message: string) => void): Promise<Runtime> {
   const db = createDb(config.databaseUrl);
   const server = new rpc.Server(RPC_URL);
-  const chain = new Chain({ db, server, networkPassphrase: Networks.TESTNET });
+  const horizon = new Horizon.Server(HORIZON_URL);
+  // Horizon's full history proves a transaction RPC forgot never landed, before a replacement is built.
+  const chain = new Chain({ db, server, networkPassphrase: Networks.TESTNET, history: horizonHistory(horizon, HORIZON_URL) });
   const usdc = new Asset("USDC", config.usdcIssuer);
 
   const raw = await chain.read(config.settler.publicKey(), config.contractId, "config", []);
@@ -141,7 +143,6 @@ export async function createRuntime(config: AnchorConfig, log: (message: string)
     log,
     ...sandboxAssume,
   });
-  const horizon = new Horizon.Server(HORIZON_URL);
   const sep10 = new Sep10({
     claim: claimChallenge(db),
     horizon,
