@@ -1,7 +1,11 @@
 // Passkey wallets: a treasury smart account (contracts/treasury_account) for
 // a person who signed in with email or Google and has no Stellar wallet. The
-// passkey on their device is the wallet's only owner. The API checks that the
-// passkey really is on their device, deploys the wallet through the relayer
+// passkey on their device is the wallet's only owner. The API checks a WebAuthn
+// assertion from that passkey (signed over a fresh challenge, from an allowed
+// origin, with user verification). That proves control of a P-256 key, not
+// that the key lives in a device's secure hardware: a script can make one, so
+// relayer spending is limited per person (rate limits and a daily fee budget).
+// It then deploys the wallet through the relayer
 // (which pays the fee and holds no authority over it), and links the wallet to
 // the person's account as their Stellar account. From then on the wallet
 // approves what a linked Freighter wallet would: accepting an invite and

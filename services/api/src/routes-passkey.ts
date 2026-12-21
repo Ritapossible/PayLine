@@ -116,6 +116,7 @@ export function registerPasskeyRoutes(app: FastifyInstance, o: PasskeyRoutesOpti
     },
     async (request, reply) => {
       const who = await session(request.headers.authorization);
+      await o.limiter.hit("prepare", who.userId);
       const prepared = await o.payroll.prepareWalletLimit(who, dailyLimit(request.body.daily_limit_usdc));
       return reply.status(201).send(transactionBody(prepared, o.payroll.networkPassphrase));
     },

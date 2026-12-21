@@ -31,6 +31,7 @@ export const ERROR_STATUS = {
   receipt_not_committed: 409,
   claim_not_provable: 422,
   rate_limited: 429,
+  relayer_budget_exceeded: 429,
   upstream_error: 502,
   bank_unavailable: 503,
   anchor_unavailable: 503,

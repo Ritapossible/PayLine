@@ -254,6 +254,7 @@ export function registerPayrollRoutes(app: FastifyInstance, o: PayrollRoutesOpti
       handler: async (request, reply) => {
         const b = request.body;
         const who = await session(request.headers.authorization);
+        await o.limiter.hit("prepare", who.userId);
         const t = await o.payroll.prepareDestination(who, payeeId(request.params.id), mode, {
           nairaBps: b.naira_bps,
           usdcWallet: b.usdc_wallet,
@@ -400,7 +401,11 @@ export function registerPayrollRoutes(app: FastifyInstance, o: PayrollRoutesOpti
     async (request) => {
       const who = await session(request.headers.authorization);
       const { envelope, auth } = request.body;
-      if (auth) return tx(await o.payroll.submitAuthorization(who, request.params.id, auth));
+      if (auth) {
+        // The relayer sends this one and pays its fee.
+        await o.limiter.hit("passkey_submit", who.userId);
+        return tx(await o.payroll.submitAuthorization(who, request.params.id, auth));
+      }
       if (!envelope) throw new ApiError("invalid_request", "send envelope or auth");
       return tx(await o.payroll.submitTransaction(who, request.params.id, envelope));
     },

@@ -186,7 +186,14 @@ export interface Harness {
 }
 
 export async function harness(
-  options: { privy?: boolean; passkey?: boolean; limits?: Partial<Record<LimitGroup, number>>; trustProxy?: number | readonly string[]; privateProofs?: Omit<PrivateProofOptions, "contractId"> } = {},
+  options: {
+    privy?: boolean;
+    passkey?: boolean;
+    limits?: Partial<Record<LimitGroup, number>>;
+    trustProxy?: number | readonly string[];
+    privateProofs?: Omit<PrivateProofOptions, "contractId">;
+    relayerDailyFeeStroops?: bigint;
+  } = {},
 ): Promise<Harness> {
   const db = createDb(url ?? "");
   await db.query(`drop schema if exists ${SCHEMA} cascade`);
@@ -245,6 +252,7 @@ export async function harness(
     receipts,
     anchor: client,
     referenceRate: () => Promise.resolve({ rate: 13_970_317_000n, rateDate: "2026-12-14" }),
+    ...(options.relayerDailyFeeStroops === undefined ? {} : { relayerDailyFeeStroops: options.relayerDailyFeeStroops }),
     now,
   });
   const passkeyWallets = new PasskeyWalletService({
@@ -345,5 +353,5 @@ export async function harness(
 export const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 
 export async function truncate(db: Db): Promise<void> {
-  await db.query("truncate rate_limits, passkey_challenges, passkey_wallets, funding_intents, prepared_txs, payroll_legs, payroll_runs, bank_accounts, webhook_deliveries, webhook_endpoints, events, payouts, quotes, agents, api_keys, identities, memberships, organizations, users, sep10_challenges cascade");
+  await db.query("truncate relayer_fees, rate_limits, passkey_challenges, passkey_wallets, funding_intents, prepared_txs, payroll_legs, payroll_runs, bank_accounts, webhook_deliveries, webhook_endpoints, events, payouts, quotes, agents, api_keys, identities, memberships, organizations, users, sep10_challenges cascade");
 }

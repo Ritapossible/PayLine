@@ -1,6 +1,6 @@
 import { Keypair } from "@stellar/stellar-sdk";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createDb, type Db } from "../src/db.js";
+import { createDb, LOCK_RELAYER, withAdvisoryLock, type Db } from "../src/db.js";
 import { ApiError } from "../src/errors.js";
 import { lazyInit } from "../src/runtime.js";
 import { buildServer } from "../src/server.js";
@@ -116,5 +116,26 @@ describe.skipIf(!url)("GET /health", () => {
     expect(res.json()).toMatchObject({ ok: false, database: "down", worker: null });
     await app.close();
     await down.end();
+  });
+});
+
+describe.skipIf(!url)("withAdvisoryLock", () => {
+  it("lets one copy of the API send from the relayer at a time, and frees the lock when the work fails", async () => {
+    const a = createDb(url ?? "");
+    const b = createDb(url ?? "");
+    let inside = 0;
+    let most = 0;
+    const work = async () => {
+      inside++;
+      most = Math.max(most, inside);
+      await new Promise((r) => setTimeout(r, 50));
+      inside--;
+    };
+    await Promise.all([withAdvisoryLock(a, LOCK_RELAYER, work), withAdvisoryLock(b, LOCK_RELAYER, work), withAdvisoryLock(a, LOCK_RELAYER, work)]);
+    expect(most).toBe(1);
+    await expect(withAdvisoryLock(a, LOCK_RELAYER, () => Promise.reject(new Error("rpc down")))).rejects.toThrow("rpc down");
+    await expect(withAdvisoryLock(b, LOCK_RELAYER, () => Promise.resolve("sent"), 1_000)).resolves.toBe("sent");
+    await a.end();
+    await b.end();
   });
 });

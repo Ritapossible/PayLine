@@ -37,8 +37,12 @@ export const PUBLIC_LIMITS = {
   private_proof: 10,
   /** POST /v1/passkey-wallet and its challenge, per person: each wallet is a contract the relayer pays to deploy. */
   passkey_wallet: 10,
-  /** Transactions prepared for a passkey wallet to sign, per person: each simulates on Soroban RPC with the relayer as source. */
-  passkey_prepare: 20,
+  /**
+   * Transactions prepared for a payee owner or a passkey wallet to sign
+   * (accept, destination, wallet limit), per person: each simulates on Soroban
+   * RPC, for a passkey wallet with the relayer as source.
+   */
+  prepare: 20,
   /** Passkey-signed calls the relayer sends and pays for, per person. A daily fee budget applies as well. */
   passkey_submit: 10,
 } as const;

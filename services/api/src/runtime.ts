@@ -13,7 +13,7 @@ import { CachedReceiptReader, RpcReceiptReader } from "./chain-receipts.js";
 import { Authenticator } from "./auth.js";
 import { Banks } from "./banks.js";
 import type { ApiConfig } from "./config.js";
-import { createDb, type Db } from "./db.js";
+import { createDb, LOCK_RELAYER, withAdvisoryLock, type Db } from "./db.js";
 import { FundingService } from "./funding.js";
 import { PayoutService } from "./payouts.js";
 import { PayrollService } from "./payroll.js";
@@ -155,13 +155,18 @@ export async function createRuntime(config: ApiConfig, options: RuntimeOptions =
     resourceUrl: `${config.baseUrl}/v1/x402/payouts`,
   });
 
-  const registry = new RpcRegistry({ rpcUrl: config.rpcUrl, contractId: config.contractId, ...(config.passkey ? { relayer: config.passkey.relayer } : {}) });
+  const registry = new RpcRegistry({
+    rpcUrl: config.rpcUrl,
+    contractId: config.contractId,
+    ...(config.passkey ? { relayer: config.passkey.relayer, relayerLock: <T>(work: () => Promise<T>) => withAdvisoryLock(db, LOCK_RELAYER, work) } : {}),
+  });
   const payroll = new PayrollService({
     db,
     registry,
     receipts,
     anchor,
     referenceRate: cachedRate(() => fetchCbnUsdRate(), 10 * 60_000),
+    ...(config.passkey ? { relayerDailyFeeStroops: config.passkey.dailyFeeStroopsPerUser } : {}),
     log,
   });
 
