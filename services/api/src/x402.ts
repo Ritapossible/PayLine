@@ -70,6 +70,8 @@ export interface X402ServiceOptions {
    */
   readonly ready?: () => Promise<void>;
   readonly now?: () => Date;
+  /** Where facilitator failures are logged; their text is never sent to the caller. */
+  readonly log?: (message: string) => void;
 }
 
 const naira = (kobo: bigint) => `₦${formatUnits(kobo, NGN_DECIMALS, NGN_DECIMALS)}`;
@@ -183,7 +185,8 @@ export class X402Service {
     } catch (error) {
       // No answer: the transfer may or may not be on Stellar. Keep counting it, and let the anchor's watcher decide.
       await this.#o.db.query("update payouts set x402_state = 'unknown' where id = $1", [payout.id]);
-      throw new ApiError("upstream_error", `the facilitator did not confirm the payment (${(error as Error).message}); poll the payout before paying again`);
+      (this.#o.log ?? console.error)(`x402 payout ${payout.id}: settlement unconfirmed: ${error instanceof Error ? error.message : String(error)}`);
+      throw new ApiError("upstream_error", "the facilitator did not confirm the payment; poll the payout before paying again");
     }
     if (!settlement.success) {
       // Nothing moved, so the payout may be paid again, by this wallet or another. If the anchor cannot be

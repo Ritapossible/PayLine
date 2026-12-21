@@ -173,6 +173,8 @@ describe.skipIf(!url)("x402 payouts for agents", () => {
     const lost = await call(body(), payment);
     expect(lost.statusCode).toBe(502);
     expect(lost.json()).toMatchObject({ code: "upstream_error" });
+    // The facilitator's own error text is logged, not passed on.
+    expect(lost.body).not.toContain("timed out");
     h.facilitator.settleResult = "success";
     const retry = await call(body(), payment);
     expect(retry.statusCode).toBe(202);

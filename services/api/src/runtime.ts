@@ -153,6 +153,7 @@ export async function createRuntime(config: ApiConfig, options: RuntimeOptions =
     limits: { perPaymentKobo: config.agentCapPerPaymentKobo, perDayKobo: config.agentCapPerDayKobo },
     accountRefSecret: config.accountRefSecret,
     resourceUrl: `${config.baseUrl}/v1/x402/payouts`,
+    log,
   });
 
   const registry = new RpcRegistry({

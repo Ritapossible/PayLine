@@ -237,6 +237,7 @@ export async function harness(
     limits: { perPaymentKobo: 5_000_000n, perDayKobo: 10_000_000n },
     accountRefSecret: "r".repeat(32),
     resourceUrl: `${BASE}/v1/x402/payouts`,
+    log: () => undefined,
   });
   // Test receivers listen on 127.0.0.1, so private addresses are allowed here (and refused in their own test).
   const webhooks = new WebhookService({ db, secretKey: "w".repeat(32), allowPrivate: true, timeoutMs: 2_000 });
