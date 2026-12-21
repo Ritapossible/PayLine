@@ -2,11 +2,13 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { AlertTriangle, Bot, ExternalLink, RefreshCw, Timer } from "lucide-react";
-import { Button, Card, CopyButton, cx, Mono, Notice, Row, Skeleton } from "../ui";
-import { useSession } from "@/lib/session";
-import { bps, ngn, rate, shortAddress, usdc } from "@/lib/money";
-import { API_URL, errorMessage } from "@/lib/source";
-import type { Payee, PreparedTransaction } from "@/lib/types";
+import { Button, Card, CopyButton, cx, Mono, Notice, Skeleton } from "../ui";
+import { useData, useSession } from "@/lib/session";
+import { shortAddress } from "@/lib/money";
+import { API_URL, DEV_BUILD, errorMessage, isForbidden } from "@/lib/source";
+export { RateLines } from "./rate-lines";
+import { StillWaitingError, txFailureMessage, txOutcome, waitForTransaction } from "@/lib/tx";
+import { SETTLEMENT_LABEL, type Payee, type PreparedTransaction, type Treasury } from "@/lib/types";
 
 export function ErrorPanel({ error, retry }: { error: unknown; retry?: () => void }) {
   const message = errorMessage(error);
@@ -18,7 +20,7 @@ export function ErrorPanel({ error, retry }: { error: unknown; retry?: () => voi
         <div className="flex-1">
           <p className="font-medium">{unreachable ? "The PayLine API isn't answering" : "That didn't load"}</p>
           <p className="mt-1 text-sm text-muted">{message}</p>
-          {unreachable && (
+          {unreachable && DEV_BUILD && (
             <p className="mt-2 text-sm text-muted">
               Start it with <Mono>pnpm api</Mono> and add this site&apos;s origin to <Mono>API_CORS_ORIGINS</Mono>, or set <Mono>NEXT_PUBLIC_PAYLINE_API_URL</Mono>. API: <Mono>{API_URL}</Mono>
             </p>
@@ -31,6 +33,17 @@ export function ErrorPanel({ error, retry }: { error: unknown; retry?: () => voi
         )}
       </div>
     </Card>
+  );
+}
+
+/** A quiet line when a refresh failed but the last good data is still on screen. */
+export function RefreshNote({ error }: { error: unknown }) {
+  if (!error) return null;
+  return (
+    <p role="status" className="flex items-center gap-2 rounded-2xl bg-warn-soft px-4 py-2.5 text-sm text-warn">
+      <RefreshCw className="size-3.5 shrink-0 animate-spin [animation-duration:2s]" aria-hidden />
+      Couldn&apos;t refresh ({errorMessage(error)}). Showing the last update and retrying.
+    </p>
   );
 }
 
@@ -136,59 +149,78 @@ export function AddressLine({ address }: { address: string }) {
   );
 }
 
-/** The rate receipt lines, the same on quotes, receipts and payslips. */
-export function RateLines({ amountNgn, executedRate, referenceRate, referenceDate, gapBps, feeUsdc, payUsdc, totalUsdc }: {
-  amountNgn: string;
-  executedRate: string | null;
-  referenceRate: string;
-  referenceDate: string;
-  gapBps: number | null;
-  feeUsdc: string;
-  payUsdc?: string;
-  totalUsdc?: string;
-}) {
-  return (
-    <dl className="divide-y divide-line/70">
-      <Row label="Naira to the bank account" strong>
-        {ngn(amountNgn)}
-      </Row>
-      {executedRate && <Row label="Our rate">₦{rate(executedRate)} per $</Row>}
-      <Row label={`CBN official rate (${referenceDate})`}>₦{rate(referenceRate)} per $</Row>
-      {gapBps !== null && (
-        <Row label="Gap to the CBN rate">
-          {gapBps} bps <span className="text-muted">({bps(gapBps)})</span>
-        </Row>
-      )}
-      {payUsdc && <Row label="USDC for the naira">{usdc(payUsdc, true)}</Row>}
-      <Row label="PayLine fee, its own line">{usdc(feeUsdc, true)} USDC</Row>
-      {totalUsdc && (
-        <Row label="Total USDC" strong>
-          {usdc(totalUsdc, true)}
-        </Row>
-      )}
-    </dl>
-  );
-}
-
-/** Signs a prepared transaction with the session's wallet and submits it. */
+/**
+ * Signs a prepared transaction with the session's wallet and submits it.
+ * `run` resolves to the transaction only once Stellar says it succeeded;
+ * a failed or expired one sets `error` in plain words, and a pending one is
+ * followed (with `waiting` set) until it is final.
+ */
 export function useSignAndSubmit() {
   const { source, approve } = useSession();
   const [busy, setBusy] = useState<string | null>(null);
+  const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   async function run(tx: PreparedTransaction): Promise<PreparedTransaction | null> {
     if (!source) return null;
     setBusy(tx.id);
     setError(null);
     try {
-      return await source.submitTransaction(tx.id, await approve(tx));
+      let result = await source.submitTransaction(tx.id, await approve(tx));
+      if (txOutcome(result) === "waiting") {
+        setWaiting(true);
+        result = await waitForTransaction((id) => source.transaction(id), result);
+      }
+      if (txOutcome(result) === "succeeded") return result;
+      setError(txFailureMessage(result));
+      return null;
     } catch (e) {
-      setError(errorMessage(e));
+      setError(e instanceof StillWaitingError ? e.message : errorMessage(e));
       return null;
     } finally {
+      setWaiting(false);
       setBusy(null);
     }
   }
-  return { run, busy, error };
+  return { run, busy, waiting, error };
+}
+
+/** "Waiting for Stellar…" while a submitted transaction is pending, and the signer's error once it is final. */
+export function SignerFeedback({ signer, error }: { signer: { waiting: boolean; error: string | null }; error?: string | null }) {
+  return (
+    <>
+      {signer.waiting && <Notice tone="info">Waiting for Stellar to confirm it… This usually takes a few seconds.</Notice>}
+      <InlineError message={error ?? signer.error} />
+    </>
+  );
+}
+
+const PASSKEY_TREASURY =
+  "Your passkey wallet can't sign this. It signs only its own steps, such as your pay settings, and this transaction must be signed by its source account. Sign in with that account's own wallet (Freighter) to approve it.";
+
+/**
+ * What the sign button says for the session's wallet, and why it can't sign
+ * `tx` at all: a passkey wallet (C…) signs authorization entries only, never a
+ * whole transaction, so treasury and admin steps need their own wallet.
+ */
+export function useSignerFor(tx?: Pick<PreparedTransaction, "sign_with"> | null): { label: string; blocked: string | null } {
+  const { session, account } = useSession();
+  if (session?.mode !== "live") return { label: "Sign (sample)", blocked: null };
+  if (!account) return { label: "Sign", blocked: "Link a Stellar wallet first. Approving money always needs your wallet's signature." };
+  const passkey = account.startsWith("C");
+  if (passkey && tx && tx.sign_with !== "auth_entries") return { label: "Approve with passkey", blocked: PASSKEY_TREASURY };
+  return { label: passkey ? "Approve with passkey" : "Sign in Freighter", blocked: null };
+}
+
+/**
+ * The sign verb for an action that hasn't prepared its transaction yet.
+ * `transaction` steps (invites, payroll) are signed by a G… account's wallet;
+ * `own` steps (a payee's own destination) can also be approved by a passkey.
+ */
+export function useSignVerb(kind: "transaction" | "own"): string {
+  const { session, account } = useSession();
+  if (session?.mode !== "live") return "sample";
+  if (account?.startsWith("C")) return kind === "own" ? "approve with passkey" : "sign with your Stellar wallet";
+  return "sign in Freighter";
 }
 
 export function SignerNote({ source }: { source: string }) {
@@ -198,6 +230,17 @@ export function SignerNote({ source }: { source: string }) {
     <p className="text-xs text-muted">
       Signed by <Mono>{shortAddress(source, 6)}</Mono>
       {mismatch && <span className="text-warn"> · not the wallet you signed in with</span>}
+    </p>
+  );
+}
+
+/** How a payout settles: the live label on testnet, and a plain "nothing settles" in sample mode. */
+export function SettlementLine({ className }: { className?: string }) {
+  const { session } = useSession();
+  return (
+    <p className={cx("flex items-center gap-1.5 text-xs text-muted", className)}>
+      <span className={cx("size-1.5 shrink-0 rounded-full", session?.mode === "sample" ? "bg-warn" : "bg-teal")} aria-hidden />
+      {session?.mode === "sample" ? "Sample data · nothing settles on Stellar and no bank is paid" : SETTLEMENT_LABEL}
     </p>
   );
 }
@@ -218,4 +261,20 @@ export function InlineError({ message }: { message: string | null }) {
 export function formatDate(iso: string, withTime = true): string {
   const d = new Date(iso);
   return d.toLocaleString("en-GB", withTime ? { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" } : { day: "numeric", month: "short", year: "numeric" });
+}
+
+/**
+ * The registry's treasury when this account is the employer, null when it
+ * isn't. The API answers `forbidden` to everyone but the organization that
+ * holds the treasury account, which is the normal case for a payee.
+ */
+export function useEmployer() {
+  return useData(async (s): Promise<{ treasury: Treasury | null }> => {
+    try {
+      return { treasury: await s.treasury() };
+    } catch (error) {
+      if (isForbidden(error)) return { treasury: null };
+      throw error;
+    }
+  });
 }

@@ -36,7 +36,7 @@ describe("bearerFetch", () => {
     expect(auth).toBe("Bearer fresh");
   });
 
-  it("does not call the API when there is no token", async () => {
+  it("answers 401 without calling the API when there is no token", async () => {
     let called = false;
     const call = bearerFetch(
       () => Promise.reject(new Error("signed out")),
@@ -45,7 +45,9 @@ describe("bearerFetch", () => {
         return new Response(null);
       },
     );
-    await expect(call(new Request("https://api.example/v1/me"))).rejects.toThrow("signed out");
+    const res = await call(new Request("https://api.example/v1/me"));
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ code: "unauthorized", message: "signed out" });
     expect(called).toBe(false);
   });
 });

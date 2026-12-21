@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { BadgeCheck, Lock, Wallet } from "lucide-react";
 import { WalletSetup } from "@/components/app/wallet-setup";
-import { ErrorPanel, formatDate, InlineError, LoadingCard, PayeeName, SectionTitle, SplitBar, useSignAndSubmit } from "@/components/app/common";
+import { ErrorPanel, formatDate, LoadingCard, PayeeName, SectionTitle, SignerFeedback, SplitBar, useSignAndSubmit, useSignVerb } from "@/components/app/common";
 import { Button, Card, EmptyState, Field, Input, Notice, PageHeader, Select, StatusBadge, Table } from "@/components/ui";
 import { useData, useSession } from "@/lib/session";
 import { ngn, shortAddress, usdc } from "@/lib/money";
@@ -15,9 +15,10 @@ import type { Payee, RegisteredBankAccount } from "@/lib/types";
 const STELLAR = /^[GC][A-Z2-7]{55}$/;
 
 function DestinationEditor({ payee, viewer, onDone, onCancel }: { payee: Payee; viewer: string; onDone: () => void; onCancel: () => void }) {
-  const { source, session } = useSession();
+  const { source } = useSession();
   const banks = useData((s) => s.banks());
   const signer = useSignAndSubmit();
+  const verb = useSignVerb("own");
   const current = payee.destination;
   const [naira, setNaira] = useState(current ? current.naira_bps / 100 : 70);
   const [wallet, setWallet] = useState(current?.usdc_wallet ?? viewer);
@@ -116,11 +117,11 @@ function DestinationEditor({ payee, viewer, onDone, onCancel }: { payee: Payee; 
         </div>
       )}
 
-      <InlineError message={error ?? signer.error} />
+      <SignerFeedback signer={signer} error={error} />
       <div className="flex flex-wrap gap-2">
         <Button onClick={save} busy={busy === "save" || signer.busy !== null}>
-          {payee.status === "invited" ? "Accept and sign" : "Save and sign"}
-          {session?.mode === "sample" ? " (sample)" : ""}
+          {payee.status === "invited" ? "Accept" : "Save"}
+          {verb === "sample" ? " and sign (sample)" : ` and ${verb}`}
         </Button>
         <Button variant="ghost" onClick={onCancel}>
           Cancel

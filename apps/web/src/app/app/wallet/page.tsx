@@ -4,11 +4,12 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { ExternalLink, Fingerprint, Wallet } from "lucide-react";
-import { AddressLine, ErrorPanel, InlineError, LoadingCard, SectionTitle, useSignAndSubmit } from "@/components/app/common";
+import { AddressLine, ErrorPanel, LoadingCard, SectionTitle, SignerFeedback, useSignAndSubmit } from "@/components/app/common";
 import { WalletSetup } from "@/components/app/wallet-setup";
 import { Button, Card, Field, Input, Notice, PageHeader, Row } from "@/components/ui";
 import { useData, useSession } from "@/lib/session";
 import { usdc } from "@/lib/money";
+import { errorMessage } from "@/lib/source";
 
 const LIMIT = /^\d{1,7}(\.\d{1,7})?$/;
 
@@ -19,28 +20,30 @@ function PasskeyWalletCard() {
   const [limit, setLimit] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  // Set from the click until the answer, so a second click can't prepare a second transaction.
+  const [preparing, setPreparing] = useState(false);
 
   if (wallet.error) return <ErrorPanel error={wallet.error} retry={wallet.reload} />;
   if (!wallet.data) return <LoadingCard rows={4} />;
   const w = wallet.data;
 
   async function change() {
-    if (!source) return;
+    if (!source || preparing) return;
     if (!LIMIT.test(limit.trim()) || Number(limit) <= 0) return setError("Enter the new daily limit in USDC, such as 100 or 250.50.");
     setError(null);
     setSaved(false);
+    setPreparing(true);
     try {
       const tx = await source.setPasskeyWalletLimit(limit.trim());
-      const done = await signer.run(tx);
-      if (done?.status === "succeeded") {
+      if (await signer.run(tx)) {
         setSaved(true);
         setLimit("");
         wallet.reload();
-      } else if (done) {
-        setError(done.error ?? "The new limit didn't go through. Try again.");
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorMessage(e));
+    } finally {
+      setPreparing(false);
     }
   }
 
@@ -81,10 +84,10 @@ function PasskeyWalletCard() {
           <Field label="New daily limit (USDC)">
             <Input value={limit} onChange={(e) => setLimit(e.target.value)} inputMode="decimal" placeholder={w.spending_limit?.usdc ?? "100"} className="tabular" />
           </Field>
-          <Button onClick={() => void change()} busy={signer.busy !== null}>
+          <Button onClick={() => void change()} busy={preparing || signer.busy !== null}>
             <Fingerprint className="size-4" aria-hidden /> Approve with passkey
           </Button>
-          <InlineError message={error ?? signer.error} />
+          <SignerFeedback signer={signer} error={error} />
           {saved && <Notice tone="ok">Saved on chain. The new limit applies from now.</Notice>}
         </Card>
       </div>

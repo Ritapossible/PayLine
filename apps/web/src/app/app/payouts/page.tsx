@@ -3,9 +3,11 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { Download, Send } from "lucide-react";
-import { ErrorPanel, formatDate, LoadingCard } from "@/components/app/common";
+import { ErrorPanel, formatDate, InlineError, LoadingCard, SettlementLine } from "@/components/app/common";
 import { Button, ButtonLink, Card, cx, EmptyState, PageHeader, StatusBadge, Table } from "@/components/ui";
 import { useData, useSession } from "@/lib/session";
+import { allPayouts, errorMessage } from "@/lib/source";
+import { csvRows } from "@/lib/csv";
 import { ngn, usdc } from "@/lib/money";
 import type { Payout } from "@/lib/types";
 
@@ -17,24 +19,57 @@ const FILTERS: { label: string; match: (p: Payout) => boolean }[] = [
 ];
 
 function csv(rows: Payout[]): string {
-  const head = ["id", "reference", "status", "amount_ngn", "total_usdc", "created_at"];
-  const safe = (v: string) => (/^[=+\-@]/.test(v) ? `'${v}` : v);
-  return [head.join(","), ...rows.map((p) => [p.id, p.reference, p.status, p.amount_ngn, p.total_usdc, p.created_at].map((v) => `"${safe(v).replace(/"/g, '""')}"`).join(","))].join("\n");
+  return csvRows(
+    ["id", "reference", "status", "amount_ngn", "total_usdc", "created_at"],
+    rows.map((p) => [p.id, p.reference, p.status, p.amount_ngn, p.total_usdc, p.created_at]),
+  );
 }
 
 export default function Payouts() {
-  const { session } = useSession();
+  const { session, source } = useSession();
   const data = useData((s) => s.payouts());
+  // Pages after the first, loaded on demand.
+  const [more, setMore] = useState<{ rows: Payout[]; cursor: string | null } | null>(null);
+  const [busy, setBusy] = useState<"more" | "csv" | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState(0);
-  const rows = useMemo(() => (data.data ?? []).filter((FILTERS[filter] ?? FILTERS[0])?.match ?? (() => true)), [data.data, filter]);
+  const loaded = useMemo(() => [...(data.data?.data ?? []), ...(more?.rows ?? [])], [data.data, more]);
+  const cursor = more ? more.cursor : (data.data?.next_cursor ?? null);
+  const rows = useMemo(() => loaded.filter((FILTERS[filter] ?? FILTERS[0])?.match ?? (() => true)), [loaded, filter]);
 
-  function download() {
-    const blob = new Blob([csv(data.data ?? [])], { type: "text/csv" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `payline-payouts${session?.mode === "sample" ? "-sample" : ""}.csv`;
-    a.click();
-    URL.revokeObjectURL(a.href);
+  async function loadMore() {
+    if (!source || !cursor) return;
+    setBusy("more");
+    setError(null);
+    try {
+      const page = await source.payouts({ cursor });
+      setMore((m) => ({ rows: [...(m?.rows ?? []), ...page.data], cursor: page.next_cursor }));
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  /** Exports every payout, not just the pages on screen. */
+  async function download() {
+    if (!source) return;
+    setBusy("csv");
+    setError(null);
+    try {
+      const all = await allPayouts(source);
+      if (!all.complete) setError(`The export holds the newest ${all.data.length} payouts. Ask support for the rest.`);
+      const blob = new Blob([csv(all.data)], { type: "text/csv" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `payline-payouts${session?.mode === "sample" ? "-sample" : ""}.csv`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    } catch (e) {
+      setError(`The export didn't finish: ${errorMessage(e)}`);
+    } finally {
+      setBusy(null);
+    }
   }
 
   return (
@@ -45,7 +80,7 @@ export default function Payouts() {
         description="Every naira payout, its status and its rate receipt."
         actions={
           <>
-            <Button variant="secondary" onClick={download} disabled={!data.data?.length}>
+            <Button variant="secondary" onClick={() => void download()} busy={busy === "csv"} disabled={loaded.length === 0}>
               <Download className="size-4" aria-hidden /> Export CSV
             </Button>
             <ButtonLink href="/app/payouts/new" arrow>
@@ -67,6 +102,9 @@ export default function Payouts() {
           </button>
         ))}
       </div>
+
+      <SettlementLine />
+      <InlineError message={error} />
 
       {data.error ? (
         <ErrorPanel error={data.error} retry={data.reload} />
@@ -98,6 +136,13 @@ export default function Payouts() {
                 </tr>
               ))}
             </Table>
+          )}
+          {cursor && (
+            <div className="border-t border-line px-5 py-3 text-center">
+              <Button variant="ghost" size="sm" onClick={() => void loadMore()} busy={busy === "more"}>
+                Load older payouts
+              </Button>
+            </div>
           )}
         </Card>
       )}

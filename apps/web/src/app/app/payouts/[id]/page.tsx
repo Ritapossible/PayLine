@@ -4,9 +4,10 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect } from "react";
 import { ArrowLeft, Check, Copy, ExternalLink } from "lucide-react";
-import { Countdown, ErrorPanel, formatDate, LoadingCard, RateLines, TxLink } from "@/components/app/common";
+import { Countdown, ErrorPanel, formatDate, LoadingCard, RateLines, RefreshNote, SettlementLine, TxLink } from "@/components/app/common";
 import { Card, CopyButton, cx, Mono, Notice, PageHeader, Row, StatusBadge } from "@/components/ui";
-import { useData } from "@/lib/session";
+import { useData, useSession } from "@/lib/session";
+import { errorMessage } from "@/lib/source";
 import { usdc } from "@/lib/money";
 import type { Payout } from "@/lib/types";
 
@@ -44,11 +45,16 @@ function Timeline({ payout }: { payout: Payout }) {
 
 export default function PayoutDetail() {
   const { id } = useParams<{ id: string }>();
+  const { session } = useSession();
   const data = useData(
     async (s) => {
       const payout = await s.payout(id);
-      const receipt = await s.receipt(id).catch(() => null);
-      return { payout, receipt };
+      // The page still shows the payout when its receipt can't be read, and says why.
+      const receipt = await s.receipt(id).then(
+        (r) => ({ receipt: r, receiptError: null }),
+        (e: unknown) => ({ receipt: null, receiptError: errorMessage(e) }),
+      );
+      return { payout, ...receipt };
     },
     [id],
   );
@@ -63,7 +69,8 @@ export default function PayoutDetail() {
 
   if (data.error) return <ErrorPanel error={data.error} retry={data.reload} />;
   if (!data.data) return <LoadingCard rows={8} />;
-  const { payout, receipt } = data.data;
+  const { payout, receipt, receiptError } = data.data;
+  const sample = session?.mode === "sample";
 
   return (
     <div className="space-y-8">
@@ -80,6 +87,8 @@ export default function PayoutDetail() {
         }
         actions={<StatusBadge status={payout.status} />}
       />
+      <SettlementLine className="-mt-4" />
+      <RefreshNote error={data.refreshError} />
 
       <Card className="p-6">
         <Timeline payout={payout} />
@@ -141,6 +150,10 @@ export default function PayoutDetail() {
               </div>
               <p className="mt-3 text-xs text-muted">Rate source: {receipt.reference_source}</p>
             </>
+          ) : receiptError ? (
+            <div className="mt-3">
+              <Notice tone="warn">The receipt didn&apos;t load: {receiptError}. This page tries again with the payout.</Notice>
+            </div>
           ) : (
             <p className="mt-2 text-sm text-muted">The receipt appears once the quote is read back.</p>
           )}
@@ -181,10 +194,13 @@ export default function PayoutDetail() {
                 </Row>
               )}
             </dl>
-            {payout.x402 && (
-              <Link href={`/receipt/${payout.id}`} className="mt-4 inline-flex items-center gap-1.5 text-sm font-medium hover:underline">
-                Public receipt page <ExternalLink className="size-3.5" aria-hidden />
-              </Link>
+            {payout.receipt && (
+              <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1">
+                <Link href={sample ? "/receipt/sample" : `/receipt/${payout.id}`} className="inline-flex items-center gap-1.5 text-sm font-medium hover:underline">
+                  Share receipt{sample ? " (sample)" : ""} <ExternalLink className="size-3.5" aria-hidden />
+                </Link>
+                <span className="text-xs text-muted">Anyone with the link sees the rate, the fee, the masked bank account and the on-chain proof.</span>
+              </div>
             )}
           </Card>
         </div>

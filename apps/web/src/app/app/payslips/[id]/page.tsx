@@ -7,6 +7,52 @@ import { AddressLine, ErrorPanel, formatDate, LoadingCard, PayeeName, RateLines,
 import { Button, Card, Mono, Notice, PageHeader, Row, StatusBadge } from "@/components/ui";
 import { useData } from "@/lib/session";
 import { usdc } from "@/lib/money";
+import type { PayslipDetail } from "@/lib/types";
+
+const FIELD: Record<PayslipDetail["on_chain"]["mismatches"][number], string> = {
+  gross_usdc: "gross pay",
+  usdc_leg_usdc: "USDC to the wallet",
+  naira_leg_usdc: "USDC for the naira",
+  amount_ngn: "naira amount",
+  fee_usdc: "fee",
+  reference_rate: "CBN rate",
+  reference_date: "CBN rate date",
+  quote_id: "quote",
+  executed_rate: "our rate",
+  gap_bps: "gap to the CBN rate",
+};
+
+/** What the contract's copy of this receipt says, in words that fit what was actually checked. */
+function ProofText({ proof }: { proof: PayslipDetail["on_chain"] }) {
+  switch (proof.state) {
+    case "verified":
+      return <p className="mt-3 text-xs text-muted">PayLine read this receipt back from the contract and every compared field matches its own record.</p>;
+    case "mismatch":
+      return (
+        <div className="mt-3">
+          <Notice tone="bad">
+            <p className="font-medium">The contract&apos;s receipt doesn&apos;t match this payslip.</p>
+            <p className="mt-1">
+              {proof.mismatches.length > 0 ? `Different on-chain: ${proof.mismatches.map((m) => FIELD[m] ?? m).join(", ")}.` : "A compared field differs on-chain."} Trust the contract&apos;s copy, and contact your employer.
+            </p>
+            {proof.message && <p className="mt-1 text-xs">{proof.message}</p>}
+          </Notice>
+        </div>
+      );
+    case "not_written":
+      return (
+        <div className="mt-3">
+          <Notice tone="warn">The contract has no receipt for this leg yet, so nothing could be compared. It is written when the run&apos;s transaction lands.{proof.message ? ` ${proof.message}` : ""}</Notice>
+        </div>
+      );
+    default:
+      return (
+        <div className="mt-3">
+          <Notice tone="warn">Stellar couldn&apos;t be read just now, so this payslip isn&apos;t checked against the contract yet. Reload in a minute.{proof.message ? ` ${proof.message}` : ""}</Notice>
+        </div>
+      );
+  }
+}
 
 export default function PayslipPage() {
   const { id } = useParams<{ id: string }>();
@@ -94,7 +140,7 @@ export default function PayslipPage() {
                 <Mono>{p.on_chain.call}</Mono>
               </Row>
             </dl>
-            <p className="mt-3 text-xs text-muted">PayLine read this receipt back from the contract and compared every field with its own record.</p>
+            <ProofText proof={p.on_chain} />
           </Card>
           <p className="text-xs text-muted">{p.settlement}</p>
         </div>

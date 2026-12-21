@@ -3,12 +3,35 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
-import { History, Users, WalletCards } from "lucide-react";
+import { History, Lock, Users, WalletCards } from "lucide-react";
 import { ErrorPanel, formatDate, InlineError, LoadingCard, PayeeName, SectionTitle, SplitBar } from "@/components/app/common";
 import { Button, ButtonLink, Card, EmptyState, Input, PageHeader, StatusBadge, Table } from "@/components/ui";
 import { useData, useSession } from "@/lib/session";
 import { fromUnits, ngn, parseUsdcInput, toUnits, usdc, USDC_DECIMALS } from "@/lib/money";
-import { errorMessage } from "@/lib/source";
+import { errorMessage, isForbidden } from "@/lib/source";
+import { lastPaidAmounts } from "@/lib/payroll";
+
+/** For an account that isn't the registry's employer: the API runs payroll only for the treasury's organization. */
+function NotEmployer({ reason }: { reason: string }) {
+  return (
+    <div className="space-y-8">
+      <PageHeader eyebrow="Payroll" title="Payroll is run by your employer" description="This account isn't the payroll registry's employer, so it can't preview or sign a run." />
+      <Card className="flex gap-3 p-6">
+        <Lock className="mt-0.5 size-5 shrink-0" aria-hidden />
+        <div className="text-sm">
+          <p className="font-medium">Only the treasury&apos;s organization runs payroll</p>
+          <p className="mt-1 text-muted">
+            PayLine runs payroll for the organization that signs in with the registry&apos;s treasury account. If you&apos;re paid through PayLine, your invite and your pay settings are in My pay, and only your own wallet can change them.
+          </p>
+          <p className="mt-2 text-xs text-muted">The API said: {reason}</p>
+          <ButtonLink href="/app/me" variant="secondary" className="mt-4">
+            Open My pay
+          </ButtonLink>
+        </div>
+      </Card>
+    </div>
+  );
+}
 
 export default function Payroll() {
   const router = useRouter();
@@ -28,10 +51,11 @@ export default function Payroll() {
   });
   const gross = fromUnits(lines.reduce((t, l) => t + toUnits(l.gross_usdc, USDC_DECIMALS), 0n), USDC_DECIMALS);
 
+  // The newest run that actually paid: never an expired or failed preview.
+  const lastAmounts = useMemo(() => lastPaidAmounts(data.data?.runs ?? []), [data.data]);
+
   function fillFromLastRun() {
-    const last = data.data?.runs[0];
-    if (!last) return;
-    setAmounts(Object.fromEntries(last.legs.map((l) => [l.payee_id, usdc(l.gross_usdc).replace(/,/g, "")])));
+    if (lastAmounts) setAmounts(lastAmounts);
   }
 
   async function preview() {
@@ -47,6 +71,7 @@ export default function Payroll() {
     }
   }
 
+  if (data.error && isForbidden(data.error)) return <NotEmployer reason={errorMessage(data.error)} />;
   if (data.error) return <ErrorPanel error={data.error} retry={data.reload} />;
   if (!data.data) return <LoadingCard rows={8} />;
   const { runs, treasury } = data.data;
@@ -58,7 +83,7 @@ export default function Payroll() {
         title="Pay your team"
         description="Enter each person's gross pay in USDC. Their own split decides how much lands in naira and how much stays in USDC."
         actions={
-          runs.length > 0 && (
+          lastAmounts && (
             <Button variant="secondary" onClick={fillFromLastRun}>
               <History className="size-4" aria-hidden /> Use last run&apos;s amounts
             </Button>

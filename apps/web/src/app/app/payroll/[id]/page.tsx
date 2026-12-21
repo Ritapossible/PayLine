@@ -1,27 +1,78 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
-import { useEffect } from "react";
-import { ArrowLeft, PenLine } from "lucide-react";
-import { Countdown, ErrorPanel, formatDate, InlineError, LoadingCard, PayeeName, SectionTitle, SignerNote, TxLink, useSignAndSubmit } from "@/components/app/common";
+import { useParams, useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { ArrowLeft, PenLine, RefreshCw } from "lucide-react";
+import {
+  Countdown,
+  ErrorPanel,
+  formatDate,
+  LoadingCard,
+  PayeeName,
+  RefreshNote,
+  SectionTitle,
+  SignerFeedback,
+  SignerNote,
+  TxLink,
+  useCountdown,
+  useSignAndSubmit,
+  useSignerFor,
+} from "@/components/app/common";
 import { Button, Card, Notice, PageHeader, Stat, StatusBadge, Table } from "@/components/ui";
 import { useData, useSession } from "@/lib/session";
+import { errorMessage } from "@/lib/source";
 import { ngn, rate, usdc } from "@/lib/money";
-import type { PayrollRun } from "@/lib/types";
+import type { PayrollRun, PreparedTransaction } from "@/lib/types";
 
 function earliestExpiry(run: PayrollRun): string | null {
   const times = run.legs.flatMap((l) => (l.quote_expires_at ? [l.quote_expires_at] : []));
   return times.length ? times.reduce((a, b) => (a < b ? a : b)) : null;
 }
 
+function SignButton({ tx, expired, busy, onSign }: { tx: PreparedTransaction; expired: boolean; busy: boolean; onSign: () => void }) {
+  const { label, blocked } = useSignerFor(tx);
+  return (
+    <div className="flex flex-col items-end gap-2">
+      <Button onClick={onSign} busy={busy} disabled={expired || blocked !== null}>
+        <PenLine className="size-4" aria-hidden /> {label}
+      </Button>
+      {blocked && <p className="max-w-xs text-right text-xs text-warn">{blocked}</p>}
+    </div>
+  );
+}
+
+/** Previews the same payees and amounts again, with new firm quotes. */
+function useFreshQuotes(run: PayrollRun | null) {
+  const { source } = useSession();
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function refresh() {
+    if (!source || !run) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await source.previewPayroll(run.legs.map((l) => ({ payee_id: l.payee_id, gross_usdc: l.gross_usdc })));
+      router.push(`/app/payroll/${next.id}`);
+    } catch (e) {
+      setError(errorMessage(e));
+      setBusy(false);
+    }
+  }
+  return { busy, error, refresh };
+}
+
 export default function PayrollRunPage() {
   const { id } = useParams<{ id: string }>();
-  const { session } = useSession();
   const data = useData((s) => s.payrollRun(id), [id]);
   const signer = useSignAndSubmit();
+  const fresh = useFreshQuotes(data.data);
   const { reload } = data;
   const status = data.data?.status;
+  const expiry = data.data?.status === "awaiting_signature" ? earliestExpiry(data.data) : null;
+  // Ticks every second, so the sign buttons turn off the moment the quotes lapse.
+  const left = useCountdown(expiry);
 
   useEffect(() => {
     if (status !== "in_progress" && status !== "settling") return;
@@ -32,8 +83,8 @@ export default function PayrollRunPage() {
   if (data.error) return <ErrorPanel error={data.error} retry={data.reload} />;
   if (!data.data) return <LoadingCard rows={8} />;
   const run = data.data;
-  const expiry = run.status === "awaiting_signature" ? earliestExpiry(run) : null;
   const toSign = run.transactions.filter((t) => t.kind === "run_payroll");
+  const expired = run.status === "expired" || left === 0;
 
   return (
     <div className="space-y-8">
@@ -51,6 +102,8 @@ export default function PayrollRunPage() {
           </div>
         }
       />
+
+      <RefreshNote error={data.refreshError} />
 
       <Card className="grid gap-6 p-6 sm:grid-cols-4">
         <Stat label="Gross pay" value={`${usdc(run.totals.gross_usdc)}`} sub="USDC" />
@@ -79,15 +132,16 @@ export default function PayrollRunPage() {
                   {tx.error && <p className="mt-1 text-xs text-bad">{tx.error}</p>}
                 </div>
                 {tx.status === "prepared" ? (
-                  <Button
-                    onClick={async () => {
-                      if (await signer.run(tx)) reload();
-                    }}
+                  <SignButton
+                    tx={tx}
+                    expired={expired}
                     busy={signer.busy === tx.id}
-                    disabled={expiry !== null && new Date(expiry).getTime() < Date.now()}
-                  >
-                    <PenLine className="size-4" aria-hidden /> {session?.mode === "live" ? "Sign in Freighter" : "Sign (sample)"}
-                  </Button>
+                    onSign={async () => {
+                      await signer.run(tx);
+                      // Reload either way: a refusal can change the run's status too.
+                      reload();
+                    }}
+                  />
                 ) : (
                   <StatusBadge status={tx.status} />
                 )}
@@ -95,8 +149,16 @@ export default function PayrollRunPage() {
             );
           })}
         </div>
-        <div className="mt-3">
-          <InlineError message={signer.error} />
+        {expired && run.status !== "completed" && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-warn-soft px-4 py-3 text-sm text-warn">
+            <span>These quotes have expired, so the contract would refuse this run. Preview it again for fresh quotes; nothing was paid.</span>
+            <Button variant="secondary" size="sm" onClick={() => void fresh.refresh()} busy={fresh.busy}>
+              <RefreshCw className="size-3.5" aria-hidden /> Get fresh quotes
+            </Button>
+          </div>
+        )}
+        <div className="mt-3 space-y-3">
+          <SignerFeedback signer={signer} error={fresh.error} />
         </div>
       </div>
 
