@@ -10,8 +10,8 @@ What has been tested, how, and what has not been run yet. Numbers are from a loc
 
 | Package | Test files | Tests | What they cover |
 |---|---|---|---|
-| `services/api` | 19 | 196 | Sign-in (SEP-10 and Privy), API keys, quotes, payouts, payroll preview and submit, x402 caps and holds, CCTP funding path with mocked attestations, passkey wallets (creation, assertion checks, passkey-signed entries, limit change), webhooks (signing, ordering, retries, SSRF guard), receipts read-back, rate limits, `openapi.yaml` against the routes |
-| `services/anchor` | 18 | 161 | HTTP routes (SEP-10, SEP-38), pricing, chain reads, Horizon deposit records, payroll leg checks, private-receipt commits, sandbox bank outcomes, config |
+| `services/api` | 21 | 214 | Sign-in (SEP-10 and Privy), API keys and their daily-limit holds, Idempotency-Key (with takeover of a request that died), quotes, payouts (stale anchor reads ignored by `updated_at`), payroll preview and submit, x402 caps and holds, CCTP funding path with mocked attestations, passkey wallets (creation, assertion checks, passkey-signed entries, limit change), webhooks (signing, ordering, retries, SSRF guard), receipts read-back and the public receipt cache, rate limits (the keyless x402 cap, the anchor's 429 as `anchor_busy`), worker lock checks and watchdog, refusing an older registry, `openapi.yaml` against the routes |
+| `services/anchor` | 19 | 168 | HTTP routes (SEP-10, SEP-38), pricing, chain reads, Horizon deposit records, payroll leg checks, private-receipt commits, sandbox bank outcomes, the worker's watchdog, refusing an older registry, config |
 | `packages/shared` | 5 | 30 | 7-decimal money math, splits, rate and gap, CBN rate parsing, bank codes, ids |
 | `packages/chains` | 1 | 27 | CCTP V2 message decoding, field checks, hook data layout |
 | `packages/bank-rail` | 2 | 30 | Nomba adapter, final status only from the provider |
@@ -21,7 +21,7 @@ What has been tested, how, and what has not been run yet. Numbers are from a loc
 | `packages/sdk` | 3 | 9 | Typed client and `verifyWebhook()` |
 | `packages/db` | 1 | 7 | Migrations and pool per schema |
 | `packages/stellar` | 4 | 28 | Contract ScVal encoders for the registry; passkey treasury helpers (rule ids, digests, passkey signature data, low-S) |
-| **Total** | **74** | **600** | All passed, none skipped |
+| **Total** | **77** | **625** | All passed, none skipped |
 
 ### Rust contracts (CI job `contracts`)
 
