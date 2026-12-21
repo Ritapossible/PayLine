@@ -9,16 +9,44 @@ export type Queryable = pg.Pool | pg.PoolClient;
 
 const SCHEMA_NAME = /^[a-z_][a-z0-9_]{0,62}$/;
 
+/** How long to wait for a new connection before giving up. */
+export const DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
+/** The longest any one statement may run before Postgres cancels it. */
+export const DEFAULT_STATEMENT_TIMEOUT_MS = 30_000;
+
 export interface DbOptions {
   /** Schema to work in; every connection's search_path is set to it. Default: public. */
   readonly schema?: string;
   readonly max?: number;
+  /** Milliseconds to wait for a connection (default 10 s), so a down database fails a request instead of hanging it. */
+  readonly connectTimeoutMs?: number;
+  /** Postgres statement_timeout in milliseconds (default 30 s); 0 turns it off. */
+  readonly statementTimeoutMs?: number;
+  /**
+   * Called when an idle pooled connection fails (the database restarted, the
+   * network dropped). The pool drops that connection and opens a new one when
+   * needed; without a listener the error would crash the process. Default: log it.
+   */
+  readonly onError?: (error: Error) => void;
 }
+
+const logPoolError = (error: Error) => console.error(`${new Date().toISOString()} postgres connection error: ${error.message}`);
 
 export function createDb(connectionString: string, options: DbOptions = {}): Db {
   const schema = options.schema ?? "public";
   if (!SCHEMA_NAME.test(schema)) throw new Error(`invalid schema name ${schema}`);
-  return new pg.Pool({ connectionString, max: options.max ?? 10, options: `-c search_path=${schema}` });
+  const statementTimeout = options.statementTimeoutMs ?? DEFAULT_STATEMENT_TIMEOUT_MS;
+  const connectTimeout = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
+  if (!Number.isInteger(statementTimeout) || statementTimeout < 0) throw new Error("statementTimeoutMs must be a whole number of milliseconds");
+  if (!Number.isInteger(connectTimeout) || connectTimeout < 0) throw new Error("connectTimeoutMs must be a whole number of milliseconds");
+  const pool = new pg.Pool({
+    connectionString,
+    max: options.max ?? 10,
+    connectionTimeoutMillis: connectTimeout,
+    options: `-c search_path=${schema} -c statement_timeout=${statementTimeout}`,
+  });
+  pool.on("error", options.onError ?? logPoolError);
+  return pool;
 }
 
 export async function withTransaction<T>(db: Db, work: (client: pg.PoolClient) => Promise<T>): Promise<T> {
@@ -52,6 +80,8 @@ export async function migrate(db: Db, options: MigrateOptions): Promise<string[]
   const applied: string[] = [];
   const client = await db.connect();
   try {
+    // A migration may run long, and waiting for another copy's migration may too.
+    await client.query("set statement_timeout = 0");
     await client.query("select pg_advisory_lock($1)", [options.lock]);
     const { rows } = await client.query<{ schema: string }>("select current_setting('search_path') as schema");
     const schema = rows[0]?.schema ?? "public";
@@ -75,9 +105,123 @@ export async function migrate(db: Db, options: MigrateOptions): Promise<string[]
     }
   } finally {
     await client.query("select pg_advisory_unlock($1)", [options.lock]).catch(() => undefined);
+    await client.query("reset statement_timeout").catch(() => undefined);
     client.release();
   }
   return applied;
+}
+
+/**
+ * Leadership for a background worker: one process at a time holds a
+ * session-level advisory lock on a connection of its own. The lock lives as
+ * long as that connection, so the holder checks it on every pass (`held()`)
+ * and must stop working when it is lost (the connection dropped, Postgres
+ * restarted): another copy may already have taken over. Standbys poll with
+ * pg_try_advisory_lock instead of blocking, so they still shut down cleanly.
+ */
+export class Leadership {
+  readonly #client: pg.PoolClient;
+  readonly #key: bigint;
+  #lost: Error | null = null;
+  #released = false;
+
+  private constructor(client: pg.PoolClient, key: bigint) {
+    this.#client = client;
+    this.#key = key;
+    client.on("error", (error: Error) => {
+      this.#lost = error;
+    });
+  }
+
+  /** Tries once. Returns the leadership, or null when another process holds the lock. */
+  static async tryAcquire(db: Db, key: number | bigint): Promise<Leadership | null> {
+    const client = await db.connect();
+    const leadership = new Leadership(client, BigInt(key));
+    try {
+      const { rows } = await client.query<{ ok: boolean }>("select pg_try_advisory_lock($1::bigint) as ok", [String(key)]);
+      if (rows[0]?.ok) return leadership;
+      leadership.#released = true;
+      client.release();
+      return null;
+    } catch (error) {
+      leadership.#released = true;
+      client.release(error instanceof Error ? error : true);
+      throw error;
+    }
+  }
+
+  /**
+   * Polls until this process holds the lock, or the signal aborts (null). A
+   * failed attempt (database down) is reported and retried.
+   */
+  static async acquire(
+    db: Db,
+    key: number | bigint,
+    o: { signal?: AbortSignal; pollMs?: number; onError?: (error: unknown) => void } = {},
+  ): Promise<Leadership | null> {
+    const pollMs = o.pollMs ?? 5_000;
+    while (!o.signal?.aborted) {
+      try {
+        const got = await Leadership.tryAcquire(db, key);
+        if (got) return got;
+      } catch (error) {
+        o.onError?.(error);
+      }
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(done, pollMs);
+        function done() {
+          clearTimeout(timer);
+          o.signal?.removeEventListener("abort", done);
+          resolve();
+        }
+        o.signal?.addEventListener("abort", done, { once: true });
+      });
+    }
+    return null;
+  }
+
+  /** True while the lock is still held on its own connection. Never throws. */
+  async held(): Promise<boolean> {
+    if (this.#lost || this.#released) return false;
+    const key = this.#key;
+    const classid = (key >> 32n) & 0xffffffffn;
+    const objid = key & 0xffffffffn;
+    try {
+      const { rows } = await this.#client.query<{ ok: boolean }>(
+        `select exists (
+           select 1 from pg_locks
+           where locktype = 'advisory' and pid = pg_backend_pid() and granted
+             and classid = $1::bigint::oid and objid = $2::bigint::oid and objsubid = 1
+         ) as ok`,
+        [classid.toString(), objid.toString()],
+      );
+      return rows[0]?.ok === true;
+    } catch (error) {
+      this.#lost = error instanceof Error ? error : new Error(String(error));
+      return false;
+    }
+  }
+
+  /** Why the lock was lost, when it was. */
+  get lostReason(): Error | null {
+    return this.#lost;
+  }
+
+  /** Gives the lock up and returns the connection (a broken one is closed). */
+  async release(): Promise<void> {
+    if (this.#released) return;
+    this.#released = true;
+    if (this.#lost) {
+      this.#client.release(this.#lost);
+      return;
+    }
+    try {
+      await this.#client.query("select pg_advisory_unlock_all()");
+      this.#client.release();
+    } catch (error) {
+      this.#client.release(error instanceof Error ? error : true);
+    }
+  }
 }
 
 /** int8 columns arrive as strings from pg; money must become bigint, never Number. */

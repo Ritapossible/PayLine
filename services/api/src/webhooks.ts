@@ -27,6 +27,8 @@ export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number];
 export const SIGNATURE_TOLERANCE_SECONDS = 300;
 const MAX_ENDPOINTS = 10;
 const PER_ENDPOINT_PER_RUN = 10;
+/** Endpoints delivered to at once in one pass; each delivery also has a hard deadline (timeoutMs). */
+export const DELIVERY_CONCURRENCY = 8;
 const RETRY_FOR_MS = 24 * 60 * 60_000;
 const FIRST_RETRY_MS = 30_000;
 const MAX_RETRY_MS = 60 * 60_000;
@@ -56,21 +58,55 @@ export function verifySignature(secret: string, header: string, body: string, no
 
 // ---- where a webhook may go ----
 
-const blocked = new BlockList();
+const blockedV4 = new BlockList();
 for (const [net, prefix] of [
   ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.0.0.0", 24],
+  // Documentation ranges (TEST-NET-1, 2 and 3): never a real receiver.
+  ["192.0.2.0", 24], ["198.51.100.0", 24], ["203.0.113.0", 24],
   ["192.168.0.0", 16], ["198.18.0.0", 15], ["224.0.0.0", 4], ["240.0.0.0", 4],
-] as const) blocked.addSubnet(net, prefix, "ipv4");
-for (const [net, prefix] of [["::", 128], ["::1", 128], ["fc00::", 7], ["fe80::", 10], ["64:ff9b::", 96]] as const) blocked.addSubnet(net, prefix, "ipv6");
+] as const) blockedV4.addSubnet(net, prefix, "ipv4");
+// IPv6 only (IPv4-compatible and IPv4-mapped addresses are handled before this list is read).
+const blockedV6 = new BlockList();
+for (const [net, prefix] of [
+  // NAT64 (well-known and local-use prefixes) and 6to4 can reach any IPv4 address, private ones included.
+  ["64:ff9b::", 96], ["64:ff9b:1::", 48], ["2002::", 16],
+  // Teredo, documentation, unique local, link-local and multicast.
+  ["2001::", 32], ["2001:db8::", 32], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8],
+] as const) blockedV6.addSubnet(net, prefix, "ipv6");
 
-/** True for loopback, private, link-local, carrier-grade NAT, multicast and other non-public addresses. */
+/** The eight 16-bit groups of an IPv6 address (a dotted IPv4 tail included), or null. */
+function ipv6Groups(address: string): number[] | null {
+  let text = address.toLowerCase().replace(/%.*$/, "");
+  const dotted = /(\d+\.\d+\.\d+\.\d+)$/.exec(text);
+  if (dotted?.[1]) {
+    const bytes = dotted[1].split(".").map(Number);
+    if (bytes.some((b) => b > 255)) return null;
+    const [a = 0, b = 0, c = 0, d = 0] = bytes;
+    text = `${text.slice(0, -dotted[1].length)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const halves = text.split("::");
+  if (halves.length > 2) return null;
+  const head = halves[0] ? halves[0].split(":") : [];
+  const tail = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+  const missing = 8 - head.length - tail.length;
+  if (halves.length === 1 ? missing !== 0 : missing < 1) return null;
+  const groups = [...head, ...Array.from({ length: halves.length === 2 ? missing : 0 }, () => "0"), ...tail].map((g) => (/^[0-9a-f]{1,4}$/.test(g) ? parseInt(g, 16) : NaN));
+  return groups.length === 8 && groups.every((g) => !Number.isNaN(g)) ? groups : null;
+}
+
+/** True for loopback, private, link-local, carrier-grade NAT, multicast, documentation and other non-public addresses. */
 export function isPrivateAddress(address: string): boolean {
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address);
-  if (mapped?.[1]) return isPrivateAddress(mapped[1]);
   const family = isIP(address);
-  if (family === 4) return blocked.check(address, "ipv4");
-  if (family === 6) return blocked.check(address, "ipv6");
-  return true;
+  if (family === 4) return blockedV4.check(address, "ipv4");
+  if (family !== 6) return true;
+  const g = ipv6Groups(address);
+  if (!g) return true;
+  if (g.slice(0, 5).every((x) => x === 0)) {
+    // ::ffff:a.b.c.d (mapped) is that IPv4 address; ::a.b.c.d (compatible, deprecated), :: and ::1 are never public.
+    if (g[5] === 0xffff) return isPrivateAddress(`${(g[6] ?? 0) >> 8}.${(g[6] ?? 0) & 255}.${(g[7] ?? 0) >> 8}.${(g[7] ?? 0) & 255}`);
+    if (g[5] === 0) return true;
+  }
+  return blockedV6.check(address, "ipv6");
 }
 
 /** A DNS lookup that refuses names resolving to a private address, so the check covers the address actually used. */
@@ -90,7 +126,12 @@ export interface SendResult {
   readonly error: string | null;
 }
 
-/** One POST, no redirects followed, response body ignored. */
+/**
+ * One POST, no redirects followed, response body ignored. `timeoutMs` is a
+ * hard deadline for the whole exchange (DNS, connect, TLS, sending, the
+ * status line and headers): a receiver that trickles bytes to keep the socket
+ * busy is cut off when it passes, not only one that goes silent.
+ */
 export function postJson(url: string, body: string, headers: Record<string, string>, o: { allowPrivate: boolean; timeoutMs: number }): Promise<SendResult> {
   return new Promise((resolve) => {
     let target: URL;
@@ -101,6 +142,13 @@ export function postJson(url: string, body: string, headers: Record<string, stri
     }
     const host = target.hostname.replace(/^\[|\]$/g, "");
     if (!o.allowPrivate && isIP(host) && isPrivateAddress(host)) return resolve({ status: null, error: "the URL points to a private address" });
+    let settled = false;
+    const finish = (result: SendResult) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
+      resolve(result);
+    };
     const request = target.protocol === "https:" ? httpsRequest : httpRequest;
     const req = request(
       target,
@@ -111,12 +159,18 @@ export function postJson(url: string, body: string, headers: Record<string, stri
         ...(o.allowPrivate ? {} : { lookup: publicOnlyLookup }),
       },
       (res) => {
-        res.resume();
-        resolve({ status: res.statusCode ?? null, error: null });
+        // The status is all we need: drop the body and the connection rather than wait for either.
+        finish({ status: res.statusCode ?? null, error: null });
+        res.destroy();
+        req.destroy();
       },
     );
+    const deadline = setTimeout(() => {
+      finish({ status: null, error: `no answer within ${o.timeoutMs / 1000} seconds` });
+      req.destroy();
+    }, o.timeoutMs);
     req.on("timeout", () => req.destroy(new Error(`no answer within ${o.timeoutMs / 1000} seconds`)));
-    req.on("error", (error) => resolve({ status: null, error: error.message }));
+    req.on("error", (error) => finish({ status: null, error: error.message }));
     req.end(body);
   });
 }
@@ -160,6 +214,8 @@ export interface WebhookServiceOptions {
   /** Local development only: allow http:// and private addresses. */
   readonly allowPrivate?: boolean;
   readonly timeoutMs?: number;
+  /** Endpoints delivered to at once (default DELIVERY_CONCURRENCY). */
+  readonly concurrency?: number;
   readonly now?: () => Date;
   /** Replaces the HTTP call, for tests. */
   readonly send?: typeof postJson;
@@ -267,16 +323,22 @@ export class WebhookService {
       byEndpoint.set(r["endpoint_id"] as string, list);
     }
     // One request at a time per endpoint, in event order; a failure stops that endpoint for this run.
-    const sent = await Promise.all(
-      [...byEndpoint.values()].map(async (list) => {
+    // At most `concurrency` endpoints at once, so many slow receivers cannot open unbounded sockets.
+    const lists = [...byEndpoint.values()];
+    const sent: number[] = [];
+    let next = 0;
+    const lane = async () => {
+      while (next < lists.length) {
+        const list = lists[next++] ?? [];
         let n = 0;
         for (const r of list) {
           n++;
           if (!(await this.#attempt(r))) break;
         }
-        return n;
-      }),
-    );
+        sent.push(n);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(this.#o.concurrency ?? DELIVERY_CONCURRENCY, lists.length) }, lane));
     return sent.reduce((a, b) => a + b, 0);
   }
 

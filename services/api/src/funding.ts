@@ -31,7 +31,7 @@ import { ApiError } from "./errors.js";
 export const FUNDING_STATUSES = ["pending", "attested", "received", "failed"] as const;
 export type FundingStatus = (typeof FUNDING_STATUSES)[number];
 
-export const FUNDING_FAILURES = ["ambiguous_burn", "message_mismatch", "nonce_used", "receive_refused", "receive_failed"] as const;
+export const FUNDING_FAILURES = ["ambiguous_burn", "message_mismatch", "nonce_used", "receive_refused", "receive_failed", "attestation_timeout"] as const;
 export type FundingFailure = (typeof FUNDING_FAILURES)[number];
 
 export interface FundingIntent {
@@ -76,6 +76,12 @@ export interface FundingServiceOptions {
 }
 
 const MAX_AMOUNT_UNITS = 1_000_000n * 1_000_000n; // 1,000,000 USDC per intent on testnet; Circle's own limit is 10 million.
+/** Open intents (pending or attested) an organization may have at once. */
+export const MAX_OPEN_INTENTS = 10;
+/** Circle attests a Standard burn in about 20 minutes; a burn still unattested a day after it was linked never will be. */
+export const ATTESTATION_GIVE_UP_MS = 24 * 60 * 60_000;
+/** The longest wait between two checks of one intent. */
+const MAX_CHECK_DELAY_MS = 120_000;
 const TX_HASH = /^0x[0-9a-fA-F]{64}$/;
 const isUniqueViolation = (error: unknown) => typeof error === "object" && error !== null && (error as { code?: string }).code === "23505";
 
@@ -123,6 +129,16 @@ export class FundingService {
     if (existing) return { intent: this.#same(existing, input.sourceChain, amount), created: false };
 
     const treasury = await this.#treasuryFor(session);
+    // Each open intent with a burn is polled at Circle until it ends, so an organization may only have a few at once.
+    // An intent with no burn linked after a day no longer counts: nothing polls it.
+    const open = await this.#db.query<{ n: number }>(
+      `select count(*)::int as n from funding_intents
+       where organization_id = $1 and status in ('pending', 'attested') and (burn_tx_hash is not null or created_at > $2)`,
+      [session.organizationId, new Date(this.#now().getTime() - ATTESTATION_GIVE_UP_MS)],
+    );
+    if ((open.rows[0]?.n ?? 0) >= MAX_OPEN_INTENTS) {
+      throw new ApiError("too_many_funding_intents", `an organization can have at most ${MAX_OPEN_INTENTS} funding intents in progress; wait for one to finish`);
+    }
     const id = newId("fi");
     const burn = buildEvmBurnIntent({ sourceChain: input.sourceChain, intentId: id, amount, maxFee: this.#maxFee, treasury, minFinalityThreshold: this.#minFinality, forwarder: this.#forwarder });
     const { rows } = await this.#db.query(
@@ -197,13 +213,14 @@ export class FundingService {
     );
     for (const row of rows) {
       const intent = toIntent(row);
+      const checks = Number(row["checks"] ?? 0);
       try {
-        if (intent.status === "pending") await this.#checkAttestation(intent);
+        if (intent.status === "pending") await this.#checkAttestation(intent, checks, row["burn_submitted_at"] as Date | null);
         else await this.#relay(intent, row as Record<string, unknown>);
       } catch (error) {
         if (error instanceof IrisUnavailable || error instanceof ReceiverUnavailable) {
           this.#log(`funding ${intent.id}: ${error.message}; retrying`);
-          await this.#later(intent.id, Number(row["checks"] ?? 0));
+          await this.#later(intent.id, checks);
         } else {
           throw error;
         }
@@ -212,8 +229,8 @@ export class FundingService {
   }
 
   async #later(id: string, checks: number): Promise<void> {
-    // 5 s, doubling to a minute; Circle's attestation API allows 40 requests a second per caller.
-    const delay = Math.min(60_000, 5_000 * 2 ** Math.min(checks, 4));
+    // 5 s, doubling with each check to two minutes; Circle's attestation API allows 40 requests a second per caller.
+    const delay = Math.min(MAX_CHECK_DELAY_MS, 5_000 * 2 ** Math.min(checks, 5));
     const now = this.#now();
     await this.#db.query("update funding_intents set checks = checks + 1, next_check_at = $2, updated_at = $3 where id = $1", [id, new Date(now.getTime() + delay), now]);
   }
@@ -226,9 +243,19 @@ export class FundingService {
     );
   }
 
-  async #checkAttestation(intent: FundingIntent): Promise<void> {
+  async #checkAttestation(intent: FundingIntent, checks: number, burnSubmittedAt: Date | null): Promise<void> {
     const found = await this.#attestations.messages(intent.sourceDomain, intent.burnTxHash ?? "");
-    if (found.state === "not_found" || found.state === "pending") return this.#later(intent.id, 0);
+    if (found.state === "not_found" || found.state === "pending") {
+      const since = (burnSubmittedAt ?? intent.createdAt).getTime();
+      if (this.#now().getTime() - since > ATTESTATION_GIVE_UP_MS) {
+        return this.#fail(
+          intent.id,
+          "attestation_timeout",
+          `Circle has not attested this burn ${ATTESTATION_GIVE_UP_MS / 3_600_000} hours after it was linked; check the burn transaction hash and its chain`,
+        );
+      }
+      return this.#later(intent.id, checks);
+    }
     if (found.state === "ambiguous") return this.#fail(intent.id, "ambiguous_burn", `the burn transaction holds ${found.count} CCTP messages; send one burn per funding intent`);
 
     let checked;

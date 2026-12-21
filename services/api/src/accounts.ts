@@ -41,7 +41,18 @@ async function organizationOf(q: Queryable, userId: string): Promise<string> {
  * organization they own, and the identity, together. Concurrent first
  * sign-ins with the same identity are serialised, so exactly one user results.
  */
-export function signIn(db: Db, identity: Identity): Promise<Session> {
+export async function signIn(db: Db, identity: Identity): Promise<Session> {
+  // Most requests are from someone already known and seen within the minute: no write, no lock.
+  const known = await db.query<{ user_id: string; recent: boolean }>(
+    "select user_id, last_seen_at > now() - interval '1 minute' as recent from identities where provider = $1 and subject = $2",
+    [identity.provider, identity.subject],
+  );
+  const seen = known.rows[0];
+  if (seen?.recent) return { userId: seen.user_id, organizationId: await organizationOf(db, seen.user_id), via: identity };
+  if (seen) {
+    await db.query("update identities set last_seen_at = now() where provider = $1 and subject = $2", [identity.provider, identity.subject]);
+    return { userId: seen.user_id, organizationId: await organizationOf(db, seen.user_id), via: identity };
+  }
   return withTransaction(db, async (client) => {
     await client.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`${identity.provider}:${identity.subject}`]);
     const found = await client.query<{ user_id: string }>(

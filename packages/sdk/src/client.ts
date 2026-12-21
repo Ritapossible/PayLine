@@ -113,5 +113,7 @@ export class Payline {
   readonly receipts = {
     /** The rate receipt with the contract's own record next to ours. */
     get: (id: string): Promise<Receipt> => unwrap(this.raw.GET("/v1/receipts/{id}", { params: { path: { id } } })),
+    /** Any payout's receipt by its id, with no key: the link to share with a payee. 404 until the receipt is on-chain. */
+    public: (id: string): Promise<Receipt> => unwrap(this.raw.GET("/v1/public/receipts/{id}", { params: { path: { id } } })),
   };
 }

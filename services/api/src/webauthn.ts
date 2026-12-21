@@ -1,7 +1,9 @@
 // Checks one passkey assertion (navigator.credentials.get) before the API
-// deploys a wallet for that passkey: the passkey is really on the person's
-// device, it signed this server's fresh challenge, the person was verified
-// (fingerprint, face or PIN), and the browser was on one of our sites.
+// deploys a wallet for that passkey: the key signed this server's fresh
+// challenge, the authenticator says the person was verified (fingerprint, face
+// or PIN), and the client data names one of our sites. Without attestation this
+// proves control of the P-256 key only, not that it sits in a device's secure
+// hardware: a script can produce such an assertion too.
 import { createHash, createPublicKey, verify } from "node:crypto";
 
 export class AssertionError extends Error {

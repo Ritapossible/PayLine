@@ -52,11 +52,13 @@ export interface ProofOptions {
   readonly reader: ReceiptReader;
   readonly contractId: string;
   readonly now?: () => Date;
+  /** Hide all but the first letter of each word of the account holder's name. */
+  readonly maskName?: boolean;
 }
 
 /** The receipt body plus `on_chain`. A slow or failing RPC never hides the receipt: the proof says `unavailable`. */
 export async function receiptWithProof(p: Payout, q: Quote, o: ProofOptions) {
-  const body = receiptBody(p, q, o.contractId);
+  const body = receiptBody(p, q, o.contractId, o.maskName ? { maskName: true } : {});
   const payoutId = payoutIdOf(p.depositAddress);
   const base = {
     contract_id: o.contractId,

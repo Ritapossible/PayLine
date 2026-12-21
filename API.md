@@ -114,7 +114,7 @@ The API never signs. Each change comes back as a **prepared transaction**: `sour
 | `GET /v1/payouts/{id}` | One payout, read fresh from the anchor until it is final |
 | `GET /v1/payouts?status=&cursor=&limit=` | Payouts of the organization, newest first; `next_cursor` for the next page (limit 1 to 100, default 25) |
 | `GET /v1/payouts.csv?from=&to=` | Export for accountants: whole UTC days, `to` inclusive, default the last 31 days, at most 366 days. Fields that a spreadsheet would read as a formula are prefixed with `'` |
-| `GET /v1/payees`, `GET /v1/payees/{id}` | Payees read from the contract: all of them for the employer, only their own for anyone else (Payroll below) |
+| `GET /v1/payees`, `GET /v1/payees/{id}` | Payees read from the contract: all of them for the employer, only their own for anyone else (Payroll below). Contract reads are reused for up to 30 seconds (a change made through the API shows at once); 30 lists a minute per organization |
 | `POST /v1/payees` | `{ owner, kind, agent? }` to an invite for the admin to sign |
 | `POST /v1/payees/{id}/accept`, `PUT /v1/payees/{id}/destination` | `{ naira_bps, usdc_wallet, bank_ref? }` to a destination for the payee's owner to sign. Nobody else gets one |
 | `POST /v1/bank-accounts` | `{ bank_code, account_number }` to `{ bank_ref, bank_name, account_number, account_name }`: the account checked by the anchor, under its on-chain `bank_ref` |
@@ -123,7 +123,7 @@ The API never signs. Each change comes back as a **prepared transaction**: `sour
 | `GET /v1/payslips?payee_id=&cursor=&limit=`, `GET /v1/payslips/{id}` | Payslips (legs of runs that landed), newest first: every payee's for the employer, only their own payees' for anyone else; one payslip carries its on-chain proof (Payroll below) |
 | `GET /v1/treasury` | The employer's treasury account, its USDC balance and the fee in bps |
 | `POST /v1/funding/cctp` | `{ source_chain, amount_usdc, reference }` to a funding intent with the two source-chain calls for the employer's wallet: 201 when created, 200 for a repeat. `source_chain` is `base_sepolia` or `ethereum_sepolia`; `amount_usdc` has at most 6 decimals |
-| `GET /v1/funding/cctp`, `GET /v1/funding/cctp/{id}` | Funding intents and their status: `pending` (waiting for Circle), `attested`, `received` (in the treasury, with the Stellar transaction) or `failed` with a code |
+| `GET /v1/funding/cctp`, `GET /v1/funding/cctp/{id}` | Funding intents and their status: `pending` (waiting for Circle), `attested`, `received` (in the treasury, with the Stellar transaction) or `failed` with a code. Circle is asked again with growing pauses (5 seconds, doubling to 2 minutes); a burn still unattested 24 hours after it was linked fails with `attestation_timeout`. At most 10 intents in progress per organization (`too_many_funding_intents`) |
 | `POST /v1/funding/cctp/{id}/burn` | `{ tx_hash }` links the source-chain burn; one burn per intent, one intent per burn (`burn_already_linked`) |
 | `GET /v1/transactions/{id}`, `POST /v1/transactions/{id}/submit` | A prepared transaction. When its `sign_with` is `transaction`, send it signed (`{ envelope }`). When it is `auth_entries` (a passkey wallet), send `{ auth }`: each authorization entry from the prepared transaction, unchanged except for the passkey's signature, in order. PayLine's relayer then sends it and pays the fee |
 | `GET /v1/receipts/{id}` | A payout's rate receipt with its on-chain proof (`id` is the payout id; see Receipts below) |
@@ -134,9 +134,9 @@ The API never signs. Each change comes back as a **prepared transaction**: `sour
 
 ### Keyless routes
 
-These need no key, for agents and the MCP server. Each is limited per caller IP (`429 rate_limited`, the message says when to try again): name checks 10 a minute, prices 30, x402 payout creation 30, reads 120.
+These need no key, for agents and the MCP server. Each is limited per caller IP (`429 rate_limited`, the message says when to try again): name checks 10 a minute, prices 30, x402 payout creation 30, reads 120. IPv6 callers are counted by their /64.
 
-Signed-in and API-key routes are limited per organization too: quotes 60 a minute, name checks and bank-account registration 30, payroll previews 10 (`429 rate_limited`).
+Signed-in and API-key routes are limited per organization too: quotes 60 a minute, name checks and bank-account registration 30, payroll previews 10, payee lists 30 (`429 rate_limited`). The routes that reveal an account holder's name (name checks, bank-account registration, quotes) are also limited to 60 a minute per caller IP across organizations, and sign-in (`GET` and `POST /v1/auth/stellar`, `POST /v1/me/sign-in-methods`) to 30 a minute per IP, because a new sign-in makes a new organization. Counts live in Postgres, so they hold across every copy of the API.
 
 | Method and path | What it does |
 |---|---|
@@ -144,7 +144,8 @@ Signed-in and API-key routes are limited per organization too: quotes 60 a minut
 | `POST /v1/public/bank-accounts/resolve` | `{ bank_code, account_number }` to `{ bank_code, bank_name, account_number, account_name }`, with the number masked |
 | `GET /v1/public/price?amount_ngn=` | Indicative price from the anchor's SEP-38 `GET /price`: `pay_usdc`, `fee_usdc`, `total_usdc`, `indicative: true`. Creates no quote; the firm price comes with the x402 payout |
 | `POST /v1/x402/payouts`, `GET /v1/x402/payouts/{id}` | Agent payouts over x402 (below) |
-| `GET /v1/x402/payouts/{id}/receipt` | The payout's rate receipt: executed rate, CBN rate and its source, `gap_bps` with a plain sentence, the fee on its own line, the masked bank account, the bank reference and the on-chain receipt (`null` until the settler writes it) |
+| `GET /v1/public/receipts/{id}` | Any payout's rate receipt with its on-chain proof, by payout id (dashboard, API-key and x402 payouts alike), in the shape of `GET /v1/receipts/{id}`. The id is the link to share with a payee. Answers only once the receipt is written on-chain (`404` before, as for an unknown id). Served from the last state the worker read |
+| `GET /v1/x402/payouts/{id}/receipt` | The payout's rate receipt: executed rate, CBN rate and its source, `gap_bps` with a plain sentence, the fee on its own line, the masked bank account, the bank reference and the on-chain receipt (`null` until the settler writes it). Until the payout is funded the account holder's name is masked (`A** O*****`) |
 
 Behind a proxy, set `API_TRUST_PROXY` so limits count the forwarded caller, not the proxy: `1` behind one platform proxy such as Railway's (a forged `X-Forwarded-For` changes nothing), or the addresses of the proxies in front. `true` believes the leftmost forwarded address and only suits a proxy that overwrites the header. See `DEPLOY.md`.
 
@@ -160,11 +161,14 @@ Keys are self-serve in the dashboard (Settings, Developers). `pl_test_` keys onl
 | `GET /v1/me` | The signed-in user, their sign-in methods and organization |
 | `POST /v1/me/sign-in-methods` | `{ token }` of the other method (Privy or Stellar) to link it |
 | `PATCH /v1/organization` | `{ name }` |
-| `GET /v1/api-keys`, `POST /v1/api-keys`, `DELETE /v1/api-keys/{id}` | List, create (`{ name }`, secret returned once), revoke |
+| `GET /v1/api-keys`, `POST /v1/api-keys`, `DELETE /v1/api-keys/{id}` | List, create (`{ name, daily_limit_ngn?, daily_limit_usdc? }`, secret returned once), revoke |
+| `PATCH /v1/api-keys/{id}` | `{ daily_limit_ngn?, daily_limit_usdc? }` sets or (with `null`) clears a key's daily limits |
 | `POST /v1/passkey-wallet/challenge` | A one-time challenge, valid five minutes, for a new passkey to sign |
 | `POST /v1/passkey-wallet` | `{ credential_id, public_key, challenge, authenticator_data, client_data_json, signature, daily_limit_usdc }` (base64url, except the limit) to a new passkey wallet, linked as this person's Stellar address. The server checks the passkey's signature, origin and user verification first. One per person; refused if a Stellar wallet is already linked |
 | `GET /v1/passkey-wallet` | The wallet: its address, passkey, rules and current daily spending limit |
 | `PUT /v1/passkey-wallet/limit` | `{ daily_limit_usdc }` to a `set_wallet_limit` transaction for the passkey to sign (`sign_with: auth_entries`) |
+
+Transactions prepared for a payee owner or a passkey wallet to sign (accept, destination, wallet limit) are limited to 20 a minute per person, and passkey-signed calls the relayer sends to 10 a minute per person. The relayer also pays at most `PASSKEY_RELAYER_DAILY_XLM_PER_USER` (default 10 XLM) in network fees for one person's calls per rolling 24 hours, counting each call's maximum fee before it is sent (`429 relayer_budget_exceeded`). Relayer sends are serialised across every copy of the API by a Postgres advisory lock, so two copies never use the same sequence number.
 
 Dashboard calls send `Authorization: Bearer <Privy access token or Stellar sign-in token>`. Account, key and passkey wallet routes refuse API keys (`403 forbidden`). Passkey wallet routes are on only when the server has `PASSKEY_RELAYER_SECRET` (see `DEPLOY.md`).
 
@@ -194,9 +198,11 @@ Dashboard calls send `Authorization: Bearer <Privy access token or Stellar sign-
 
 ## Idempotency, errors and limits
 
-- `POST /v1/payouts` requires `reference`; the same key and reference always returns the same payout. Other POSTs accept an `Idempotency-Key` header.
-- Errors are `{ "code": "...", "message": "..." }` with these codes: `invalid_request` (400), `unauthorized` (401), `invalid_key` (401), `forbidden` (403), `not_found` (404), `quote_expired` (410), `reference_used` (409), `quote_used` (409), `identity_in_use` (409), `identity_conflict` (409), `account_not_found` (422), `invalid_amount` (422, below the minimum or above the maximum; the message says which), `too_many_keys` (422), `too_many_endpoints` (422, at most 10 active webhook endpoints), `over_payment_limit` (422), `over_daily_limit` (422), `payer_busy` (409, x402: this wallet has another payment settling), `over_wallet_limit` (422, a passkey wallet's daily spending limit), `rate_limited` (429), `upstream_error` (502), `bank_unavailable` (503), `anchor_unavailable` (503), `sign_in_unavailable` (503).
-- Testnet limits: ₦50,000 a payout and ₦100,000 per rolling 24 hours for x402 (each for the paying wallet, the refund wallet and the bank account); per-key daily limits for API keys, set by the owner.
+- `POST /v1/payouts` requires `reference`; the same key and reference always returns the same payout. `POST /v1/funding/cctp` is idempotent by its `reference` the same way, and `POST /v1/transactions/{id}/submit` and `POST /v1/funding/cctp/{id}/burn` by nature (the same envelope or burn again changes nothing).
+- These POSTs honour an `Idempotency-Key` header (1 to 255 printable characters): `POST /v1/quotes`, `POST /v1/bank-accounts`, `POST /v1/payees`, `POST /v1/payees/{id}/accept` and `POST /v1/payroll-runs`. The first request with a key runs and its answer is kept for 24 hours, per organization and route; a repeat with the same body gets the same status and body without running again (header `idempotent-replayed: true`); the same key with a different body, or while the first is still running, answers `409 idempotency_conflict`. A request that failed keeps nothing, so it can be retried with the same key. `POST /v1/api-keys` and `POST /v1/webhook-endpoints` ignore the header: their answers carry a secret, which is never stored. Other POSTs ignore it too.
+- Errors are `{ "code": "...", "message": "..." }` with these codes: `invalid_request` (400), `unauthorized` (401), `invalid_key` (401), `forbidden` (403), `not_found` (404), `quote_expired` (410), `reference_used` (409), `quote_used` (409), `identity_in_use` (409), `identity_conflict` (409), `idempotency_conflict` (409), `account_not_found` (422), `invalid_amount` (422, below the minimum or above the maximum; the message says which), `too_many_keys` (422), `too_many_endpoints` (422, at most 10 active webhook endpoints), `too_many_funding_intents` (422, at most 10 CCTP funding intents in progress per organization), `over_payment_limit` (422), `over_daily_limit` (422), `over_key_limit` (422, an API key's own daily limit), `payer_busy` (409, x402: this wallet has another payment settling), `over_wallet_limit` (422, a passkey wallet's daily spending limit), `rate_limited` (429), `relayer_budget_exceeded` (429, PayLine's relayer has paid this person's passkey-wallet network fees up to the daily budget), `upstream_error` (502), `bank_unavailable` (503), `anchor_unavailable` (503), `sign_in_unavailable` (503), `x402_unavailable` (503, the x402 facilitator cannot be reached yet; everything else still works).
+- Payroll, funding and receipt codes: `destination_changed` (409, a payee changed their destination since the preview; preview again), `payee_not_ready` (422, an invite not accepted, or a payee removed), `treasury_short` (422, the treasury holds less USDC than the run needs), `bank_account_unknown` (422, register the bank account first), `transaction_expired` (410, the prepared transaction's time window passed; prepare it again), `transaction_mismatch` (422, the signed envelope or auth entries are not what PayLine prepared), `rate_check_failed` (503, the contract's oracle check could not pass: no fresh oracle rate, or a naira rate too far from it), `chain_unavailable` (503, Stellar RPC cannot be reached), `burn_already_linked` (409, CCTP: one burn per intent and one intent per burn), `invalid_claim` (400), `receipt_not_paid` (409), `receipt_not_committed` (409), `claim_not_provable` (422, the receipt is outside the bounds asked for) and `private_proofs_unavailable` (503) for private receipts. A prepared transaction that failed on-chain says why in its own `error_code`: `rejected`, `destination_changed`, `payee_not_ready`, `already_paid`, `treasury_short`, `over_wallet_limit`, `rate_check_failed` or `contract_error_<n>`.
+- Testnet limits: ₦50,000 a payout and ₦100,000 per rolling 24 hours for x402 (each for the paying wallet, as the facilitator verified it, and the bank account). API keys can carry their own daily limits, set by the signed-in owner when the key is created or later (`PATCH /v1/api-keys/{id}`): naira and/or USDC of the payouts created with that key per rolling 24 hours, expired payouts excluded. They are checked in code, under a lock per key, before the anchor is asked for the payout (`422 over_key_limit`).
 
 ## Webhooks
 
@@ -210,7 +216,7 @@ Each delivery is a POST with this body:
 { "id": "evt_...", "type": "payout.paid", "created_at": "2026-12-16T10:01:40Z", "sequence": 42, "network": "stellar:testnet", "data": { "payout": { "id": "po_...", "status": "paid", "...": "..." } } }
 ```
 
-`data.payout` is the payout as it was when the event happened. Headers: `Payline-Signature: t=<unix>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">` with the endpoint secret, `Payline-Event-Id` for de-duplication and `Payline-Event-Type`. Reject signatures older than 5 minutes, and compare in constant time.
+`data.payout` is the payout as it was when the event happened. `payroll_run.settled` is sent once per run, when every leg of a run that landed on Stellar has reached a final status (`paid`, `refunded`, `needs_support`, `failed` or `expired`); it carries `data.payroll_run`, the run as `GET /v1/payroll-runs/{id}` shows it then. A run that never landed (unsigned, expired or failed on-chain) sends none. Headers: `Payline-Signature: t=<unix>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">` with the endpoint secret, `Payline-Event-Id` for de-duplication and `Payline-Event-Type`. Reject signatures older than 5 minutes, and compare in constant time.
 
 Any 2xx within 10 seconds acknowledges. Anything else is retried with exponential backoff (30 seconds, doubling, at most an hour apart) for 24 hours, then marked `failed`. Events for one payout reach an endpoint in order: a later event waits until the earlier one is delivered or has failed for good.
 
@@ -218,14 +224,16 @@ Any 2xx within 10 seconds acknowledges. Anything else is retried with exponentia
 
 `POST /v1/x402/payouts` with `{ amount_ngn, bank_code, account_number, reference, refund_to }`. No account and no key: the payment is the authorisation. `refund_to` is the agent's own G... wallet; refunds go there and it scopes `reference`.
 
-1. The first call returns `402 Payment Required`. The `PAYMENT-REQUIRED` header (and the body) carry x402 v2 requirements: `scheme: exact`, `network: stellar:testnet`, `asset` the USDC contract, `amount` the quote's total in 7-decimal units, `payTo` the anchor account behind the payout's deposit address, `maxTimeoutSeconds: 120`, fees sponsored. The body adds the quote (with `account_name` and the fee as its own line) and the payout.
-2. The agent checks the name and the amount, signs the USDC transfer and repeats the same request with `PAYMENT-SIGNATURE` (`X-PAYMENT` is accepted for v1 clients).
+1. The first call returns `402 Payment Required`. The `PAYMENT-REQUIRED` header (and the body) carry x402 v2 requirements: `scheme: exact`, `network: stellar:testnet`, `asset` the USDC contract, `amount` the quote's total in 7-decimal units, `payTo` the anchor account behind the payout's deposit address, `maxTimeoutSeconds: 120`, fees sponsored. The body adds the quote (the fee as its own line, `account_name` masked to first letters such as `A** O*****`, so an unpaid 402 is no free name lookup) and the payout.
+2. The agent checks the full name first with `POST /v1/public/bank-accounts/resolve`, compares it with the masked one and the amount, signs the USDC transfer and repeats the same request with `PAYMENT-SIGNATURE` (`X-PAYMENT` is accepted for v1 clients).
 3. Payline verifies through the facilitator, checks the limits, settles once, and answers `200` with the Payout, `x402.transaction` and a `PAYMENT-RESPONSE` header. The payout's `status` then advances as the anchor sees the deposit: `funded`, `settled` (on-chain receipt), `paying_bank`, `paid`.
 4. The agent reads `GET /v1/x402/payouts/{id}` (public by id, x402 payouts only) until `paid`.
 
 Repeating the request returns the same payout and never settles twice (`202` while a settlement is in flight). A facilitator that does not answer leaves `x402.state: unknown`; the payment still counts toward the limits and the anchor's watcher decides.
 
-Limits are plain code, never a prompt: the per-payout cap and the refund wallet's and bank account's 24-hour totals before any quote exists; the paying wallet's, refund wallet's and bank account's totals again, under locks, before settling. A wallet settles one payment at a time (`payer_busy` otherwise; retry when it settles).
+Limits are plain code, never a prompt: the per-payout cap and the bank account's 24-hour total before any quote exists; the paying wallet's and bank account's totals again, under locks, before settling. The paying wallet is the one the facilitator verified, not `refund_to`, which any caller can set to any wallet. A wallet settles one payment at a time (`payer_busy` otherwise; retry when it settles).
+
+An unpaid 402 is cheap: its payout is read from the anchor once, after its deadline, unless a payment arms it first. `GET /v1/x402/payouts/{id}` asks the anchor at most every 5 seconds per payout; between those reads it answers from the last state stored.
 
 ## MCP server
 

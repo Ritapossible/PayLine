@@ -16,7 +16,9 @@ import { AnchorError, type AnchorClient, type AnchorLegStatus, type AnchorPayrol
 import { ChainUnavailable, type ChainReceipt, type ReceiptReader } from "./chain-receipts.js";
 import { big, withTransaction, type Db, type Queryable } from "./db.js";
 import { ApiError } from "./errors.js";
+import { recordEvent } from "./events.js";
 import { fromAnchor } from "./payouts.js";
+import { runBody } from "./routes-payroll.js";
 import {
   ContractRefused,
   preparedAuth,
@@ -87,6 +89,14 @@ export interface PayeeView {
 }
 
 export type LegStatus = (typeof LEG_STATUSES)[number];
+/** Leg statuses nothing more happens to. */
+const FINAL_LEG = new Set<LegStatus>(["failed", "expired", "paid", "refunded", "needs_support"]);
+/** How often the worker looks again at a run whose legs are still moving. */
+const CLOSE_CHECK_MS = 15_000;
+/** How long payee and destination reads for listing are reused (writes through the API clear them at once). */
+const CHAIN_READ_TTL_MS = 30_000;
+/** How long the anchor's leg statuses are reused when listing runs (one run's own page always reads them fresh). */
+const LIST_ANCHOR_TTL_MS = 10_000;
 export type RunStatus = (typeof RUN_STATUSES)[number];
 
 export interface RunLeg {
@@ -146,6 +156,12 @@ export interface PayrollServiceOptions {
   /** Reads payslips' receipts back from the contract; without it a payslip's proof is `unavailable`. */
   readonly receipts?: ReceiptReader;
   readonly networkPassphrase?: string;
+  /**
+   * Most the passkey relayer pays in network fees for one person's calls per
+   * rolling 24 hours, in stroops. Each sponsored send counts its maximum fee
+   * before it goes out; over the budget it is refused (relayer_budget_exceeded).
+   */
+  readonly relayerDailyFeeStroops?: bigint;
   readonly now?: () => Date;
   readonly log?: (message: string) => void;
 }
@@ -357,6 +373,10 @@ export class PayrollService {
   readonly #passphrase: string;
   readonly #now: () => Date;
   readonly #log: (message: string) => void;
+  readonly #relayerBudget: bigint | undefined;
+  /** Payee and destination reads for listing, shared by every caller for a short while. */
+  readonly #chainReads = new Map<string, { at: number; value: Promise<unknown> }>();
+  readonly #anchorRuns = new Map<string, { at: number; legs: AnchorPayrollLeg[] }>();
 
   constructor(o: PayrollServiceOptions) {
     this.#db = o.db;
@@ -367,6 +387,7 @@ export class PayrollService {
     this.#passphrase = o.networkPassphrase ?? Networks.TESTNET;
     this.#now = o.now ?? (() => new Date());
     this.#log = o.log ?? (() => undefined);
+    this.#relayerBudget = o.relayerDailyFeeStroops;
   }
 
   get networkPassphrase(): string {
@@ -423,8 +444,33 @@ export class PayrollService {
     return new Map(rows.map((r: Record<string, unknown>) => [String(r["bank_ref"]), toBank(r)]));
   }
 
+  /** A contract read reused for CHAIN_READ_TTL_MS; a failed read is not kept. */
+  #cachedRead<T>(key: string, read: () => Promise<T>): Promise<T> {
+    const now = this.#now().getTime();
+    const hit = this.#chainReads.get(key);
+    if (hit && now - hit.at < CHAIN_READ_TTL_MS) return hit.value as Promise<T>;
+    if (this.#chainReads.size > 5_000) this.#chainReads.clear();
+    const value = read();
+    this.#chainReads.set(key, { at: now, value });
+    value.catch(() => {
+      if (this.#chainReads.get(key)?.value === value) this.#chainReads.delete(key);
+    });
+    return value;
+  }
+
+  #cachedPayee(id: number): Promise<ChainPayee | null> {
+    return this.#cachedRead(`payee:${id}`, () => this.#registry.payee(id));
+  }
+
+  /** Forgets cached reads of a payee after a change to it landed. */
+  #forget(payeeId: number | null): void {
+    if (payeeId === null) return;
+    this.#chainReads.delete(`payee:${payeeId}`);
+    this.#chainReads.delete(`destination:${payeeId}`);
+  }
+
   async #view(payee: ChainPayee): Promise<PayeeView> {
-    const destination = payee.accepted ? await this.#registry.destination(payee.id) : null;
+    const destination = payee.accepted ? await this.#cachedRead(`destination:${payee.id}`, () => this.#registry.destination(payee.id)) : null;
     const bank = destination ? ((await this.#banks([destination.bankRef])).get(destination.bankRef) ?? null) : null;
     return { payee, destination, bank };
   }
@@ -437,7 +483,7 @@ export class PayrollService {
     const found: ChainPayee[] = [];
     try {
       for (let start = 1; start <= MAX_PAYEES_LISTED; start += 10) {
-        const batch = await Promise.all(Array.from({ length: 10 }, (_, i) => this.#registry.payee(start + i)));
+        const batch = await Promise.all(Array.from({ length: 10 }, (_, i) => this.#cachedPayee(start + i)));
         let ended = false;
         for (const p of batch) {
           if (p === null) {
@@ -459,7 +505,7 @@ export class PayrollService {
   async payee(session: Session, id: number): Promise<PayeeView> {
     let payee: ChainPayee | null;
     try {
-      payee = await this.#registry.payee(id);
+      payee = await this.#cachedPayee(id);
     } catch (error) {
       throw chainError(error);
     }
@@ -779,7 +825,7 @@ export class PayrollService {
     const { rows } = await this.#db.query<{ id: string }>("select id from payroll_runs where organization_id = $1 order by created_at desc, id desc limit 20", [
       session.organizationId,
     ]);
-    return mapLimit(rows, 4, (r) => this.#run(session.organizationId, r.id));
+    return mapLimit(rows, 4, (r) => this.#run(session.organizationId, r.id, { anchorMaxAgeMs: LIST_ANCHOR_TTL_MS }));
   }
 
   async getRun(session: Session, id: string): Promise<PayrollRun> {
@@ -891,8 +937,12 @@ export class PayrollService {
     }
   }
 
-  async #run(organizationId: string, id: string): Promise<PayrollRun> {
-    await this.#expirePrepared(organizationId);
+  /**
+   * A run as stored, with its legs' statuses from the anchor. Reads only: an
+   * unsigned transaction past its time shows as expired here, and the worker
+   * records that (no write on every read).
+   */
+  async #run(organizationId: string, id: string, o: { anchorMaxAgeMs?: number } = {}): Promise<PayrollRun> {
     const runs = await this.#db.query("select *, to_char(reference_date, 'YYYY-MM-DD') as reference_day from payroll_runs where id = $1 and organization_id = $2", [
       id,
       organizationId,
@@ -900,7 +950,7 @@ export class PayrollService {
     const run = runs.rows[0] as Record<string, unknown> | undefined;
     if (!run) throw new ApiError("not_found", "no such payroll run");
     const legRows = (await this.#db.query("select * from payroll_legs where run_id = $1 order by position", [id])).rows as Record<string, unknown>[];
-    const txs = (await this.#db.query("select * from prepared_txs where payroll_run_id = $1 order by chunk", [id])).rows.map(toTx);
+    const txs = (await this.#db.query("select * from prepared_txs where payroll_run_id = $1 order by chunk", [id])).rows.map((r) => this.#effective(toTx(r)));
     const chunkStatus = new Map(txs.map((t) => [t.chunk, t.status]));
     const runId = BigInt(String(run["run_id"]));
 
@@ -908,7 +958,7 @@ export class PayrollService {
     const settledNaira = legRows.some((l) => l["quote_id"] !== null && chunkStatus.get(Number(l["chunk"])) === "succeeded");
     if (settledNaira) {
       try {
-        anchorLegs = new Map((await this.#anchor.getPayrollRun(runId)).map((l) => [l.payeeId, l]));
+        anchorLegs = new Map((await this.#anchorLegs(runId, o.anchorMaxAgeMs ?? 0)).map((l) => [l.payeeId, l]));
       } catch (error) {
         if (!(error instanceof AnchorError)) throw error;
         this.#log(`payroll ${id}: anchor unavailable for leg statuses: ${error.message}`);
@@ -1024,6 +1074,23 @@ export class PayrollService {
     return toTx(row);
   }
 
+  /** A prepared transaction past its time is expired, whether or not the worker has written that yet. */
+  #effective(tx: PreparedTx): PreparedTx {
+    return tx.status === "prepared" && tx.maxTime.getTime() < this.#now().getTime() ? { ...tx, status: "expired" } : tx;
+  }
+
+  async #anchorLegs(runId: bigint, maxAgeMs: number): Promise<AnchorPayrollLeg[]> {
+    const key = runId.toString();
+    const now = this.#now().getTime();
+    const hit = this.#anchorRuns.get(key);
+    if (maxAgeMs > 0 && hit && now - hit.at < maxAgeMs) return hit.legs;
+    const legs = await this.#anchor.getPayrollRun(runId);
+    if (this.#anchorRuns.size > 1_000) this.#anchorRuns.clear();
+    this.#anchorRuns.set(key, { at: now, legs });
+    return legs;
+  }
+
+  /** The worker's pass over unsigned transactions past their time. */
   async #expirePrepared(organizationId?: string): Promise<void> {
     await this.#db.query(
       `update prepared_txs set status = 'expired', updated_at = now()
@@ -1033,11 +1100,10 @@ export class PayrollService {
   }
 
   async getTransaction(session: Session, id: string): Promise<PreparedTx> {
-    await this.#expirePrepared(session.organizationId);
     const { rows } = await this.#db.query("select * from prepared_txs where id = $1 and organization_id = $2", [id, session.organizationId]);
     const row = rows[0] as Record<string, unknown> | undefined;
     if (!row) throw new ApiError("not_found", "no such transaction");
-    return toTx(row);
+    return this.#effective(toTx(row));
   }
 
   /**
@@ -1118,6 +1184,8 @@ export class PayrollService {
     let result: SubmitResult;
     try {
       result = await this.#registry.sponsor(tx.xdr, signed, async ({ hash, envelope }) => {
+        // Counted before it is sent: over the person's daily budget, nothing goes out.
+        await this.#chargeRelayer(session, tx.id, envelope);
         await this.#db.query("update prepared_txs set tx_hash = $2, envelope_xdr = $3, updated_at = now() where id = $1", [id, hash, envelope]);
         built = true;
       });
@@ -1128,6 +1196,26 @@ export class PayrollService {
     }
     await this.#record(tx, result);
     return this.getTransaction(session, id);
+  }
+
+  /** Counts a sponsored send's maximum fee against the person's 24-hour budget, under a lock per person. */
+  async #chargeRelayer(session: Session, txId: string, envelope: string): Promise<void> {
+    const budget = this.#relayerBudget;
+    if (budget === undefined) return;
+    const parsed = TransactionBuilder.fromXDR(envelope, this.#passphrase);
+    const fee = BigInt(parsed.fee);
+    const since = new Date(this.#now().getTime() - 24 * 60 * 60_000);
+    await withTransaction(this.#db, async (client) => {
+      await client.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`relayer-fee:${session.userId}`]);
+      const used = await client.query<{ total: string }>("select coalesce(sum(stroops), 0)::text as total from relayer_fees where user_id = $1 and created_at > $2", [
+        session.userId,
+        since,
+      ]);
+      if (BigInt(used.rows[0]?.total ?? "0") + fee > budget) {
+        throw new ApiError("relayer_budget_exceeded", "PayLine's relayer has paid this account's network fees up to its daily budget; try again tomorrow");
+      }
+      await client.query("insert into relayer_fees (user_id, prepared_tx_id, stroops, created_at) values ($1, $2, $3, $4)", [session.userId, txId, fee, this.#now()]);
+    });
   }
 
   async #record(tx: PreparedTx, result: SubmitResult): Promise<void> {
@@ -1154,6 +1242,7 @@ export class PayrollService {
        where id = $1 and status <> 'succeeded' returning id`,
       [tx.id, result.ledger, payeeId, registered],
     );
+    if (updated.rowCount && (tx.kind === "invite_payee" || tx.kind === "accept_invite" || tx.kind === "set_destination")) this.#forget(payeeId);
     if (updated.rowCount && !registered) {
       await this.#registerChunk(tx.id).catch((error: unknown) => this.#log(`payroll chunk ${tx.id}: anchor registration will be retried: ${String(error)}`));
     }
@@ -1216,6 +1305,40 @@ export class PayrollService {
         if (error instanceof AnchorError && error.transient) return;
         this.#log(`payroll chunk ${id}: anchor registration failed: ${error instanceof Error ? error.message : String(error)}`);
       }
+    }
+    await this.#closeRuns();
+  }
+
+  /**
+   * Runs whose every leg has reached a final status are closed once, and those
+   * that paid anyone announce payroll_run.settled (outbox: the event and the
+   * close in one transaction). Only runs with no transaction still open and
+   * every landed chunk handed to the anchor are read.
+   */
+  async #closeRuns(): Promise<void> {
+    const now = this.#now();
+    const { rows } = await this.#db.query<{ id: string; organization_id: string }>(
+      `select r.id, r.organization_id from payroll_runs r
+       where r.closed_at is null and r.next_close_check_at <= $1
+         and not exists (select 1 from prepared_txs t where t.payroll_run_id = r.id and t.status in ('prepared', 'submitting', 'pending'))
+         and not exists (select 1 from prepared_txs t where t.payroll_run_id = r.id and t.status = 'succeeded' and not t.anchor_registered)
+       order by r.next_close_check_at limit 20`,
+      [now],
+    );
+    for (const { id, organization_id: organizationId } of rows) {
+      const run = await this.#run(organizationId, id);
+      if (!run.legs.every((l) => FINAL_LEG.has(l.status))) {
+        await this.#db.query("update payroll_runs set next_close_check_at = $2 where id = $1", [id, new Date(now.getTime() + CLOSE_CHECK_MS)]);
+        continue;
+      }
+      const landed = run.transactions.some((t) => t.status === "succeeded");
+      await withTransaction(this.#db, async (client) => {
+        const closed = await client.query("update payroll_runs set closed_at = now() where id = $1 and closed_at is null returning id", [id]);
+        if (closed.rowCount && landed) {
+          await recordEvent(client, { organizationId, type: "payroll_run.settled", payoutId: null, data: { payroll_run: runBody(run, this.#passphrase) } });
+        }
+      });
+      if (landed) this.#log(`payroll ${id}: every leg is final (${run.status}); payroll_run.settled recorded`);
     }
   }
 }

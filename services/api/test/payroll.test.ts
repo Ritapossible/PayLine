@@ -212,6 +212,11 @@ describe.skipIf(!url)("payroll: payees, bank accounts, runs", () => {
     let after = (await call<RunBody>("GET", `/v1/payroll-runs/${run.id}`, employer)).body;
     expect(after.status).toBe("settling");
     expect(after.legs.map((l) => l.status)).toEqual(["settling", "paid"]);
+    // Not every leg is final yet: no payroll_run.settled.
+    const settledEvents = async () =>
+      (await h.db.query<{ data: { payroll_run: RunBody } }>("select data from events where type = 'payroll_run.settled'")).rows.map((r) => r.data.payroll_run);
+    await h.payroll.syncDue();
+    expect(await settledEvents()).toEqual([]);
 
     // Sent to the bank: the transfer id shows before the bank confirms.
     h.anchor.moveLeg(BigInt(run.run_id), ada.id, { status: "paying_bank", bank_transfer_id: "API-TRANSFER-1" });
@@ -224,6 +229,14 @@ describe.skipIf(!url)("payroll: payees, bank accounts, runs", () => {
     expect(after.status).toBe("completed");
     expect(after.legs[0]).toMatchObject({ status: "paid", bank_transfer_id: "API-TRANSFER-1", bank_reference: "NMB-1" });
     expect((await call<{ data: RunBody[] }>("GET", "/v1/payroll-runs", employer)).body.data.map((r) => r.id)).toEqual([run.id]);
+
+    // Every leg final: the worker announces the run once, with the run as it ended.
+    await h.db.query("update payroll_runs set next_close_check_at = now() - interval '1 second'");
+    await h.payroll.syncDue();
+    await h.payroll.syncDue();
+    const announced = await settledEvents();
+    expect(announced).toHaveLength(1);
+    expect(announced[0]).toMatchObject({ id: run.id, status: "completed", legs: [{ status: "paid", bank_reference: "NMB-1" }, { status: "paid" }] });
   });
 
   it("refuses a run the contract would refuse, before anything is signed", async () => {
@@ -264,6 +277,61 @@ describe.skipIf(!url)("payroll: payees, bank accounts, runs", () => {
     expect(after.legs[0]?.status).toBe("failed");
     expect(h.registry.balances.get(h.registry.treasury.publicKey())).toBe(1_000n * USDC);
     expect(h.anchor.legs).toEqual([]);
+  });
+
+  it("honours Idempotency-Key on payroll previews and invites", async () => {
+    const ada = await onboard(owner, ownerToken, 6000);
+    h.registry.balances.set(h.registry.treasury.publicKey(), 1_000n * USDC);
+    const preview = () =>
+      h.app.inject({ method: "POST", url: "/v1/payroll-runs", headers: { ...bearer(employer), "idempotency-key": "run-dec" }, payload: { lines: [{ payee_id: ada.id, gross_usdc: "100" }] } });
+    const first = await preview();
+    const again = await preview();
+    expect(again.headers["idempotent-replayed"]).toBe("true");
+    expect(again.json<RunBody>().id).toBe(first.json<RunBody>().id);
+    expect((await h.db.query("select 1 from payroll_runs")).rowCount).toBe(1);
+    const invite = () =>
+      h.app.inject({ method: "POST", url: "/v1/payees", headers: { ...bearer(employer), "idempotency-key": "invite-1" }, payload: { owner: Keypair.random().publicKey(), kind: "human" } });
+    expect((await invite()).statusCode).toBe(201);
+    // Another owner under the same key is a different request.
+    expect((await invite()).json()).toMatchObject({ code: "idempotency_conflict" });
+  });
+
+  it("closes a run nobody signed without announcing it as settled", async () => {
+    const ada = await onboard(owner, ownerToken, 6000);
+    const run = (await call<RunBody>("POST", "/v1/payroll-runs", employer, { lines: [{ payee_id: ada.id, gross_usdc: "100" }] })).body;
+    h.clock.offsetMs += 60 * 60_000;
+    await h.payroll.syncDue();
+    const row = await h.db.query<{ closed_at: Date | null }>("select closed_at from payroll_runs where id = $1", [run.id]);
+    expect(row.rows[0]?.closed_at).not.toBeNull();
+    expect((await h.db.query("select 1 from events where type = 'payroll_run.settled'")).rowCount).toBe(0);
+  });
+
+  it("reads payees from the contract once for many list calls, and sees a change made through the API at once", async () => {
+    const ada = await onboard(owner, ownerToken, 6000);
+    await call("GET", "/v1/payees", employer);
+    const reads = h.registry.payeeReads;
+    for (let i = 0; i < 5; i++) expect((await call<{ data: PayeeBody[] }>("GET", "/v1/payees", employer)).body.data).toHaveLength(1);
+    expect((await call<{ data: PayeeBody[] }>("GET", "/v1/payees", ownerToken)).body.data).toHaveLength(1);
+    expect(h.registry.payeeReads).toBe(reads);
+    const change = await call<TxBody>("PUT", `/v1/payees/${ada.id}/destination`, ownerToken, { naira_bps: 0, usdc_wallet: owner.publicKey() });
+    expect((await submit(change.body, ownerToken, owner)).body.status).toBe("succeeded");
+    const list = await call<{ data: PayeeBody[] }>("GET", "/v1/payees", employer);
+    expect(list.body.data[0]?.destination).toMatchObject({ naira_bps: 0 });
+  });
+
+  it("shows an unsigned transaction past its time as expired without writing on the read", async () => {
+    const ada = await onboard(owner, ownerToken, 6000);
+    h.registry.balances.set(h.registry.treasury.publicKey(), 1_000n * USDC);
+    const run = (await call<RunBody>("POST", "/v1/payroll-runs", employer, { lines: [{ payee_id: ada.id, gross_usdc: "100" }] })).body;
+    const tx = run.transactions[0] as TxBody;
+    h.clock.offsetMs = 10 * 60_000;
+    expect((await call<TxBody>("GET", `/v1/transactions/${tx.id}`, employer)).body.status).toBe("expired");
+    expect((await call<{ data: RunBody[] }>("GET", "/v1/payroll-runs", employer)).body.data[0]?.status).toBe("expired");
+    const stored = async () => (await h.db.query<{ status: string }>("select status from prepared_txs where id = $1", [tx.id])).rows[0]?.status;
+    expect(await stored()).toBe("prepared");
+    // The worker writes it.
+    await h.payroll.syncDue();
+    expect(await stored()).toBe("expired");
   });
 
   it("expires a run nobody signed in time", async () => {

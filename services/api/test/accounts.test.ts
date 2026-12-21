@@ -36,6 +36,21 @@ describe.skipIf(!url)("sign-in and accounts", () => {
     expect(again.organization.id).toBe(first.organization.id);
   });
 
+  it("notes when an identity was last seen at most once a minute, not on every request", async () => {
+    const token = await h.privyToken("did:privy:seen001");
+    await me(token);
+    const seen = async () =>
+      (await h.db.query<{ last_seen_at: Date }>("select last_seen_at from identities where subject = 'did:privy:seen001'")).rows[0]?.last_seen_at.getTime();
+    await h.db.query("update identities set last_seen_at = now() - interval '30 seconds' where subject = 'did:privy:seen001'");
+    const recent = await seen();
+    await me(token);
+    expect(await seen()).toBe(recent);
+    await h.db.query("update identities set last_seen_at = now() - interval '2 minutes' where subject = 'did:privy:seen001'");
+    const old = await seen();
+    await me(token);
+    expect(await seen()).toBeGreaterThan((old ?? 0) + 60_000);
+  });
+
   it("signs in with a Stellar account through SEP-10", async () => {
     const wallet = Keypair.random();
     const body = await me(await h.stellarToken(wallet));

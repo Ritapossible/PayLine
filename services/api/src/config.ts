@@ -4,6 +4,9 @@ import { Keypair, StrKey } from "@stellar/stellar-sdk";
 
 export interface ApiConfig {
   readonly databaseUrl: string;
+  /** Postgres: how long to wait for a connection, and the longest one statement may run. */
+  readonly dbConnectTimeoutMs: number;
+  readonly dbStatementTimeoutMs: number;
   readonly port: number;
   /** Public base URL; its host is the SEP-10 home domain. */
   readonly baseUrl: string;
@@ -56,6 +59,8 @@ export interface ApiConfig {
 }
 
 export interface PasskeyConfig {
+  /** Most XLM fees the relayer pays for one person's calls per rolling 24 hours, in stroops. */
+  readonly dailyFeeStroopsPerUser: bigint;
   /**
    * Deploys passkey wallets and pays the network fee for calls they sign. Holds
    * XLM only: it is no signer on any wallet and cannot approve anything.
@@ -126,8 +131,21 @@ export function parseTrustProxy(raw: string): boolean | number | readonly string
   return list;
 }
 
+/** A hosted deployment: NODE_ENV=production, or running on Railway. Local defaults such as localhost URLs are refused there. */
+export function isHosted(env: NodeJS.ProcessEnv): boolean {
+  return env["NODE_ENV"]?.trim() === "production" || Boolean(env["RAILWAY_ENVIRONMENT"]?.trim());
+}
+
+function millis(env: NodeJS.ProcessEnv, name: string, fallback: number, min: number, max: number): number {
+  const raw = env[name]?.trim() || String(fallback);
+  const value = Number(raw);
+  if (!/^[0-9]+$/.test(raw) || value < min || value > max) throw new ConfigError(`${name} must be ${min} to ${max} milliseconds`);
+  return value;
+}
+
 export function readConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
   if ((env["STELLAR_NETWORK"] ?? "testnet") !== "testnet") throw new ConfigError("Payline runs on Stellar testnet only");
+  const hosted = isHosted(env);
 
   const signing = required(env, "API_SEP10_SIGNING_SECRET");
   if (!StrKey.isValidEd25519SecretSeed(signing)) throw new ConfigError("API_SEP10_SIGNING_SECRET is not a Stellar secret key");
@@ -139,6 +157,8 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
   const port = Number(portRaw);
   if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new ConfigError("API_PORT must be a port number");
 
+  // On a host, a localhost default would put the wrong home domain in every sign-in token and webhook link.
+  if (hosted && !env["API_BASE_URL"]?.trim()) throw new ConfigError("API_BASE_URL is not set (required when NODE_ENV=production or on Railway)");
   const baseUrl = (env["API_BASE_URL"]?.trim() || `http://localhost:${port}`).replace(/\/+$/, "");
   const homeDomain = url("API_BASE_URL", baseUrl).host;
 
@@ -154,6 +174,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
 
   const anchorClient = required(env, "API_ANCHOR_CLIENT_SECRET");
   if (!StrKey.isValidEd25519SecretSeed(anchorClient)) throw new ConfigError("API_ANCHOR_CLIENT_SECRET is not a Stellar secret key");
+  if (hosted && !env["ANCHOR_URL"]?.trim()) throw new ConfigError("ANCHOR_URL is not set (required when NODE_ENV=production or on Railway)");
   const anchorUrl = (env["ANCHOR_URL"]?.trim() || "http://localhost:8787").replace(/\/+$/, "");
   url("ANCHOR_URL", anchorUrl);
   const contractId = required(env, "PAYLINE_CONTRACT_ID");
@@ -192,8 +213,12 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
   const passkey = readPasskeyConfig(env);
   const proofSecret = env["PROOF_SECRET"]?.trim();
   if (proofSecret && Buffer.byteLength(proofSecret) < 32) throw new ConfigError("PROOF_SECRET must be at least 32 bytes");
+  const dbConnectTimeoutMs = millis(env, "DATABASE_CONNECT_TIMEOUT_MS", 10_000, 500, 120_000);
+  const dbStatementTimeoutMs = millis(env, "DATABASE_STATEMENT_TIMEOUT_MS", 30_000, 1_000, 600_000);
   const config: ApiConfig = {
     databaseUrl: required(env, "DATABASE_URL"),
+    dbConnectTimeoutMs,
+    dbStatementTimeoutMs,
     port,
     baseUrl,
     homeDomain,
@@ -244,7 +269,11 @@ export function readPasskeyConfig(env: NodeJS.ProcessEnv): PasskeyConfig | undef
   };
   const accountWasmHash = required(env, "TREASURY_KIT_ACCOUNT_WASM_HASH").toLowerCase();
   if (!/^[0-9a-f]{64}$/.test(accountWasmHash)) throw new ConfigError("TREASURY_KIT_ACCOUNT_WASM_HASH must be 64 hex characters");
+  const feeRaw = env["PASSKEY_RELAYER_DAILY_XLM_PER_USER"]?.trim() || "10";
+  if (!/^[0-9]{1,6}(\.[0-9]{1,7})?$/.test(feeRaw) || Number(feeRaw) <= 0) throw new ConfigError("PASSKEY_RELAYER_DAILY_XLM_PER_USER must be an XLM amount above zero");
+  const [whole = "0", fraction = ""] = feeRaw.split(".");
   return {
+    dailyFeeStroopsPerUser: BigInt(whole) * 10_000_000n + BigInt(fraction.padEnd(7, "0")),
     relayer: Keypair.fromSecret(relayer),
     webauthnVerifier: contract("TREASURY_KIT_WEBAUTHN_VERIFIER"),
     thresholdPolicy: contract("TREASURY_KIT_THRESHOLD_POLICY"),

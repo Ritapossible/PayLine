@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readFileSync, existsSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { big, createDb, migrate, withTransaction, type Db } from "../src/index.js";
+import { big, createDb, Leadership, migrate, withTransaction, type Db } from "../src/index.js";
 
 // Reads TEST_DATABASE_URL from the repo's .env when it is not already set.
 const envFile = resolve(dirname(fileURLToPath(import.meta.url)), "../../../.env");
@@ -30,6 +30,67 @@ describe("big", () => {
 describe("createDb", () => {
   it("refuses schema names that are not plain identifiers", () => {
     expect(() => createDb("postgres://x@localhost/x", { schema: "api; drop table x" })).toThrow(/invalid schema/);
+  });
+
+  it("gives up on a database that does not answer instead of hanging, and an idle connection error does not crash", async () => {
+    const errors: Error[] = [];
+    // 10.255.255.1 is not routable: the connection attempt hangs until the timeout.
+    const db = createDb("postgres://x@10.255.255.1:5432/x", { connectTimeoutMs: 300, onError: (e) => errors.push(e) });
+    const started = Date.now();
+    await expect(db.query("select 1")).rejects.toThrow();
+    expect(Date.now() - started).toBeLessThan(5_000);
+    db.emit("error", new Error("connection terminated"), undefined as never);
+    expect(errors.map((e) => e.message)).toEqual(["connection terminated"]);
+    await db.end();
+  });
+});
+
+describe.skipIf(!url)("timeouts", () => {
+  it("cancels a statement that runs past statement_timeout", async () => {
+    const db = createDb(url ?? "", { statementTimeoutMs: 200 });
+    await expect(db.query("select pg_sleep(2)")).rejects.toThrow(/statement timeout/);
+    await db.end();
+  });
+});
+
+describe.skipIf(!url)("Leadership", () => {
+  const KEY = 0x70_6c_61_ff_01n;
+
+  it("lets one process lead, notices a lost connection, and hands over to a standby", async () => {
+    const a = createDb(url ?? "", { onError: () => undefined });
+    const b = createDb(url ?? "", { onError: () => undefined });
+    const leader = await Leadership.tryAcquire(a, KEY);
+    expect(leader).not.toBeNull();
+    expect(await leader?.held()).toBe(true);
+    expect(await Leadership.tryAcquire(b, KEY)).toBeNull();
+
+    // The standby polls; it gives up cleanly when told to stop.
+    const stop = new AbortController();
+    const waiting = Leadership.acquire(b, KEY, { pollMs: 50, signal: stop.signal });
+    await new Promise((r) => setTimeout(r, 120));
+    stop.abort();
+    expect(await waiting).toBeNull();
+
+    // The leader's connection dies (a Postgres restart, a network drop): the lock is gone with it.
+    const pid = await a.query<{ pid: number }>(
+      "select pid from pg_locks where locktype = 'advisory' and objid = $1::bigint::oid and classid = $2::bigint::oid and granted",
+      [(KEY & 0xffffffffn).toString(), (KEY >> 32n).toString()],
+    );
+    await b.query("select pg_terminate_backend($1)", [pid.rows[0]?.pid]);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(await leader?.held()).toBe(false);
+
+    const next = await Leadership.acquire(b, KEY, { pollMs: 50 });
+    expect(await next?.held()).toBe(true);
+    await leader?.release();
+    await next?.release();
+    expect(await next?.held()).toBe(false);
+    // Released, so the lock is free again.
+    const again = await Leadership.tryAcquire(a, KEY);
+    expect(again).not.toBeNull();
+    await again?.release();
+    await a.end();
+    await b.end();
   });
 });
 

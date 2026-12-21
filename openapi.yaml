@@ -65,19 +65,23 @@ paths:
     get:
       tags: [Service]
       operationId: health
-      summary: Liveness check
+      summary: Health check, with the database and the worker
+      description: >-
+        Checks Postgres (503 when it does not answer within 2 seconds). On the copy that holds the
+        worker lock, `worker.loops` says when each worker loop (payout sync, payroll sync, funding
+        sync, webhook delivery) last finished a pass; on other copies `worker.leader` is false.
       security: []
       responses:
         "200":
-          description: The server is up.
+          description: The server and its database are up.
           content:
             application/json:
-              schema:
-                type: object
-                required: [ok]
-                properties:
-                  ok: { type: boolean, const: true }
-                  network: { $ref: "#/components/schemas/Network" }
+              schema: { $ref: "#/components/schemas/Health" }
+        "503":
+          description: The database does not answer.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
 
   /.well-known/stellar.toml:
     get:
@@ -238,7 +242,10 @@ paths:
       tags: [API keys]
       operationId: createApiKey
       summary: Create an API key
-      description: The secret (`pl_test_...`) is in this response only. At most 20 active keys per organization.
+      description: >-
+        The secret (`pl_test_...`) is in this response only. At most 20 active keys per organization.
+        Optional daily limits cap the naira and the USDC of payouts created with the key per rolling
+        24 hours (`422 over_key_limit`).
       requestBody:
         required: true
         content:
@@ -249,6 +256,8 @@ paths:
               additionalProperties: false
               properties:
                 name: { type: string, minLength: 1, maxLength: 60 }
+                daily_limit_ngn: { $ref: "#/components/schemas/DailyLimitNgn" }
+                daily_limit_usdc: { $ref: "#/components/schemas/DailyLimitUsdc" }
       responses:
         "201":
           description: The new key and its secret.
@@ -267,6 +276,36 @@ paths:
         "422": { $ref: "#/components/responses/Error" }
 
   /v1/api-keys/{id}:
+    patch:
+      tags: [API keys]
+      operationId: updateApiKey
+      summary: Set or clear an API key's daily limits
+      description: >-
+        Signed-in owner only. Send the limits to change; `null` removes one. They apply to payouts
+        created from now on, counting the key's payouts of the last 24 hours (expired ones excluded).
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              additionalProperties: false
+              properties:
+                daily_limit_ngn: { $ref: "#/components/schemas/DailyLimitNgn" }
+                daily_limit_usdc: { $ref: "#/components/schemas/DailyLimitUsdc" }
+      responses:
+        "200":
+          description: The key with its limits.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiKey" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
     delete:
       tags: [API keys]
       operationId: revokeApiKey
@@ -327,6 +366,8 @@ paths:
       operationId: createQuote
       summary: A firm price for paying a naira amount to a bank account
       description: Moves no money. Holds for 5 minutes. Compare `bank.account_name` with who you mean to pay.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -562,6 +603,8 @@ paths:
       operationId: invitePayee
       summary: Prepare an invite for the admin to sign
       description: The payee earns nothing until its owner accepts with a destination. The new payee's id is on the transaction once it lands.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -607,6 +650,7 @@ paths:
       summary: Prepare the owner's acceptance, with a destination
       description: Only the payee's owner, signed in with the owner's Stellar account, gets this; only the owner's signature makes it valid on-chain.
       parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
         - $ref: "#/components/parameters/Id"
       requestBody:
         required: true
@@ -650,6 +694,8 @@ paths:
       operationId: registerBankAccount
       summary: Register a bank account for a destination
       description: The anchor checks the name with the bank and returns the account's on-chain `bank_ref`. Only the masked number is kept.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -695,6 +741,8 @@ paths:
         Reads each payee's destination, splits each gross amount, adds the fee on top, gets a firm anchor
         quote for each naira share, and prepares one `run_payroll` transaction per 50 payees. Sign them all
         and send them in order before `max_time` (just before the first quote expires).
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -1276,11 +1324,13 @@ paths:
       summary: Pay a bank account in naira with the agent's own USDC over x402
       description: |
         Without a payment header: `402` with x402 v2 requirements (also in the
-        `PAYMENT-REQUIRED` header), the firm quote and the payout. Sign the USDC
+        `PAYMENT-REQUIRED` header), the firm quote and the payout. The quote's
+        `bank.account_name` is masked to first letters (`A** O*****`): check
+        the full name with the keyless name check first. Sign the USDC
         transfer and repeat the same request with `PAYMENT-SIGNATURE`
         (`X-PAYMENT` for v1 clients): `200` once settled, `202` while a
         settlement is in flight. Limits (per payout and per 24 hours, for the
-        paying wallet, the refund wallet and the bank account) are enforced in
+        verified paying wallet and the bank account) are enforced in
         code. 30 creations a minute per caller.
       security: []
       parameters:
@@ -1349,11 +1399,34 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
 
+  /v1/public/receipts/{id}:
+    get:
+      tags: [Agents]
+      operationId: getPublicReceipt
+      summary: Any payout's receipt with its on-chain proof, public by payout id (120 reads a minute per caller)
+      description: >-
+        No key: the payout id (80 random bits) is the link to share with a payee. Answers only once
+        the payout's receipt is written on-chain; before that, and for an unknown id, 404. The same
+        shape as `GET /v1/receipts/{id}`: amounts, executed and CBN rates, the gap, the fee on its own
+        line, the masked bank account, and `on_chain`.
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The receipt.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Receipt" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
   /v1/x402/payouts/{id}/receipt:
     get:
       tags: [Agents]
       operationId: getX402Receipt
       summary: An x402 payout's receipt with its on-chain proof
+      description: The account holder's name is masked until the payout is funded.
       security: []
       parameters:
         - $ref: "#/components/parameters/Id"
@@ -1379,6 +1452,16 @@ components:
       in: path
       required: true
       schema: { type: string }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      schema: { type: string, minLength: 1, maxLength: 255 }
+      description: >-
+        Optional. The first request with a key runs and its answer is kept for 24 hours; a repeat
+        with the same key, route and body gets the same answer (header `idempotent-replayed: true`)
+        without running again. The same key with another body, or while the first is still running,
+        answers 409 `idempotency_conflict`. A request that failed keeps nothing.
 
   responses:
     Error:
@@ -1446,6 +1529,33 @@ components:
       type: string
       const: Live Stellar Testnet settlement · sandbox bank payout
 
+    Health:
+      type: object
+      required: [ok, database, worker]
+      properties:
+        ok: { type: boolean }
+        database: { type: string, enum: [up, down] }
+        worker:
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [leader, leader_since, loops]
+              properties:
+                leader: { type: boolean }
+                leader_since: { type: [string, "null"], format: date-time }
+                loops:
+                  type: object
+                  additionalProperties:
+                    type: object
+                    required: [passes, last_started_at, last_ok_at, last_error_at, last_error]
+                    properties:
+                      passes: { type: integer }
+                      last_started_at: { type: [string, "null"], format: date-time }
+                      last_ok_at: { type: [string, "null"], format: date-time }
+                      last_error_at: { type: [string, "null"], format: date-time }
+                      last_error: { type: [string, "null"] }
+        network: { $ref: "#/components/schemas/Network" }
+
     Error:
       type: object
       required: [code, message]
@@ -1461,16 +1571,19 @@ components:
             - quote_expired
             - identity_in_use
             - identity_conflict
+            - idempotency_conflict
             - quote_used
             - reference_used
             - account_not_found
             - invalid_amount
             - over_payment_limit
             - over_daily_limit
+            - over_key_limit
             - over_wallet_limit
             - payer_busy
             - too_many_keys
             - too_many_endpoints
+            - too_many_funding_intents
             - burn_already_linked
             - invalid_claim
             - receipt_not_paid
@@ -1479,6 +1592,7 @@ components:
             - private_proofs_unavailable
             - rate_check_failed
             - rate_limited
+            - relayer_budget_exceeded
             - upstream_error
             - bank_unavailable
             - anchor_unavailable
@@ -1490,6 +1604,7 @@ components:
             - payee_not_ready
             - treasury_short
             - bank_account_unknown
+            - x402_unavailable
             - internal
         message: { type: string }
         network: { $ref: "#/components/schemas/Network" }
@@ -1520,7 +1635,7 @@ components:
 
     ApiKey:
       type: object
-      required: [id, name, hint, created_at, last_used_at, revoked_at]
+      required: [id, name, hint, created_at, last_used_at, revoked_at, daily_limit_ngn, daily_limit_usdc]
       properties:
         id: { type: string }
         name: { type: string }
@@ -1528,7 +1643,17 @@ components:
         created_at: { type: string, format: date-time }
         last_used_at: { type: [string, "null"], format: date-time }
         revoked_at: { type: [string, "null"], format: date-time }
+        daily_limit_ngn: { type: [string, "null"], description: "Most naira of payouts created with this key per rolling 24 hours; null: no limit" }
+        daily_limit_usdc: { type: [string, "null"], description: "Most USDC (payout totals) created with this key per rolling 24 hours; null: no limit" }
         network: { $ref: "#/components/schemas/Network" }
+    DailyLimitNgn:
+      type: [string, "null"]
+      pattern: "^[0-9]{1,10}(\\.[0-9]{1,2})?$"
+      description: Naira per rolling 24 hours, above zero; null for no limit.
+    DailyLimitUsdc:
+      type: [string, "null"]
+      pattern: "^[0-9]{1,12}(\\.[0-9]{1,7})?$"
+      description: USDC per rolling 24 hours, above zero; null for no limit.
 
     Bank:
       type: object
@@ -2069,7 +2194,7 @@ components:
           type: [object, "null"]
           required: [code, message]
           properties:
-            code: { type: string, enum: [ambiguous_burn, message_mismatch, nonce_used, receive_refused, receive_failed] }
+            code: { type: string, enum: [ambiguous_burn, message_mismatch, nonce_used, receive_refused, receive_failed, attestation_timeout] }
             message: { type: string }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
@@ -2106,12 +2231,15 @@ components:
 webhooks:
   payoutEvent:
     post:
-      summary: A payout event, signed with the endpoint secret
+      summary: A payout or payroll run event, signed with the endpoint secret
       description: |
         Headers: `Payline-Signature: t=<unix>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">`,
         `Payline-Event-Id`, `Payline-Event-Type`. Reject signatures older than 5
         minutes. Any 2xx within 10 seconds acknowledges; anything else is
         retried with backoff for 24 hours. Events for one payout arrive in order.
+        `payout.*` events carry `data.payout`; `payroll_run.settled`, sent once
+        when every leg of a run that landed has reached a final status, carries
+        `data.payroll_run`.
       security: []
       requestBody:
         required: true
@@ -2127,10 +2255,15 @@ webhooks:
                 sequence: { type: integer }
                 network: { $ref: "#/components/schemas/Network" }
                 data:
-                  type: object
-                  required: [payout]
-                  properties:
-                    payout: { $ref: "#/components/schemas/Payout" }
+                  oneOf:
+                    - type: object
+                      required: [payout]
+                      properties:
+                        payout: { $ref: "#/components/schemas/Payout" }
+                    - type: object
+                      required: [payroll_run]
+                      properties:
+                        payroll_run: { $ref: "#/components/schemas/PayrollRun" }
       responses:
         "200":
           description: Any 2xx acknowledges.

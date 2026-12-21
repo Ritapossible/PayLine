@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Keypair } from "@stellar/stellar-sdk";
-import { anchorReference } from "../src/payouts.js";
+import type { AnchorPayout } from "../src/anchor.js";
+import { anchorReference, moveAllowed } from "../src/payouts.js";
 import { csvField } from "../src/routes-payouts.js";
 import { CONTRACT_ID, bearer, harness, truncate, url, type Harness } from "./helpers.js";
 
@@ -107,6 +108,40 @@ describe.skipIf(!url)("banks, quotes and payouts", () => {
       expect(q.id).toMatch(/^qt_[0-9A-Z]{26}$/);
       const read = await h.app.inject({ method: "GET", url: `/v1/quotes/${q.id}`, headers: bearer(user) });
       expect(read.json<QuoteBody>().id).toBe(q.id);
+    });
+
+    it("honours Idempotency-Key on quotes: one quote per key, a different body refused", async () => {
+      const withKey = (key: string, payload: Record<string, string> = {}, token = key_) =>
+        h.app.inject({
+          method: "POST",
+          url: "/v1/quotes",
+          headers: { ...bearer(token), "idempotency-key": key },
+          payload: { amount_ngn: "50000", bank_code: "058", account_number: "0123456789", ...payload },
+        });
+      const key_ = key;
+      const first = await withKey("quote-1");
+      expect(first.statusCode).toBe(201);
+      const again = await withKey("quote-1");
+      expect(again.statusCode).toBe(201);
+      expect(again.headers["idempotent-replayed"]).toBe("true");
+      expect(again.json<QuoteBody>().id).toBe(first.json<QuoteBody>().id);
+      expect(h.anchor.calls.filter((c) => c === "POST /sep38/quote")).toHaveLength(1);
+      // The same key with another body is refused; keys are per organization.
+      const other = await withKey("quote-1", { amount_ngn: "20000" });
+      expect(other.statusCode).toBe(409);
+      expect(other.json()).toMatchObject({ code: "idempotency_conflict" });
+      const stranger = await h.privyToken("did:privy:idem02");
+      expect((await withKey("quote-1", {}, stranger)).headers["idempotent-replayed"]).toBeUndefined();
+      // A request that failed keeps nothing: the same key works once the problem is fixed.
+      const failed = await withKey("quote-2", { account_number: "0000000000" });
+      expect(failed.statusCode).toBe(422);
+      expect((await withKey("quote-2")).statusCode).toBe(201);
+      // A repeat while the first is still running is refused rather than run twice.
+      await h.db.query("insert into idempotency_keys (organization_id, key, route, request_hash) select organization_id, 'quote-3', 'POST /v1/quotes', $1 from api_keys limit 1", [
+        Buffer.alloc(32),
+      ]);
+      expect((await withKey("quote-3")).json()).toMatchObject({ code: "idempotency_conflict" });
+      expect((await withKey("x".repeat(256))).statusCode).toBe(400);
     });
 
     it("keeps quotes to their organization", async () => {
@@ -244,6 +279,59 @@ describe.skipIf(!url)("banks, quotes and payouts", () => {
       expect(events.rows.map((e) => e.type)).toEqual(["payout.settled", "payout.paid"]);
     });
 
+    it("ignores a stale anchor read applied after a newer one: no step back, no second webhook", async () => {
+      const p = (await payout({ quote_id: (await newQuote()).id, reference: "race-1" })).json<PayoutBody>();
+      const stored = await h.payouts.stored(p.id);
+      if (!stored) throw new Error("no payout");
+      const read = (o: Partial<AnchorPayout>): AnchorPayout => ({
+        id: stored.anchorPayoutId,
+        status: "awaiting_funds",
+        quoteId: "q",
+        reference: "r",
+        depositAddress: stored.depositAddress,
+        fundsDeadline: stored.fundsDeadline,
+        totalUsdc: stored.totalUsdc,
+        refundTo: null,
+        depositTx: null,
+        receiptTx: null,
+        refundTx: null,
+        bankStatus: null,
+        bankTransferId: null,
+        bankReference: null,
+        failure: null,
+        ...o,
+      });
+      // A GET read the anchor while it was paying the bank; the worker then read it as paid, and wrote first.
+      const older = read({ status: "paying_bank", depositTx: "d".repeat(64), receiptTx: "r".repeat(64), bankTransferId: "T-1" });
+      const newer = read({ status: "paid", depositTx: "d".repeat(64), receiptTx: "r".repeat(64), bankTransferId: "T-1", bankReference: "API-TRANSFER-9" });
+      expect((await h.payouts.apply(p.id, newer)).status).toBe("paid");
+      const after = await h.payouts.apply(p.id, older);
+      expect(after).toMatchObject({ status: "paid", bankReference: "API-TRANSFER-9", receiptTx: "r".repeat(64) });
+      // And again from the top: an old read without the receipt must not clear it or send payout.settled twice.
+      expect((await h.payouts.apply(p.id, read({ status: "awaiting_funds" }))).status).toBe("paid");
+      expect((await h.payouts.apply(p.id, newer)).status).toBe("paid");
+      const events = await h.db.query<{ type: string }>("select type from events where payout_id = $1 order by seq", [p.id]);
+      expect(events.rows.map((e) => e.type)).toEqual(["payout.settled", "payout.paid"]);
+
+      // Between non-final statuses too: settled read after paying_bank is ignored, and a lost receipt stays.
+      const q = (await payout({ quote_id: (await newQuote()).id, reference: "race-2" })).json<PayoutBody>();
+      const s2 = await h.payouts.stored(q.id);
+      const r2 = (o: Partial<AnchorPayout>) => ({ ...read(o), id: s2?.anchorPayoutId ?? "" });
+      await h.payouts.apply(q.id, r2({ status: "paying_bank", receiptTx: "s".repeat(64) }));
+      expect(await h.payouts.apply(q.id, r2({ status: "settled", receiptTx: null }))).toMatchObject({ status: "paying_bank", receiptTx: "s".repeat(64) });
+      const settledEvents = await h.db.query("select 1 from events where payout_id = $1 and type = 'payout.settled'", [q.id]);
+      expect(settledEvents.rowCount).toBe(1);
+    });
+
+    it("maps an anchor refusal on a payout read to the API's own error, not a 500", async () => {
+      const p = (await payout({ quote_id: (await newQuote()).id, reference: "gone-1" })).json<PayoutBody>();
+      h.anchor.failWith = { status: 404, code: "not_found" };
+      const res = await h.app.inject({ method: "GET", url: `/v1/payouts/${p.id}`, headers: bearer(key) });
+      h.anchor.failWith = null;
+      expect(res.statusCode).toBe(502);
+      expect(res.json()).toMatchObject({ code: "upstream_error" });
+    });
+
     it("answers with the last known state while the anchor is down", async () => {
       const p = (await payout({ quote_id: (await newQuote()).id, reference: "down-1" })).json<PayoutBody>();
       h.anchor.failWith = { status: 503, code: "internal" };
@@ -330,5 +418,21 @@ describe("helpers", () => {
     expect(csvField('a,"b"')).toBe('"a,""b"""');
     expect(csvField("=1+1")).toBe("'=1+1");
     expect(csvField("@SUM(A1)")).toBe("'@SUM(A1)");
+    // A negative gap (the payee got more than the CBN rate) stays a number.
+    expect(csvField(-5)).toBe("-5");
+    expect(csvField("-5")).toBe("'-5");
+  });
+
+  it("never moves a payout back, and never out of a final status", () => {
+    expect(moveAllowed("awaiting_funds", "funded")).toBe(true);
+    expect(moveAllowed("settled", "settled")).toBe(true);
+    expect(moveAllowed("paying_bank", "refunding")).toBe(true);
+    expect(moveAllowed("settled", "paid")).toBe(true);
+    expect(moveAllowed("paying_bank", "settled")).toBe(false);
+    expect(moveAllowed("refunding", "paying_bank")).toBe(false);
+    expect(moveAllowed("paid", "paying_bank")).toBe(false);
+    expect(moveAllowed("paid", "refunded")).toBe(false);
+    expect(moveAllowed("expired", "funded")).toBe(false);
+    expect(moveAllowed("paid", "paid")).toBe(true);
   });
 });

@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { createServer as createTcpServer, type AddressInfo, type Socket } from "node:net";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { verifyWebhook } from "@payline/sdk";
 import { WebhookService, backoffMs, isPrivateAddress, postJson, signatureHeader, verifySignature } from "../src/webhooks.js";
@@ -25,7 +25,52 @@ describe("webhook signatures and addresses", () => {
     for (const a of ["127.0.0.1", "10.1.2.3", "172.20.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "::1", "fd00::1", "fe80::1", "::ffff:127.0.0.1"]) {
       expect(isPrivateAddress(a), a).toBe(true);
     }
-    for (const a of ["8.8.8.8", "1.1.1.1", "2606:4700:4700::1111"]) expect(isPrivateAddress(a), a).toBe(false);
+    for (const a of ["8.8.8.8", "1.1.1.1", "2606:4700:4700::1111", "::ffff:8.8.8.8", "::ffff:808:808"]) expect(isPrivateAddress(a), a).toBe(false);
+  });
+
+  it("also knows the IPv6 forms that reach an IPv4 address, and the documentation ranges", () => {
+    for (const a of [
+      "::127.0.0.1", // IPv4-compatible
+      "::ffff:7f00:1", // IPv4-mapped, hex
+      "64:ff9b::a00:1", // NAT64 well-known prefix to 10.0.0.1
+      "64:ff9b:1::a00:1", // NAT64 local-use prefix
+      "2002:7f00:1::1", // 6to4 of 127.0.0.1
+      "2001:db8::1",
+      "192.0.2.10",
+      "198.51.100.10",
+      "203.0.113.10",
+      "ff02::1",
+    ]) {
+      expect(isPrivateAddress(a), a).toBe(true);
+    }
+  });
+
+  it("gives up on a receiver that trickles its answer one byte at a time, at the hard deadline", async () => {
+    // A receiver that never goes quiet long enough for an idle timeout: a header byte every 100 ms.
+    const sockets = new Set<Socket>();
+    const drip = createTcpServer((socket) => {
+      sockets.add(socket);
+      socket.on("error", () => undefined);
+      const line = "HTTP/1.1 200 OK\r\nX-Slow: " + "a".repeat(1_000);
+      let i = 0;
+      const timer = setInterval(() => {
+        if (socket.destroyed || i >= line.length) return clearInterval(timer);
+        socket.write(line[i++] ?? "");
+      }, 100);
+      socket.on("close", () => clearInterval(timer));
+    });
+    await new Promise<void>((done) => drip.listen(0, "127.0.0.1", done));
+    const port = (drip.address() as AddressInfo).port;
+    const started = Date.now();
+    const result = await postJson(`http://127.0.0.1:${port}/hook`, "{}", {}, { allowPrivate: true, timeoutMs: 600 });
+    const took = Date.now() - started;
+    expect(result).toEqual({ status: null, error: "no answer within 0.6 seconds" });
+    expect(took).toBeGreaterThanOrEqual(550);
+    expect(took).toBeLessThan(1_500);
+    // The socket was closed on our side, not left open.
+    for (let i = 0; i < 20 && ![...sockets].every((s) => s.closed); i++) await new Promise((r) => setTimeout(r, 50));
+    expect([...sockets].every((s) => s.closed)).toBe(true);
+    await new Promise<void>((done) => drip.close(() => done()));
   });
 
   it("never posts to a private address unless allowed, also through a name that resolves to one", async () => {
@@ -260,5 +305,43 @@ describe.skipIf(!url)("signed webhooks", () => {
     expect(receiver.received).toHaveLength(0);
     const rows = await h.db.query<{ status: string }>("select status from webhook_deliveries");
     expect(rows.rows).toEqual([{ status: "cancelled" }]);
+  });
+
+  it("delivers to at most a few endpoints at once, so slow receivers cannot pile up sockets", async () => {
+    // Twelve endpoints in two organizations, one pending event each.
+    const userId = (await h.db.query<{ id: string }>("select id from users limit 1")).rows[0]?.id;
+    for (let i = 0; i < 12; i++) {
+      const org = `org_conc${i % 2}`;
+      await h.db.query("insert into organizations (id, name) values ($1, 'c') on conflict do nothing", [org]);
+      await h.db.query("insert into webhook_endpoints (id, organization_id, url, events, created_by_user) values ($1, $2, $3, $4, $5)", [
+        `we_conc${i}`,
+        org,
+        `https://hooks.example/${i}`,
+        ["payroll_run.settled"],
+        userId,
+      ]);
+      const seq = await h.db.query<{ seq: string }>("insert into events (id, organization_id, type, data) values ($1, $2, 'payroll_run.settled', '{}') returning seq", [
+        `evt_conc${i}`,
+        org,
+      ]);
+      await h.db.query("insert into webhook_deliveries (endpoint_id, event_id, event_seq, next_attempt_at) values ($1, $2, $3, now() - interval '1 minute')", [`we_conc${i}`, `evt_conc${i}`, seq.rows[0]?.seq]);
+    }
+    let inFlight = 0;
+    let most = 0;
+    const slow = new WebhookService({
+      db: h.db,
+      secretKey: "w".repeat(32),
+      allowPrivate: true,
+      concurrency: 3,
+      send: async () => {
+        inFlight++;
+        most = Math.max(most, inFlight);
+        await new Promise((r) => setTimeout(r, 30));
+        inFlight--;
+        return { status: 200, error: null };
+      },
+    });
+    expect(await slow.deliverDue()).toBe(12);
+    expect(most).toBe(3);
   });
 });

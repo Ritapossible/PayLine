@@ -24,6 +24,14 @@ The API and the anchor share one Postgres 16 database. Each keeps its tables in
 its own schema (the anchor in `public`, the API in its own) and runs its own
 migrations at start, one process at a time behind an advisory lock.
 
+The API's `GET /health` checks Postgres (`503` with `database: "down"` when it
+does not answer within 2 seconds) and, on the copy that runs the worker, reports
+when each worker loop last finished a pass (`worker.loops`). Every copy serves
+HTTP; one at a time holds the worker lock on a Postgres connection of its own.
+The others poll for it every few seconds, so they stop at once on `SIGTERM`. If
+the lock's connection drops, the worker exits so the host restarts it, because
+another copy may already have taken over.
+
 ## Order and wiring
 
 1. **Postgres.** One Postgres 16 database.
@@ -194,15 +202,19 @@ step on `/demo`, goes on the web host as a server-only variable (no
 | `API_ANCHOR_CLIENT_SECRET` | yes | yes | The API's key for signing in to the anchor; holds no money |
 | `API_ACCOUNT_REF_SECRET` | yes | yes | Keys the bank-account hash behind the agent limits (32+ bytes) |
 | `API_WEBHOOK_SECRET` | yes | yes | Webhook signing secrets are derived from it (32+ bytes) |
-| `API_BASE_URL` | yes on a host | no | The API's public https URL |
-| `ANCHOR_URL` | yes on a host | no | Exactly the anchor's `ANCHOR_BASE_URL` |
+| `API_BASE_URL` | yes on a host | no | The API's public https URL. Required (no localhost default) when `NODE_ENV=production` or `RAILWAY_ENVIRONMENT` is set |
+| `ANCHOR_URL` | yes on a host | no | Exactly the anchor's `ANCHOR_BASE_URL`. Required like `API_BASE_URL`. The API reads the anchor's `stellar.toml` at its first anchor call, not at start, so it starts and serves while the anchor is down (anchor calls answer `503 anchor_unavailable` meanwhile) |
+| `NODE_ENV` | set by the image | no | `production` marks a hosted deployment: localhost defaults are refused |
+| `RAILWAY_ENVIRONMENT` | set by Railway | no | Also marks a hosted deployment |
+| `DATABASE_CONNECT_TIMEOUT_MS` | no | no | How long to wait for a Postgres connection before failing the request (default 10000) |
+| `DATABASE_STATEMENT_TIMEOUT_MS` | no | no | Postgres `statement_timeout` for every statement (default 30000; migrations are exempt) |
 | `PORT` | set by the host | no | The port to listen on; `API_PORT` wins if both are set |
 | `API_PORT` | no | no | Local port (default 8788) |
 | `API_CORS_ORIGINS` | no | no | The web app's origins, comma separated |
 | `API_TRUST_PROXY` | yes on a host | no | `1` behind Railway's proxy. Also takes `false`, a list of proxy addresses, or `true` |
-| `API_SYNC_MS` | no | no | How often the worker reads open payouts (default 3000) |
+| `API_SYNC_MS` | no | no | The pause between passes of each worker loop: payout sync, payroll sync, funding sync and webhook delivery run as separate loops on the one copy that holds the worker lock (default 3000) |
 | `API_WEBHOOK_ALLOW_PRIVATE` | no | no | Always `false` on a host |
-| `FACILITATOR_URL` | no | no | The x402 facilitator |
+| `FACILITATOR_URL` | no | no | The x402 facilitator. Reached at the first x402 call, not at start; until it answers, `POST /v1/x402/payouts` answers `503 x402_unavailable` and everything else works |
 | `AGENT_CAP_PER_PAYMENT_NGN` | no | no | Largest single agent payout in naira |
 | `AGENT_CAP_PER_DAY_NGN` | no | no | Agent naira per 24 hours, per wallet and per bank account |
 | `PRIVY_APP_ID` | no | no | Payline's own Privy app id (public); empty turns Privy sign-in off |
@@ -215,6 +227,7 @@ step on `/demo`, goes on the web host as a server-only variable (no
 | `TREASURY_KIT_THRESHOLD_POLICY` | with the relayer | no | The threshold policy contract from `pnpm deploy:treasury-kit` |
 | `TREASURY_KIT_SPENDING_POLICY` | with the relayer | no | The spending-limit policy contract from `pnpm deploy:treasury-kit` |
 | `TREASURY_KIT_ACCOUNT_WASM_HASH` | with the relayer | no | The wallet code hash (64 hex) from `pnpm deploy:treasury-kit` |
+| `PASSKEY_RELAYER_DAILY_XLM_PER_USER` | no | no | Most XLM the passkey relayer spends on network fees for one person's calls per rolling 24 hours (default 10). Further calls answer `429 relayer_budget_exceeded` |
 | `PROOF_SECRET` | no | yes | Exactly the anchor's `PROOF_SECRET`. Turns on `GET /v1/receipts/{id}/private-proof`, which builds a Groth16 proof from `packages/zk/artifacts` (answers 503 when empty) |
 
 ### mcp

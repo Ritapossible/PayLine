@@ -5,10 +5,36 @@ import { big, type Db, type Queryable, withTransaction } from "./db.js";
 import { AnchorError, type AnchorClient, type AnchorPayout, type AnchorPayoutStatus, type AnchorPrice } from "./anchor.js";
 import { payoutBody } from "./bodies.js";
 import { ApiError } from "./errors.js";
+import { recordEvent } from "./events.js";
+import { checkKeyLimits, keyLimitLock, keyLimits } from "./keys.js";
 
 export type PayoutStatus = AnchorPayoutStatus;
 export const PAYOUT_STATUSES: readonly PayoutStatus[] = ["awaiting_funds", "funded", "settled", "paying_bank", "paid", "expired", "refunding", "refunded", "needs_support"];
 const FINAL = new Set<PayoutStatus>(["paid", "expired", "refunded", "needs_support"]);
+
+/**
+ * How far along a payout is. A status read from the anchor is applied only if
+ * it is not behind the one we hold, and a final status is never left: two
+ * reads can race (a GET and the worker), and an older answer applied last
+ * must not move a payout back or send its final webhook twice.
+ */
+const RANK: Record<PayoutStatus, number> = {
+  awaiting_funds: 0,
+  funded: 1,
+  settled: 2,
+  paying_bank: 3,
+  refunding: 4,
+  paid: 9,
+  expired: 9,
+  refunded: 9,
+  needs_support: 9,
+};
+
+/** True when `next` may replace `current`. */
+export function moveAllowed(current: PayoutStatus, next: PayoutStatus): boolean {
+  if (FINAL.has(current)) return next === current;
+  return RANK[next] >= RANK[current];
+}
 
 /**
  * Final statuses customers hear about by webhook (API.md). `payout.settled` is
@@ -37,6 +63,8 @@ const SYNC_AFTER_MS: Record<PayoutStatus, number | null> = {
 };
 
 const REFERENCE = /^[A-Za-z0-9_.:-]{1,64}$/;
+/** An x402 payout no agent has paid yet is read again only after its deadline (or when a payment arms it). */
+const UNARMED_AFTER_DEADLINE_MS = 10_000;
 
 export interface Quote {
   readonly id: string;
@@ -80,6 +108,8 @@ export interface Payout {
   readonly x402: { readonly state: "settling" | "settled" | "unknown"; readonly payer: string | null; readonly tx: string | null } | null;
   readonly createdAt: Date;
   readonly updatedAt: Date;
+  /** When we last read it from the anchor. */
+  readonly syncedAt: Date;
 }
 
 /** Who is creating a payout: an API key or a signed-in person, always for one organization. */
@@ -137,6 +167,7 @@ const toPayout = (r: Row): Payout => ({
   x402: r["x402_state"] ? { state: s(r, "x402_state") as "settling" | "settled" | "unknown", payer: ns(r, "x402_payer"), tx: ns(r, "x402_tx") } : null,
   createdAt: d(r, "created_at"),
   updatedAt: d(r, "updated_at"),
+  syncedAt: d(r, "synced_at"),
 });
 
 /** Turns an anchor failure into the API's own error. Unknown anchor errors are not passed through verbatim. */
@@ -275,6 +306,23 @@ export class PayoutService {
       throw new ApiError("quote_used", "this quote already has a payout");
     }
 
+    // A key with daily limits: check and create under the key's lock, so two payouts cannot both slip under.
+    const limits = actor.keyId ? await keyLimits(this.#db, actor.keyId) : null;
+    if (actor.keyId && limits) {
+      const keyId = actor.keyId;
+      return withTransaction(this.#db, async (client) => {
+        await keyLimitLock(client, keyId);
+        const again = await this.#byReference(client, actor.organizationId, input.reference);
+        if (again) return { payout: sameRequest(again, input), created: false };
+        await checkKeyLimits(client, keyId, limits, { kobo: quote.amountKobo, usdc: quote.totalUsdc }, this.#now());
+        return this.#create(client, actor, input, quote);
+      });
+    }
+    return this.#create(this.#db, actor, input, quote);
+  }
+
+  /** Asks the anchor for the payout and records it (the anchor's reference makes a retry reach the same one). */
+  async #create(q: Queryable, actor: Actor, input: { quoteId: string; reference: string; refundTo?: string }, quote: Quote): Promise<{ payout: Payout; created: boolean }> {
     const a = await call(() =>
       this.#anchor.createPayout({
         quoteId: quote.anchorQuoteId,
@@ -286,7 +334,7 @@ export class PayoutService {
       throw new ApiError("upstream_error", "the payout service answered for a different quote");
     }
 
-    const inserted = await this.#db.query(
+    const inserted = await q.query(
       `insert into payouts (id, organization_id, quote_id, reference, anchor_payout_id, status, funding_mode, deposit_address,
          funds_deadline, total_usdc, amount_kobo, refund_to, deposit_tx, receipt_tx, refund_tx, bank_transfer_id, bank_reference,
          failure, created_by_key, created_by_user, created_by_agent, next_sync_at)
@@ -313,28 +361,33 @@ export class PayoutService {
         actor.keyId ?? null,
         actor.keyId ? null : (actor.userId ?? null),
         actor.keyId || actor.userId ? null : (actor.agent ?? null),
-        this.#nextSync(a.status),
+        this.#nextSync(a.status, { unarmedAgent: !actor.keyId && !actor.userId && Boolean(actor.agent), fundsDeadline: a.fundsDeadline }),
       ],
     );
     if (inserted.rows[0]) return { payout: toPayout(inserted.rows[0] as Row), created: true };
     // A concurrent request with the same reference won the insert; answer with its payout.
-    const winner = await this.#byReference(this.#db, actor.organizationId, input.reference);
+    const winner = await this.#byReference(q, actor.organizationId, input.reference);
     if (!winner) throw new ApiError("quote_used", "this quote already has a payout");
     return { payout: sameRequest(winner, input), created: false };
   }
 
-  /** One payout, read fresh from the anchor unless it has reached a final status. */
-  async getPayout(organizationId: string, id: string): Promise<Payout> {
+  /**
+   * One payout, read fresh from the anchor unless it has reached a final
+   * status or was read less than `maxAgeMs` ago (the public x402 read sets
+   * this, so polling by id cannot turn into one anchor call per request).
+   */
+  async getPayout(organizationId: string, id: string, o: { maxAgeMs?: number } = {}): Promise<Payout> {
     const { rows } = await this.#db.query("select * from payouts where id = $1 and organization_id = $2", [id, organizationId]);
     if (!rows[0]) throw new ApiError("not_found", "no such payout");
     const payout = toPayout(rows[0] as Row);
     if (FINAL.has(payout.status)) return payout;
+    if (o.maxAgeMs && this.#now().getTime() - payout.syncedAt.getTime() < o.maxAgeMs) return payout;
     try {
       return await this.sync(payout);
     } catch (error) {
       // A slow anchor should not hide the payout: answer with the last state we know.
       if (error instanceof AnchorError && error.transient) return payout;
-      throw error;
+      throw fromAnchor(error);
     }
   }
 
@@ -391,20 +444,34 @@ export class PayoutService {
       if (!rows[0]) throw new Error(`payout ${id} vanished`);
       const before = toPayout(rows[0] as Row);
       if (a.id !== before.anchorPayoutId) throw new Error(`anchor answered for ${a.id}, expected ${before.anchorPayoutId}`);
+      if (!moveAllowed(before.status, a.status)) {
+        // An older read than the one already recorded (or a final payout): keep what we have.
+        const touched = await client.query("update payouts set synced_at = now() where id = $1 returning *", [id]);
+        return toPayout(touched.rows[0] as Row);
+      }
+      // Transactions and bank ids, once known, stay: a read that lacks them is older, not a reversal.
+      const next = {
+        depositTx: a.depositTx ?? before.depositTx,
+        receiptTx: a.receiptTx ?? before.receiptTx,
+        refundTx: a.refundTx ?? before.refundTx,
+        bankTransferId: a.bankTransferId ?? before.bankTransferId,
+        bankReference: a.bankReference ?? before.bankReference,
+      };
       const changed =
         a.status !== before.status ||
-        a.depositTx !== before.depositTx ||
-        a.receiptTx !== before.receiptTx ||
-        a.refundTx !== before.refundTx ||
-        a.bankTransferId !== before.bankTransferId ||
-        a.bankReference !== before.bankReference ||
+        next.depositTx !== before.depositTx ||
+        next.receiptTx !== before.receiptTx ||
+        next.refundTx !== before.refundTx ||
+        next.bankTransferId !== before.bankTransferId ||
+        next.bankReference !== before.bankReference ||
         a.failure !== before.failure;
+      const nextSync = this.#nextSync(a.status, { unarmedAgent: before.createdByAgent !== null && before.x402 === null, fundsDeadline: before.fundsDeadline });
       const updated = await client.query(
         `update payouts set status = $2, deposit_tx = $3, receipt_tx = $4, refund_tx = $5, bank_transfer_id = $6,
            bank_reference = $7, failure = $8, synced_at = now(), next_sync_at = $9,
            updated_at = case when $10 then now() else updated_at end
          where id = $1 returning *`,
-        [id, a.status, a.depositTx, a.receiptTx, a.refundTx, a.bankTransferId, a.bankReference, a.failure, this.#nextSync(a.status), changed],
+        [id, a.status, next.depositTx, next.receiptTx, next.refundTx, next.bankTransferId, next.bankReference, a.failure, nextSync, changed],
       );
       let after = toPayout(updated.rows[0] as Row);
       if (after.status === "expired" && after.x402 && after.x402.state !== "settled") {
@@ -416,9 +483,9 @@ export class PayoutService {
         );
         if (released.rows[0]) after = toPayout(released.rows[0] as Row);
       }
-      if (before.receiptTx === null && after.receiptTx !== null) await recordEvent(client, after, "payout.settled", this.#contractId);
+      if (before.receiptTx === null && after.receiptTx !== null) await recordPayoutEvent(client, after, "payout.settled", this.#contractId);
       const type = EVENT_FOR[after.status];
-      if (after.status !== before.status && type) await recordEvent(client, after, type, this.#contractId);
+      if (after.status !== before.status && type) await recordPayoutEvent(client, after, type, this.#contractId);
       return after;
     });
   }
@@ -439,9 +506,18 @@ export class PayoutService {
     return rows.length;
   }
 
-  #nextSync(status: PayoutStatus): Date | null {
+  /**
+   * When the worker reads a payout next. An x402 payout that no agent has paid
+   * yet (most 402s are never paid) waits until its deadline has passed, so
+   * unpaid 402s cost one anchor read each, not one every 15 seconds; arming it
+   * with a payment brings it forward (x402.ts).
+   */
+  #nextSync(status: PayoutStatus, o: { unarmedAgent: boolean; fundsDeadline: Date }): Date | null {
     const after = SYNC_AFTER_MS[status];
-    return after === null ? null : new Date(this.#now().getTime() + after);
+    if (after === null) return null;
+    const now = this.#now().getTime();
+    if (status === "awaiting_funds" && o.unarmedAgent) return new Date(Math.max(now + after, o.fundsDeadline.getTime() + UNARMED_AFTER_DEADLINE_MS));
+    return new Date(now + after);
   }
 
   /**
@@ -486,16 +562,6 @@ function sameRequest(existing: Payout, input: { quoteId: string; refundTo?: stri
  * Writes an event with a snapshot of the payout as it is now, and one pending
  * webhook delivery per endpoint that wants it, in the caller's transaction.
  */
-async function recordEvent(q: Queryable, payout: Payout, type: string, contractId: string): Promise<void> {
-  const id = newId("evt");
-  const { rows } = await q.query<{ seq: string }>(
-    "insert into events (id, organization_id, type, payout_id, data) values ($1, $2, $3, $4, $5) returning seq",
-    [id, payout.organizationId, type, payout.id, JSON.stringify({ payout: payoutBody(payout, contractId) })],
-  );
-  await q.query(
-    `insert into webhook_deliveries (endpoint_id, event_id, event_seq, payout_id)
-     select w.id, $1, $2, $3 from webhook_endpoints w
-     where w.organization_id = $4 and w.disabled_at is null and $5 = any (w.events)`,
-    [id, rows[0]?.seq, payout.id, payout.organizationId, type],
-  );
+async function recordPayoutEvent(q: Queryable, payout: Payout, type: string, contractId: string): Promise<void> {
+  await recordEvent(q, { organizationId: payout.organizationId, type, payoutId: payout.id, data: { payout: payoutBody(payout, contractId) } });
 }

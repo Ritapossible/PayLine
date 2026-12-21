@@ -70,9 +70,15 @@ export interface AnchorClientOptions {
   /** The API's own Stellar key for SEP-10 at the anchor. Holds no money. */
   readonly key: Keypair;
   readonly networkPassphrase: string;
-  /** The anchor's SEP-10 signing key; challenges signed by anyone else are refused. */
-  readonly anchorSigningKey: string;
-  readonly homeDomain: string;
+  /** The anchor's SEP-10 signing key; challenges signed by anyone else are refused. Leave out to use `discover`. */
+  readonly anchorSigningKey?: string;
+  readonly homeDomain?: string;
+  /**
+   * Reads the signing key and home domain (stellar.toml) at the first sign-in
+   * instead of at start, so the API starts and serves while the anchor is
+   * down. A failed read is tried again at the next call.
+   */
+  readonly discover?: () => Promise<{ signingKey: string; homeDomain: string }>;
   readonly usdcAsset: string;
   readonly timeoutMs?: number;
   readonly fetch?: typeof fetch;
@@ -263,6 +269,7 @@ export class AnchorClient {
   readonly #fetch: typeof fetch;
   #token: { value: string; expiresAt: number } | null = null;
   #signingIn: Promise<string> | null = null;
+  #anchorIdentity: { signingKey: string; homeDomain: string } | null = null;
 
   constructor(options: AnchorClientOptions) {
     this.#o = { ...options, baseUrl: options.baseUrl.replace(/\/+$/, "") };
@@ -371,8 +378,26 @@ export class AnchorClient {
     return this.#signingIn;
   }
 
+  async #identity(): Promise<{ signingKey: string; homeDomain: string }> {
+    if (this.#anchorIdentity) return this.#anchorIdentity;
+    const { anchorSigningKey, homeDomain, discover } = this.#o;
+    if (anchorSigningKey && homeDomain) {
+      this.#anchorIdentity = { signingKey: anchorSigningKey, homeDomain };
+    } else if (discover) {
+      try {
+        this.#anchorIdentity = await discover();
+      } catch (error) {
+        throw new AnchorError(0, "anchor_unavailable", `anchor stellar.toml could not be read: ${(error as Error).message}`);
+      }
+    } else {
+      throw new Error("AnchorClient needs anchorSigningKey and homeDomain, or discover");
+    }
+    return this.#anchorIdentity;
+  }
+
   async #signIn(): Promise<string> {
-    const { key, networkPassphrase, anchorSigningKey, homeDomain } = this.#o;
+    const { key, networkPassphrase } = this.#o;
+    const { signingKey: anchorSigningKey, homeDomain } = await this.#identity();
     const challenge = obj(await this.#result(await this.#request("GET", `/auth?account=${key.publicKey()}`)), "challenge");
     const xdr = str(challenge, "transaction");
     // Check the challenge really comes from the anchor and is for our account before signing it.
