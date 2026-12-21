@@ -121,7 +121,7 @@ describe.skipIf(!url)("worker lock and /health", () => {
     await db.query("insert into cursors (name, paging_token, updated_at) values ('deposits:x', '1', $1)", [new Date(now.getTime() - 30_000)]);
     const ok = await report();
     expect(ok).toMatchObject({ status: 200, body: { ok: true, worker: { role: "leader", stale: false, deposit_cursor_age_seconds: 30 } } });
-    expect(ok.body["attention"]).toMatchObject({ payouts_needs_support: 0, deposits_refund_due: 0, deposits_quarantined: 0 });
+    expect(ok.body["attention"]).toMatchObject({ payouts_needs_support: 0, payouts_retrying: 0, deposits_refund_due: 0, deposits_refund_failed: 0, deposits_quarantined: 0 });
 
     now = new Date(now.getTime() + 61_000);
     expect(await report()).toMatchObject({ status: 503, body: { ok: false, worker: { stale: true } } });

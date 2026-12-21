@@ -27,6 +27,8 @@ export async function healthReport(o: HealthOptions): Promise<HealthReport> {
       `select
          (select count(*) from payouts where status = 'needs_support')::int as payouts_needs_support,
          (select count(*) from payroll_legs where status = 'needs_support')::int as payroll_legs_needs_support,
+         (select count(*) from payouts where status in ('funded', 'settled', 'paying_bank', 'refunding') and attempts > 0)::int as payouts_retrying,
+         (select count(*) from payroll_legs where status in ('awaiting_receipt', 'settled', 'paying_bank', 'refunding') and attempts > 0)::int as payroll_legs_retrying,
          (select count(*) from deposits where disposition = 'refund_due')::int as deposits_refund_due,
          (select count(*) from deposits where disposition = 'refund_failed')::int as deposits_refund_failed,
          (select count(*) from deposit_failures where quarantined_at is not null and resolved_at is null)::int as deposits_quarantined,
