@@ -271,15 +271,28 @@ export class SepTransactions {
       payout = await this.#o.quotes.createPayout({ quoteId: quote.id, reference: tx.id, account: tx.account, ...(tx.openMuxId === null ? {} : { muxId: tx.openMuxId }) });
     }
     const funded = payout;
-    await withTransaction(this.#o.db, async (client) => {
-      await client.query(
+    const applied = await withTransaction(this.#o.db, async (client) => {
+      const update = await client.query(
         `update payouts set status = 'funded', deposit_tx = $2, deposit_from = $3, updated_at = now() where id = $1 and status = 'awaiting_funds'`,
         [funded.id, d.tx_hash, d.from_account],
       );
+      if (update.rowCount !== 1) {
+        // The payout made for this withdrawal can no longer take the payment (it expired while the quote
+        // waited out an outage, say). Matching the deposit to it would keep the USDC with nobody paid: return it.
+        const reason = `the payout for this withdrawal is ${funded.status === "awaiting_funds" ? "no longer waiting for funds" : funded.status}`;
+        await client.query("update deposits set disposition = 'refund_due', reason = $2 where operation_id = $1 and disposition = 'awaiting_quote'", [d.operation_id, reason]);
+        await client.query("update sep_transactions set closed_reason = $2, updated_at = now() where id = $1", [tx.id, `refunded: ${reason}`]);
+        return false;
+      }
       await client.query("update deposits set disposition = 'matched', payout_id = $2 where operation_id = $1 and disposition = 'awaiting_quote'", [d.operation_id, funded.id]);
       await client.query("update sep_transactions set payout_id = $2, updated_at = now() where id = $1 and payout_id is null", [tx.id, funded.id]);
+      return true;
     });
-    this.#o.log?.(`${tx.id}: quoted the ${formatUnits(BigInt(d.amount_usdc), USDC_DECIMALS)} USDC received; payout ${funded.id} funded`);
+    this.#o.log?.(
+      applied
+        ? `${tx.id}: quoted the ${formatUnits(BigInt(d.amount_usdc), USDC_DECIMALS)} USDC received; payout ${funded.id} funded`
+        : `${tx.id}: payout ${funded.id} can no longer be funded (${funded.status}); refunding the payment`,
+    );
   }
 
   /**

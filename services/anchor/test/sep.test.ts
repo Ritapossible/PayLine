@@ -64,6 +64,7 @@ describe.skipIf(!url)("SEP-6, SEP-12, SEP-24 and SEP-31", () => {
   let db: Db;
   let app: FastifyInstance;
   let transactions: SepTransactions;
+  let quoteService: QuoteService;
 
   beforeAll(async () => {
     db = createDb(url ?? "");
@@ -80,6 +81,7 @@ describe.skipIf(!url)("SEP-6, SEP-12, SEP-24 and SEP-31", () => {
       feeBps: 50,
       quoteTtlSeconds: 300,
     });
+    quoteService = quotes;
     const customers = new CustomerService({ db, rail, bankName: async (code) => (await quotes.bank(code)).name });
     transactions = new SepTransactions({ db, quotes, customers });
     const sep10 = new Sep10({
@@ -444,6 +446,30 @@ describe.skipIf(!url)("SEP-6, SEP-12, SEP-24 and SEP-31", () => {
         receivedAt: new Date(Date.now() + 2 * 86_400_000),
       });
       expect(lateDecision).toMatchObject({ kind: "refund", reason: "arrived after the withdrawal expired" });
+    });
+
+    it("returns a payment whose payout can no longer be funded instead of matching it", async () => {
+      const token = await login(wallet);
+      await customer(token, "sep6-withdraw", receiverFields);
+      const open = (await app.inject({ method: "GET", url: "/sep6/withdraw?asset_code=USDC", headers: auth(token) })).json<{ id: string; memo: string }>();
+      await applyPayment(db, "c", {
+        operationId: "op-stale",
+        pagingToken: "1",
+        txHash: "04".repeat(32),
+        from: wallet.publicKey(),
+        muxId: null,
+        memoId: BigInt(open.memo),
+        amountUsdc: parseUnits("40", 7),
+        receivedAt: new Date(),
+      });
+      // An earlier tick made the payout, then the quote waited out an outage and the payout expired.
+      const quote = await quoteService.createQuote({ sellUsdc: parseUnits("40", 7), bankCode: "058", accountNumber: "0123456789", account: wallet.publicKey() });
+      const payout = await quoteService.createPayout({ quoteId: quote.id, reference: open.id, account: wallet.publicKey(), muxId: BigInt(open.memo) });
+      await db.query("update payouts set status = 'expired' where id = $1", [payout.id]);
+      await transactions.quoteOpenDeposits();
+      const { rows } = await db.query<{ disposition: string; reason: string; payout_id: string | null }>("select disposition, reason, payout_id from deposits where operation_id = 'op-stale'");
+      expect(rows[0]).toMatchObject({ disposition: "refund_due", payout_id: null });
+      expect(rows[0]?.reason).toMatch(/payout for this withdrawal is expired/);
     });
 
     it("refuses a quote made for SEP-31", async () => {
