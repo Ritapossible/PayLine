@@ -211,8 +211,8 @@ Groth16 verifier and the views), the circuit, compiled, with its trusted setup
 and real verification key, the snarkjs prover (`@payline/zk/snarkjs`), the API
 route and the anchor's commit step. The contract tests verify a real proof of a
 committed receipt and refuse it for a tampered proof, a changed bound, another
-`context` or tag, and a root the contract never produced. Run live on testnet on 18 Dec with `pnpm smoke:private-receipt`: commit
-`96d4d4ff431f...`, a proof from the API, and `verify_receipt_proof` returning
+`context` or tag, and a root the contract never produced. Run live on testnet on 18 Dec, and again on 21 Dec on the redeployed registry,
+with `pnpm smoke:private-receipt`: commit `fecd03b76767...`, a proof from the API, and `verify_receipt_proof` returning
 true, then false with `ngn_min` moved by one kobo and with another `context`.
 The proof and claim are under `privateReceipt` in `deploy/testnet.json`.
 

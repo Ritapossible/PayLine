@@ -7,7 +7,7 @@ Two checks that make Payline's naira side less a matter of trusting our servers:
 1. **The rate guard.** Every naira receipt the contract writes is checked against a market price read on chain from two SEP-40 oracle feeds. A quote too far from that price is refused by the contract, not only by our code.
 2. **Proof of reserves.** The contract keeps its own count of what the anchor still owes on naira legs, and compares it with the USDC the anchor holds. Anyone can read both, with no key.
 
-Both are live on testnet in `payline_registry` [`CA6XG37G3RV6QJ64WYXHUSII752MTRTDM2OR4T3FEH5ABZTXULM6LLKL`](https://stellar.expert/explorer/testnet/contract/CA6XG37G3RV6QJ64WYXHUSII752MTRTDM2OR4T3FEH5ABZTXULM6LLKL), deployed 21 Dec 2026. The live check is on [payline.r3ta.xyz/judge](https://payline.r3ta.xyz/judge#reserves).
+Both are live on testnet in `payline_registry` [`CBQEWOQEK4E25HB2WOOVEVTTP3BLCBWRKCQL5ZV2Z7BELXXPVARWDGR6`](https://stellar.expert/explorer/testnet/contract/CBQEWOQEK4E25HB2WOOVEVTTP3BLCBWRKCQL5ZV2Z7BELXXPVARWDGR6), redeployed 21 Dec 2026 with the audit fixes. The live check is on [payline.r3ta.xyz/judge](https://payline.r3ta.xyz/judge#reserves).
 
 ## The rate guard
 

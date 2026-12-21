@@ -342,8 +342,37 @@ async function buildTx(n: Network, operation: xdr.Operation) {
 async function simulate(n: Network, operation: xdr.Operation) {
   const raw = await buildTx(n, operation);
   const simulation = await n.server.simulateTransaction(raw);
-  if (rpc.Api.isSimulationError(simulation)) throw new Error(simulation.error);
+  if (rpc.Api.isSimulationError(simulation)) {
+    // A refusal inside the account's __check_auth reaches the caller only as Error(Auth, InvalidAction);
+    // the account's own error code is in the diagnostic events, so name it.
+    const codes = contractErrorCodes(simulation.events ?? []);
+    throw new Error(codes.length ? `${simulation.error} [contract errors: ${codes.map((c) => `Error(Contract, #${c})`).join(", ")}]` : simulation.error);
+  }
   return { raw, simulation };
+}
+
+/** Contract error codes (Error(Contract, #n)) found in diagnostic events, in order, without repeats. */
+export function contractErrorCodes(events: readonly xdr.DiagnosticEvent[]): number[] {
+  const found: number[] = [];
+  const visit = (v: xdr.ScVal | null | undefined): void => {
+    if (!v) return;
+    if (v.type === "scvError") {
+      if (v.error.type === "sceContract" && !found.includes(v.error.contractCode)) found.push(v.error.contractCode);
+    } else if (v.type === "scvVec") {
+      for (const x of v.vec ?? []) visit(x);
+    } else if (v.type === "scvMap") {
+      for (const entry of v.map ?? []) {
+        visit(entry.key);
+        visit(entry.val);
+      }
+    }
+  };
+  for (const d of events) {
+    const body = d.event.body.v0;
+    for (const t of body.topics) visit(t);
+    visit(body.data);
+  }
+  return found;
 }
 
 async function submit(n: Network, operation: xdr.Operation): Promise<SentTreasuryTx> {

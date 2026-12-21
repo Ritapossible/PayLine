@@ -8,6 +8,7 @@ import {
   authEntryAddress,
   authEntrySignaturePayload,
   authPayload,
+  contractErrorCodes,
   derToCompactLowS,
   entrySignaturePayload,
   externalSigner,
@@ -311,5 +312,24 @@ describe("signTreasuryEntry", () => {
         signer: { signer: nativeToScVal(1), sign: () => { throw new Error("must not sign"); } },
       }),
     ).rejects.toThrow(/no rule/);
+  });
+});
+
+describe("contractErrorCodes", () => {
+  // Only the fields the helper reads; the ScVals are real.
+  const event = (topics: xdr.ScVal[], data: xdr.ScVal) => ({ event: { body: { v0: { topics, data } } } }) as unknown as xdr.DiagnosticEvent;
+  const contractError = (code: number) => xdr.ScVal.scvError(xdr.ScError.sceContract(code));
+
+  it("finds the account's own code behind Error(Auth, InvalidAction), once each, in order", () => {
+    const events = [
+      event([xdr.ScVal.scvSymbol("error"), contractError(4105)], xdr.ScVal.scvVec([xdr.ScVal.scvString("refused"), contractError(4105)])),
+      event([xdr.ScVal.scvSymbol("log")], xdr.ScVal.scvVec([contractError(7)])),
+    ];
+    expect(contractErrorCodes(events)).toEqual([4105, 7]);
+  });
+
+  it("ignores errors that are not a contract's", () => {
+    expect(contractErrorCodes([event([xdr.ScVal.scvSymbol("error")], xdr.ScVal.scvU32(1))])).toEqual([]);
+    expect(contractErrorCodes([])).toEqual([]);
   });
 });

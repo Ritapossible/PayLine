@@ -36,6 +36,10 @@ process exit the same way.
 
 ## Order and wiring
 
+> **Done on 21 Dec 2026** (the new IDs are in `deploy/testnet.json` and `.env`,
+> and every smoke below ran again on them). Repeat these steps only when the
+> contract changes again, or to start over on fresh contracts.
+>
 > **Before hosting this version: redeploy the contracts.** The 21 Dec 2026
 > changes alter `payline_registry`'s interface: each `run_payroll` leg now
 > carries `expected_usdc_wallet`, one deposit may fund several payouts, and the

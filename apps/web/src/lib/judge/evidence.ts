@@ -15,10 +15,10 @@ export const BASESCAN = "https://sepolia.basescan.org";
 export const txUrl = (hash: string) => `${EXPLORER}/tx/${hash}`;
 export const contractUrl = (id: string) => `${EXPLORER}/contract/${id}`;
 
-/** The payline_registry contract on testnet, deployed 21 Dec 2026, with the rate guard. */
+/** The payline_registry contract on testnet, redeployed 21 Dec 2026 with the audit fixes, the rate guard and the bank-proof gate. */
 export const REGISTRY = {
-  contractId: "CA6XG37G3RV6QJ64WYXHUSII752MTRTDM2OR4T3FEH5ABZTXULM6LLKL",
-  deployTx: "5c0fcd978943ef76bbf43d4f529b9e4adc87cc12704e6f22dd31ef01f8f23898",
+  contractId: "CBQEWOQEK4E25HB2WOOVEVTTP3BLCBWRKCQL5ZV2Z7BELXXPVARWDGR6",
+  deployTx: "f558a72e6a77e8fbbbebf7439f2cb98624ba4e86b9d48f9c3923acc5d0b959b8",
   treasury: "GBHT4FUDJDVIQQ4OAWZUWA5MLHAUKL7HOTQXCH7ANG4D5GJU5VFRMYIX",
 } as const;
 
@@ -48,10 +48,10 @@ export const FLOWS: readonly Flow[] = [
     body: "The employer invites a payee, the payee picks their own split and bank, one run_payroll call pays the USDC leg and writes the receipt, then the anchor sends the naira leg to the bank.",
     command: "pnpm smoke:payroll",
     links: [
-      tx("Invite", "4da4fba90b6ba8ee5d860a5c42f8e31f1f1b8e413a3e527a571de9b50cf5f28d"),
-      tx("Payee accepts", "f7d8dc3f34a511d0c242b7b3cab85b9540e40be250f9565787519b7cd29e7721"),
-      tx("run_payroll", "9538cd3a70600b1f7b4949a2835b15445eed772d7974eaa507e94084ab52c5c6"),
-      id("Nomba transfer", "API-TRANSFER-613BB-1a8a16cd-f4af-4dda-a33d-23dc0d008147"),
+      tx("Invite", "a16bd3b22a9728e00b7aa72529b36a1f595fd39f6de0bf56356f4d31ab91038c"),
+      tx("Payee accepts", "51b909f29e21c74ccc74b870e74966274de6c587090b7fd2c3ad1ac41363a7c7"),
+      tx("run_payroll", "9870cd3b7114fc9c1d8dd1bd72b2bd85f4719af47b6c46360c0b372c26d61c8d"),
+      id("Nomba transfer", "API-TRANSFER-613BB-0ce9692d-f0ae-44a3-9594-c9299fb2e67a"),
     ],
   },
   {
@@ -60,9 +60,9 @@ export const FLOWS: readonly Flow[] = [
     body: "The agent asks for a payout, gets 402 Payment Required with the exact USDC, signs, retries, and the x402.org facilitator settles. The contract writes the receipt, then the bank is paid.",
     command: "pnpm demo:agent",
     links: [
-      tx("x402 payment", "7bf772ff705068a7de0242221d5d8804976499e473bdc286c5f1be744cce450f"),
-      tx("Receipt", "9d2300965c7176e536c46ad21f73a4fb07d5bfd153fd86330ac9b7eb1bc5afa8"),
-      id("Nomba transfer", "API-TRANSFER-613BB-f43a6d91-3205-421a-b9b2-8a89b076fbc4"),
+      tx("x402 payment", "329809ac2fb75eee77406248c8548efb83f852c593c0a570b9691f87dc137514"),
+      tx("Receipt", "0ab0c6d85eceafe4b029f2a50b065c88477c5de2fb91bcab48ab502f39be2456"),
+      id("Nomba transfer", "API-TRANSFER-613BB-b0e70ce8-5e45-4d25-956a-c6a428aa83bc"),
     ],
   },
   {
@@ -71,22 +71,23 @@ export const FLOWS: readonly Flow[] = [
     body: "Quote, payout, deposit to the payout's own muxed address, on-chain receipt and bank transfer. A second payout to a refusing bank account comes back as USDC to the refund wallet.",
     command: "pnpm smoke:payouts",
     links: [
-      tx("Deposit", "01aafa2b3aee3eea63b8a97df297c63f2cd8d8f66bead214831dcb214b869c74"),
-      tx("Receipt", "ab4560f2b56cf94298108e340c491e6bbdd64ce203b84df0fafd76596231caf5"),
-      id("Nomba transfer", "API-TRANSFER-613BB-5287d92a-c9d0-4243-bf0d-983aeb8e931d"),
-      tx("Refund after the bank refused", "c1b10427a6bcbf4245cfcb8915ba4e667e3f40f0286c136ceafdea93a9a55e06"),
+      tx("Deposit", "0d60425c7d5528dad968b28cee35416d538423bd5ebf97ea2bbbeb986e400368"),
+      tx("Receipt", "2738431ecd54c996f0ef73f09373b934cd0634b40cf2ae0fab8ea38753d7dcb2"),
+      id("Nomba transfer", "API-TRANSFER-613BB-9e76a69d-40b7-48aa-acfd-251f33c4ec34"),
+      tx("Refund after the bank refused", "36d59c29e95df546b3a7b964c98184dad67a282721161c3cfc494fc6ec53b1a1"),
     ],
   },
   {
     key: "treasury",
     title: "A treasury with a spending limit on chain",
-    body: "An OpenZeppelin smart account holds the treasury. An API key can sign for it only within a daily limit; over the limit the account itself refuses, until the owner raises it.",
+    body: "An OpenZeppelin smart account holds the treasury. An API key may sign only run_payroll, so a bare USDC transfer it signs is refused by the account itself; the owner's passkey pays within the daily limit, is refused over it, and raises it.",
     command: "pnpm smoke:treasury-account",
     links: [
-      tx("Account deployed", "2c9b2fa0f5a683c52da910de20d181df1a367745a564264c20523827659a67df"),
-      tx("Key pays within the limit", "f98161b3936add02553d06c03e8c7f89a214cadcb1852ee582167799812e6b62"),
-      tx("Owner raises the limit", "90b5144417fe50df8f9b6686cb1ac7e84e82e322a0a569d78d8a777b443c51bb"),
-      tx("Key pays again", "34e55fff7c3594a8c04812233b62d44751ecac18597afe4f06a5cdcdc63d4506"),
+      tx("Account deployed", "3de26b867ac21b6aaa1eed3b2d604db80c356133a35aec04f4f4e21aa3ddc8e4"),
+      tx("API key added", "b3cf2809dd01d3be827afbbb5309299dbee56352868a151a5a28084f6f98f7f6"),
+      tx("Owner pays within the limit", "07eaa6e58746b499bd151bdac6717b3d830714baabb09d12fc3aae029234163e"),
+      tx("Owner raises the limit", "0bff3b0bbb2485e72baa0435669f552dfde8274fd7aede28a968c49025395a01"),
+      tx("Owner pays again", "57b4fb75d9b2b1ea8e7066cd0a99c69eaf642b17036e31f0b9b79e5d80ff775f"),
     ],
   },
   {
@@ -95,8 +96,8 @@ export const FLOWS: readonly Flow[] = [
     body: "A paid receipt is committed to the contract's tree. The API proves its rate band, CBN date, gap, fee and naira band without naming the payout, payee or bank, and the contract verifies the proof.",
     command: "pnpm smoke:private-receipt",
     links: [
-      tx("Receipt", "5a53b03a4f111ebb424bcbb254c67b0a866170c65d85f09bc6bf25f9bc92469c"),
-      tx("Committed to the tree", "a0e7a8643b94d3d3c1528da7f9248c63dae651d6ac99533cbf10678b48591615"),
+      tx("Receipt", "67c8ec02d9751e10d8db84b5cd5fb6c702160624e51ba9e865bcaf3307ff8f78"),
+      tx("Committed to the tree", "fecd03b767675ea482da5cbd33a18ecf241ed07bb11f0b29daf5b78649b8dba3"),
     ],
   },
   {
@@ -135,9 +136,9 @@ export const ATTACKS: readonly Attack[] = [
   },
   {
     key: "over-limit",
-    attempt: "A leaked API key spends past the treasury's daily limit",
+    attempt: "A leaked API key sends the treasury's USDC somewhere, or past the daily limit",
     refusedBy: "smart account",
-    how: "The treasury's spending-limit policy is checked inside the account's own __check_auth, so the chain refuses the transfer whatever our server does.",
+    how: "The account's own __check_auth lets an API key sign only run_payroll (a bare transfer is refused with PayrollOnly, #4105), and the spending-limit policy caps that payroll per day, so the chain refuses whatever our server does.",
     check: "run",
     command: "pnpm smoke:treasury-account",
   },
@@ -169,16 +170,16 @@ export const ATTACKS: readonly Attack[] = [
 
 /**
  * The zkTLS bank proof from the anchor's live run (docs/BANK_PROOF.md):
- * Payout(1005)'s Nomba transfer, sent through Reclaim's attestor and checked
+ * Payout(1014)'s Nomba transfer, sent through Reclaim's attestor and checked
  * on chain by payline_bank_proof.
  */
 export const BANK_PROOF = {
-  contractId: "CCRCOL2E2XGRGFDRSD6UK7FMIZ3EIPCPFTMYKF6HTERY65IAWSQ5WLJN",
-  deployTx: "5cd28454c15f94f5d3af9cbe5ca37b1541ecbf96523f95f6d3a391676f91ce56",
-  payoutId: 1005n,
-  transferRef: "pl-po-1005",
-  recordTx: "102458cab4d5256032a9e1c02ff054f7216701a59b303db8e72991e58d754df9",
-  proveTx: "215fcd6d403d030da52f40631cf2e50b585dc30faab5f532b2287a90ab08853e",
+  contractId: "CAX2GBGRDXNQWYV4F5S745KMHKX6THADAIIQHOYMVUEJJIOHPMFTWJ2U",
+  deployTx: "6ae4de23ce7090212b3b50ca31bb6c31e04ef6c45ab5e6542deaf9ddaec1b915",
+  payoutId: 1014n,
+  transferRef: "pl-po-1014",
+  recordTx: "3feec414aee9bddb449968b6305baaf92035485e1885dcd50f7d770b0281cf0a",
+  proveTx: "0e4084c4b9e4c12f4abc4e4b2e3b74973cbb2160fa966c1354f220a5e54e92ba",
   attestor: "0x244897572368eadf65bfbc5aec98d8e5443a9072",
 } as const;
 
@@ -186,21 +187,21 @@ export const BANK_PROOF = {
 export const PRIVATE_RECEIPT = {
   contractId: REGISTRY.contractId,
   proof: {
-    a: "06d92733fc24e79789e3459a4b4a0cd8b6c89e89f7f03d25d9db69ed44bade942e4acb9572948ca74d6083ffa50025afc3d4249a4043d712f77c402b9a0814a2",
-    b: "2ed23c8fb603e06bc11605fce91ae5b2ad9c67cf206a754bc85eb80402f91be90299a0be8547dd866cf8160ae6adf403da570ecc7fa02d6ab6023c836d74588628226acb06049e248c4fc438e5677945df01607ef528b8393c8ec5cc351af6a524beb6cfca67529553dfe2d167ae65a9744442d814f7cf1bebdef2eeb4a014d5",
-    c: "1e66853afaf8a1437b7ee431fd298e23eb7b387f1e632b72368e92d72a99df2d2400154d401f20dacd951955e5acf6b1035fb652b955815010fbb761c2ce9413",
+    a: "1d851e2f1a05ba093307c14c56ae1ed341062187edd9dbd5f522520fc8c823fd0626caeb8f1ccdb34ff9bf14756abea774504406f621efe40670e01963eefe6b",
+    b: "153c0c900c99c174951767e8b81d324a2f910b87da66dd8609acfb4f27e011ac05b17241db6e44428437b29b0e85ad5178358f9e287049d2ea4fff42d606386a25763a0a7eeb1bc1f3e20f87fcfb3deb0196f2921a5c083b222af612f15ff47d22d7810f90b4ef727507f016c44629eaae47f954aee23d1a2f1dd5e5dd20cf2f",
+    c: "0995670f2e57cc10607e6e53633ee6ab212780fc936e3be8bf6660c9068ba3c02bf6c7567c8b82ea622d3aa47ec0c504d34295ff587e7bf03959d717d0cc6196",
   },
   claim: {
-    root: "0x14d27d1479e14d6f963fbd08042a1e56d0f5480a2ad4006c4dea391b4121a1f3",
-    rate_min: "13770000000",
-    rate_max: "13880000000",
-    reference_date: 20261218,
+    root: "0x04df036813c64f4140f93ffdceac16bdbe0ce24246ae943ab047e66365ac0f60",
+    rate_min: "13790000000",
+    rate_max: "13900000000",
+    reference_date: 20261221,
     max_gap_bps: 125,
     max_fee_usdc: "1000000",
     ngn_min: "100000",
     ngn_max: "200000",
-    context: "0x0048e992974a88e62ac201eccff4a8e7b59fbce412368e00e1756cbc58088c89",
-    receipt_tag: "0x148a121b76d703e4dc038dd362347dcf9429ed6640c73bb838ed76c47f3f878e",
+    context: "0x00b6c10aa79eb0a49849630e7c10d90672ea07877e5960dc8879beae1203d7fb",
+    receipt_tag: "0x0f51e83b54b02a08c7343f470ade14bcb9f34e52cf1caaec89f74a62c78fd815",
   },
 } as const;
 

@@ -49,7 +49,7 @@ The employer and agents never touch bank rails directly. USDC settles on-chain f
 
 ## Contract: `payline_registry`
 
-Deployed on testnet: [`CA6XG37G3RV6QJ64WYXHUSII752MTRTDM2OR4T3FEH5ABZTXULM6LLKL`](https://stellar.expert/explorer/testnet/contract/CA6XG37G3RV6QJ64WYXHUSII752MTRTDM2OR4T3FEH5ABZTXULM6LLKL) (21 Dec, with the rate guard and proof of reserves; the 18 Dec deploy `CBLE4GXV…23BT` keeps its receipts). Source: `contracts/payline_registry`. No upgrade function, and no function changes the config after the constructor.
+Deployed on testnet: [`CBQEWOQEK4E25HB2WOOVEVTTP3BLCBWRKCQL5ZV2Z7BELXXPVARWDGR6`](https://stellar.expert/explorer/testnet/contract/CBQEWOQEK4E25HB2WOOVEVTTP3BLCBWRKCQL5ZV2Z7BELXXPVARWDGR6) (redeployed 21 Dec with the audit fixes, the rate guard, proof of reserves and the bank-proof gate; the earlier deploys `CA6XG37G…LKL` and `CBLE4GXV…23BT` keep their receipts). Source: `contracts/payline_registry`. No upgrade function, and no function changes the config after the constructor.
 
 ### Stored data
 - `Config { admin, treasury, token, anchor, settler, fee_to, fee_bps, rate_guard }`, set once in the constructor. `rate_guard` names the two SEP-40 feeds, their maximum ages and the two bands ([docs/ORACLE.md](docs/ORACLE.md)).

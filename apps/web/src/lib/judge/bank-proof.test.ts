@@ -11,7 +11,7 @@ const struct = (fields: Record<string, xdr.ScVal>) =>
   );
 
 const proofVal = struct({
-  source: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Payout"), nativeToScVal(1005n, { type: "u64" })]),
+  source: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Payout"), nativeToScVal(BANK_PROOF.payoutId, { type: "u64" })]),
   code: xdr.ScVal.scvString("00"),
   description: xdr.ScVal.scvString("SUCCESS"),
   status: xdr.ScVal.scvString("PENDING_BILLING"),
@@ -43,7 +43,7 @@ describe("judge bank proof", () => {
     expect(r).toMatchObject({
       contractId: BANK_PROOF.contractId,
       registryId: REGISTRY.contractId,
-      payout: "Payout(1005)",
+      payout: `Payout(${BANK_PROOF.payoutId})`,
       status: "PENDING_BILLING",
       provedNgn: "1500.00",
       receiptNgn: "1500.00",

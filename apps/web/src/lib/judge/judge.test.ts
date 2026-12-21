@@ -28,7 +28,7 @@ describe("private receipt tampering", () => {
     const claim = scValToNative(claimArg(tamperedClaim("none"))) as Record<string, unknown>;
     expect(Object.keys(claim)).toEqual([...Object.keys(claim)].sort());
     expect(claim["ngn_min"]).toBe(100000n);
-    expect(claim["reference_date"]).toBe(20261218);
+    expect(claim["reference_date"]).toBe(PRIVATE_RECEIPT.claim.reference_date);
     const proof = scValToNative(proofArg()) as Record<string, Uint8Array>;
     expect([proof["a"]?.length, proof["b"]?.length, proof["c"]?.length]).toEqual([64, 128, 64]);
   });

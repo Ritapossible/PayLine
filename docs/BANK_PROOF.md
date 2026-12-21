@@ -55,15 +55,15 @@ Nomba's sandbox has no idempotency: the same `merchantTxRef` sent twice makes tw
 | Anything else (timeout, lost connection, 5xx) | The transfer may or may not exist | `outcome_unknown`: never resent, left for a status check or a person |
 | A proof that does not match the transfer | Should not happen | `outcome_unknown` |
 
-## Live run (21 Dec 2026)
+## Live run (21 Dec 2026, on the redeployed registry)
 
 `pnpm smoke:anchor` with `RECLAIM_ORG_SECRET` and `BANK_PROOF_CONTRACT_ID` set:
 
-- `payline_bank_proof`: [`CCRCOL2E…WLJN`](https://stellar.expert/explorer/testnet/contract/CCRCOL2E2XGRGFDRSD6UK7FMIZ3EIPCPFTMYKF6HTERY65IAWSQ5WLJN), deployed in [`5cd28454…`](https://stellar.expert/explorer/testnet/tx/5cd28454c15f94f5d3af9cbe5ca37b1541ecbf96523f95f6d3a391676f91ce56), bound to registry `CA6XG37G…LKL`
-- Payout(1005), ₦1,500 to GTBank: receipt in [`102458ca…`](https://stellar.expert/explorer/testnet/tx/102458cab4d5256032a9e1c02ff054f7216701a59b303db8e72991e58d754df9), Nomba `API-TRANSFER-613BB-241aa7b8-cd00-426c-b15d-22dbda7237c3` `PENDING_BILLING`, proof checked and stored in [`215fcd6d…`](https://stellar.expert/explorer/testnet/tx/215fcd6d403d030da52f40631cf2e50b585dc30faab5f532b2287a90ab08853e), signed by attestor `0x244897572368eadf65bfbc5aec98d8e5443a9072`
+- `payline_bank_proof`: [`CAX2GBGR…WJ2U`](https://stellar.expert/explorer/testnet/contract/CAX2GBGRDXNQWYV4F5S745KMHKX6THADAIIQHOYMVUEJJIOHPMFTWJ2U), deployed in [`6ae4de23…`](https://stellar.expert/explorer/testnet/tx/6ae4de23ce7090212b3b50ca31bb6c31e04ef6c45ab5e6542deaf9ddaec1b915), bound to registry `CBQEWOQE…GR6`
+- Payout(1014), ₦1,500 to GTBank: receipt in [`3feec414…`](https://stellar.expert/explorer/testnet/tx/3feec414aee9bddb449968b6305baaf92035485e1885dcd50f7d770b0281cf0a), Nomba `API-TRANSFER-613BB-f9208252-0dee-401f-91cb-ec4105b6c3a8` `PENDING_BILLING`, proof checked and stored in [`0e4084c4…`](https://stellar.expert/explorer/testnet/tx/0e4084c4b9e4c12f4abc4e4b2e3b74973cbb2160fa966c1354f220a5e54e92ba), signed by attestor `0x244897572368eadf65bfbc5aec98d8e5443a9072`
 - A refused transfer (Nomba's insufficient-balance test account) was refunded; the attestor signed nothing for it
 
-Read it yourself on `/judge` ("zkTLS bank proof"), or simulate `proof(Payout(1005))` on the contract. The contract's tests (`contracts/payline_bank_proof/src/test.rs`) verify a real Reclaim proof and show that changing any field breaks it.
+Read it yourself on `/judge` ("zkTLS bank proof"), or simulate `proof(Payout(1014))` on the contract. The contract's tests (`contracts/payline_bank_proof/src/test.rs`) verify a real Reclaim proof and show that changing any field breaks it.
 
 ## Honest limits
 

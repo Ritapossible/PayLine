@@ -15,8 +15,8 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { Keypair, Networks, Operation, TransactionBuilder, nativeToScVal, xdr } from "@stellar/stellar-sdk";
-import { USDC, mergeDeploy, read, submitClassic } from "@payline/stellar";
+import { Keypair, Networks, Operation, TransactionBuilder, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
+import { USDC, mergeDeploy, read, server, submitClassic } from "@payline/stellar";
 import { loadEnvFile } from "../src/config.js";
 
 loadEnvFile(resolve(dirname(fileURLToPath(import.meta.url)), "../../.."));
@@ -101,6 +101,29 @@ async function verifyOnChain(contractId: string, answer: ProofAnswer, claim: Cla
   return (await read(treasury.publicKey(), contractId, "verify_receipt_proof", proofScVal(answer.proof), claimScVal(claim))) === true;
 }
 
+/**
+ * The transaction that put the receipt in the tree: the ReceiptCommitted event whose root is the claim's
+ * root (the root right after this receipt went in, when nothing was committed since). Null if not found.
+ */
+async function commitTxFor(contractId: string, root: string): Promise<string | null> {
+  const want = BigInt(root);
+  const filters = [{ type: "contract" as const, contractIds: [contractId] }];
+  // The commit happened minutes ago; about three hours back is plenty. The RPC scans a window of
+  // ledgers per request, so a page can be short or empty before the end: follow the cursor.
+  const latest = await server.getLatestLedger();
+  let r = await server.getEvents({ startLedger: Math.max(1, latest.sequence - 2_000), filters, limit: 200 });
+  for (let page = 0; page < 10; page++) {
+    for (const e of r.events) {
+      const name = e.topic[0];
+      if (!name || scValToNative(name) !== "receipt_committed") continue;
+      if ((scValToNative(e.value) as { root?: bigint }).root === want) return e.txHash;
+    }
+    if (!r.cursor) break;
+    r = await server.getEvents({ cursor: r.cursor, filters, limit: 200 });
+  }
+  return null;
+}
+
 // Sign in as the treasury (Stellar), and create a key for this run.
 const challenge = await call<{ transaction: string }>("GET", `/v1/auth/stellar?account=${treasury.publicKey()}`);
 const tx = TransactionBuilder.fromXDR(challenge.body.transaction, Networks.TESTNET);
@@ -172,12 +195,22 @@ try {
   assert(!(await verifyOnChain(answer.contract_id, answer, otherContext)), "verify_receipt_proof accepted another context");
   console.log("verify_receipt_proof with another checker's context: false");
 
+  // The RPC indexes events a few ledgers behind, so look again for up to a minute.
+  let commitTx = await commitTxFor(answer.contract_id, answer.claim.root);
+  for (let i = 0; !commitTx && i < 12; i++) {
+    await sleep(5000);
+    commitTx = await commitTxFor(answer.contract_id, answer.claim.root);
+  }
+  assert(commitTx, `no ReceiptCommitted event with root ${answer.claim.root}`);
+  console.log(`committed to the tree in ${commitTx}`);
+
   mergeDeploy({
     privateReceipt: {
       checkedAt: new Date().toISOString(),
       payout: p.id,
       depositTx,
       receiptTx: payout.receipt.tx,
+      commitTx,
       contractId: answer.contract_id,
       proof: answer.proof,
       claim: answer.claim,
