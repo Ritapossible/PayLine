@@ -211,7 +211,11 @@ export function registerPayrollRoutes(app: FastifyInstance, o: PayrollRoutesOpti
   const passphrase = o.payroll.networkPassphrase;
   const tx = (t: PreparedTx) => transactionBody(t, passphrase);
 
-  app.get("/v1/payees", async (request) => ({ data: (await o.payroll.listPayees(await session(request.headers.authorization))).map(payeeBody) }));
+  app.get("/v1/payees", async (request) => {
+    const who = await session(request.headers.authorization);
+    await o.limiter.hit("payees", who.organizationId);
+    return { data: (await o.payroll.listPayees(who)).map(payeeBody) };
+  });
 
   app.get<{ Params: { id: string } }>("/v1/payees/:id", async (request) => {
     const who = await session(request.headers.authorization);

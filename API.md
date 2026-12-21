@@ -114,7 +114,7 @@ The API never signs. Each change comes back as a **prepared transaction**: `sour
 | `GET /v1/payouts/{id}` | One payout, read fresh from the anchor until it is final |
 | `GET /v1/payouts?status=&cursor=&limit=` | Payouts of the organization, newest first; `next_cursor` for the next page (limit 1 to 100, default 25) |
 | `GET /v1/payouts.csv?from=&to=` | Export for accountants: whole UTC days, `to` inclusive, default the last 31 days, at most 366 days. Fields that a spreadsheet would read as a formula are prefixed with `'` |
-| `GET /v1/payees`, `GET /v1/payees/{id}` | Payees read from the contract: all of them for the employer, only their own for anyone else (Payroll below) |
+| `GET /v1/payees`, `GET /v1/payees/{id}` | Payees read from the contract: all of them for the employer, only their own for anyone else (Payroll below). Contract reads are reused for up to 30 seconds (a change made through the API shows at once); 30 lists a minute per organization |
 | `POST /v1/payees` | `{ owner, kind, agent? }` to an invite for the admin to sign |
 | `POST /v1/payees/{id}/accept`, `PUT /v1/payees/{id}/destination` | `{ naira_bps, usdc_wallet, bank_ref? }` to a destination for the payee's owner to sign. Nobody else gets one |
 | `POST /v1/bank-accounts` | `{ bank_code, account_number }` to `{ bank_ref, bank_name, account_number, account_name }`: the account checked by the anchor, under its on-chain `bank_ref` |

@@ -106,7 +106,11 @@ export class FakeRegistry implements Registry, WalletChain {
     return Promise.resolve({ admin: t, treasury: t, token: USDC_SAC, anchor: this.anchorAccount, settler: this.anchorAccount, feeTo: this.feeTo, feeBps: 50 });
   }
 
+  /** Contract reads of payees, to show how many the API makes. */
+  payeeReads = 0;
+
   payee(id: number): Promise<ChainPayee | null> {
+    this.payeeReads++;
     if (this.failing) return Promise.reject(new ChainUnavailable("rpc down"));
     return Promise.resolve(this.payees.get(id) ?? null);
   }
