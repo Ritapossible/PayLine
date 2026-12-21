@@ -8,12 +8,11 @@
  */
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { setTimeout as sleep } from "node:timers/promises";
 import { Leadership } from "@payline/db";
 import { loadEnvFile, readConfig } from "./config.js";
 import { LOCK_WORKER, migrate } from "./db.js";
 import { createRuntime } from "./runtime.js";
-import { runLoops, WorkerStatus } from "./worker.js";
+import { runLoops, startLoopWatchdog, WorkerStatus } from "./worker.js";
 
 const log = (message: string) => console.log(`${new Date().toISOString()} ${message}`);
 
@@ -53,21 +52,22 @@ if (leadership) {
   const funding = runtime.funding;
   if (funding) loops["funding sync"] = () => funding.syncDue();
   // The lock lives as long as its connection. If that connection drops, another
-  // copy may take over at once, so this one stops and exits for the host to restart it.
-  const watch = (async () => {
-    while (!controller.signal.aborted) {
-      await sleep(config.syncIntervalMs, undefined, { signal: controller.signal }).catch(() => undefined);
-      if (controller.signal.aborted) return;
-      if (!(await leadership.held())) {
-        log(`worker lock lost (${leadership.lostReason?.message ?? "no longer held"}); stopping so the host restarts this process`);
-        status.setLeader(false);
-        process.exitCode = 1;
-        controller.abort();
-      }
+  // copy may take over at once, so every loop checks it before each pass, and on
+  // loss this process stops and exits for the host to restart it.
+  const stillLeader = async (): Promise<boolean> => {
+    if (await leadership.held()) return true;
+    if (!controller.signal.aborted) {
+      log(`worker lock lost (${leadership.lostReason?.message ?? "no longer held"}); stopping so the host restarts this process`);
+      status.setLeader(false);
+      process.exitCode = 1;
+      controller.abort();
     }
-  })();
-  await runLoops(loops, { intervalMs: config.syncIntervalMs, signal: controller.signal, status, log });
-  await watch;
+    return false;
+  };
+  // A pass hung on a call with no timeout never ends; a timer of its own notices.
+  const stopWatchdog = startLoopWatchdog({ status, staleAfterMs: config.workerStaleMs, log, exit: (code) => process.exit(code) });
+  await runLoops(loops, { intervalMs: config.syncIntervalMs, signal: controller.signal, status, log, stillLeader });
+  stopWatchdog();
   await leadership.release();
   status.setLeader(false);
 }

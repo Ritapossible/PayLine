@@ -1,10 +1,10 @@
 import { Keypair } from "@stellar/stellar-sdk";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createDb, LOCK_RELAYER, withAdvisoryLock, type Db } from "../src/db.js";
 import { ApiError } from "../src/errors.js";
 import { lazyInit } from "../src/runtime.js";
 import { buildServer } from "../src/server.js";
-import { runLoops, WorkerStatus } from "../src/worker.js";
+import { runLoops, startLoopWatchdog, WorkerStatus } from "../src/worker.js";
 import { X402Service } from "../src/x402.js";
 import { url } from "./helpers.js";
 
@@ -39,6 +39,76 @@ describe("worker loops", () => {
     expect(loops["fast"]?.lastOkAt).toBeInstanceOf(Date);
     expect(loops["failing"]).toMatchObject({ lastOkAt: null, lastError: "anchor down" });
     expect(logs[0]).toBe("failing failed: anchor down");
+  });
+
+  it("checks the worker lock before every pass and starts none once it is lost", async () => {
+    const status = new WorkerStatus();
+    const stop = new AbortController();
+    let held = true;
+    let checks = 0;
+    let passes = 0;
+    const done = runLoops(
+      {
+        a: async () => {
+          passes++;
+          if (passes === 3) held = false;
+        },
+      },
+      {
+        intervalMs: 5,
+        signal: stop.signal,
+        status,
+        log: () => undefined,
+        stillLeader: async () => {
+          checks++;
+          if (!held) stop.abort();
+          return held;
+        },
+      },
+    );
+    await done;
+    expect(passes).toBe(3);
+    expect(checks).toBe(4);
+  });
+});
+
+describe("worker watchdog", () => {
+  it("exits once a loop has been in one pass longer than the stale time, and only then", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-21T10:00:00Z") });
+    try {
+      const status = new WorkerStatus();
+      status.setLeader(true);
+      const exits: number[] = [];
+      const logs: string[] = [];
+      const stop = startLoopWatchdog({ status, staleAfterMs: 60_000, everyMs: 1_000, log: (m) => logs.push(m), exit: (code) => exits.push(code) });
+      // One loop keeps failing (not stuck), another passes, a third hangs in its pass.
+      status.record("failing", { lastStartedAt: new Date(), lastErrorAt: new Date() });
+      status.record("fine", { lastStartedAt: new Date(), lastOkAt: new Date() });
+      status.record("payout sync", { lastStartedAt: new Date() });
+      await vi.advanceTimersByTimeAsync(59_000);
+      expect(exits).toEqual([]);
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(exits).toEqual([1]);
+      expect(logs.join("\n")).toMatch(/payout sync has been in one pass for 6\ds.*exiting so the host restarts it/);
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("leaves a standby alone", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-21T10:00:00Z") });
+    try {
+      const status = new WorkerStatus();
+      status.record("payout sync", { lastStartedAt: new Date() });
+      const exits: number[] = [];
+      const stop = startLoopWatchdog({ status, staleAfterMs: 60_000, everyMs: 1_000, log: () => undefined, exit: (code) => exits.push(code) });
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(exits).toEqual([]);
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

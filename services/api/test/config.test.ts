@@ -55,6 +55,12 @@ describe("API config for a deployment", () => {
     expect(() => readConfig({ ...base(), API_KEYLESS_QUOTES_PER_MINUTE: "lots" })).toThrow(ConfigError);
   });
 
+  it("exits a worker stuck in one pass for 600 seconds unless told otherwise", () => {
+    expect(readConfig(base()).workerStaleMs).toBe(600_000);
+    expect(readConfig({ ...base(), API_WORKER_STALE_SECONDS: "120" }).workerStaleMs).toBe(120_000);
+    expect(() => readConfig({ ...base(), API_WORKER_STALE_SECONDS: "5" })).toThrow(ConfigError);
+  });
+
   it("refuses anything but testnet", () => {
     expect(() => readConfig({ ...base(), STELLAR_NETWORK: "public" })).toThrow(/testnet only/);
   });

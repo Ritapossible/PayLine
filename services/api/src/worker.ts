@@ -49,6 +49,12 @@ export interface LoopOptions {
   readonly status: WorkerStatus;
   readonly log: (message: string) => void;
   readonly now?: () => Date;
+  /**
+   * Asked before every pass: false means this process no longer holds the
+   * worker lock (another copy may already run the worker), so the loop stops
+   * without starting the pass. The caller stops the others and exits.
+   */
+  readonly stillLeader?: () => Promise<boolean>;
 }
 
 /**
@@ -58,6 +64,8 @@ export interface LoopOptions {
 export async function runLoop(name: string, work: () => Promise<unknown>, o: LoopOptions): Promise<void> {
   const now = o.now ?? (() => new Date());
   while (!o.signal.aborted) {
+    if (o.stillLeader && !(await o.stillLeader())) return;
+    if (o.signal.aborted) return;
     const started = now();
     o.status.record(name, { lastStartedAt: started });
     try {
@@ -77,4 +85,45 @@ export async function runLoop(name: string, work: () => Promise<unknown>, o: Loo
 /** Runs every loop at once and resolves when all have stopped. */
 export function runLoops(loops: Readonly<Record<string, () => Promise<unknown>>>, o: LoopOptions): Promise<void> {
   return Promise.all(Object.entries(loops).map(([name, work]) => runLoop(name, work, o))).then(() => undefined);
+}
+
+export interface LoopWatchdogOptions {
+  readonly status: WorkerStatus;
+  /** API_WORKER_STALE_SECONDS, in milliseconds. */
+  readonly staleAfterMs: number;
+  readonly log: (message: string) => void;
+  /** Ends the process; the host's restart policy (Railway: on failure) starts it again. */
+  readonly exit: (code: number) => void;
+  readonly now?: () => Date;
+  /** How often to look (default a tenth of staleAfterMs, at most 30 s). */
+  readonly everyMs?: number;
+}
+
+/**
+ * Exits the process when one of the leader's loops has been in the same pass
+ * for longer than `staleAfterMs`: a call with no timeout has hung it, and a
+ * running service is not restarted for a failing health check. A loop whose
+ * passes fail is not stuck (it sleeps and tries again), so it is left alone.
+ * Returns a stop function.
+ */
+export function startLoopWatchdog(o: LoopWatchdogOptions): () => void {
+  const now = o.now ?? (() => new Date());
+  const every = o.everyMs ?? Math.min(30_000, Math.max(1_000, Math.floor(o.staleAfterMs / 10)));
+  const timer = setInterval(() => {
+    const snapshot = o.status.snapshot();
+    if (!snapshot.leader) return;
+    for (const [name, loop] of Object.entries(snapshot.loops)) {
+      const started = loop.lastStartedAt?.getTime();
+      if (started === undefined) continue;
+      const ended = Math.max(loop.lastOkAt?.getTime() ?? 0, loop.lastErrorAt?.getTime() ?? 0);
+      const runningMs = now().getTime() - started;
+      if (ended >= started || runningMs <= o.staleAfterMs) continue;
+      clearInterval(timer);
+      o.log(`worker loop ${name} has been in one pass for ${Math.round(runningMs / 1000)}s (API_WORKER_STALE_SECONDS is ${Math.round(o.staleAfterMs / 1000)}); exiting so the host restarts it`);
+      o.exit(1);
+      return;
+    }
+  }, every);
+  timer.unref();
+  return () => clearInterval(timer);
 }

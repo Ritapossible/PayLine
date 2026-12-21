@@ -29,8 +29,10 @@ does not answer within 2 seconds) and, on the copy that runs the worker, reports
 when each worker loop last finished a pass (`worker.loops`). Every copy serves
 HTTP; one at a time holds the worker lock on a Postgres connection of its own.
 The others poll for it every few seconds, so they stop at once on `SIGTERM`. If
-the lock's connection drops, the worker exits so the host restarts it, because
-another copy may already have taken over.
+the lock's connection drops (each loop checks it before every pass), the
+worker exits so the host restarts it, because another copy may already have
+taken over. A loop stuck in one pass for `API_WORKER_STALE_SECONDS` makes the
+process exit the same way.
 
 ## Order and wiring
 
@@ -73,8 +75,9 @@ another copy may already have taken over.
    start without it.
 3. **api.** Set `ANCHOR_URL` to the same URL as the anchor's `ANCHOR_BASE_URL`
    (the API signs in to the anchor with SEP-10, and the home domain has to
-   match). At start the API reads the anchor's `stellar.toml`; if the anchor is
-   not up yet the API exits and the host's restart brings it back. Set
+   match). The API reads the anchor's `stellar.toml` at its first anchor call,
+   so it starts while the anchor is down (anchor calls answer `503
+   anchor_unavailable` meanwhile). Set
    `API_BASE_URL` to the API's own public https URL: its host is the sign-in
    home domain and the base of every link the API returns.
 4. **mcp.** Set `PAYLINE_API_URL` to the API's public URL.
@@ -201,7 +204,7 @@ step on `/demo`, goes on the web host as a server-only variable (no
 | `ANCHOR_SPREAD_BPS` | no | no | Spread below the CBN rate (default 100) |
 | `QUOTE_TTL_SECONDS` | no | no | How long a quote lasts (default 300) |
 | `ANCHOR_POLL_MS` | no | no | How often the worker reads Horizon (default 5000) |
-| `ANCHOR_WORKER_STALE_SECONDS` | no | no | `/health` answers 503 on the worker's process once no worker stage has finished for this long (default 600), so the host restarts a stuck worker. Standby copies answer 200 |
+| `ANCHOR_WORKER_STALE_SECONDS` | no | no | Once no worker stage has finished without an error for this long (default 600), the worker's process logs it and exits with code 1, so the host's restart policy (on failure) starts it again; `/health` on that process answers 503 meanwhile, for monitoring. A failing health check does not restart a running Railway service, so the exit is what recovers a stuck worker. Standby copies answer 200 and never exit for this |
 | `ANCHOR_RETENTION_DAYS` | no | no | Quotes, SEP-38 quotes and SEP transactions that never became a payout are deleted this many days after they expired (default 30; `0` keeps them) |
 | `NOMBA_CLIENT_ID` | no | yes | Nomba sandbox; set all three or none |
 | `NOMBA_CLIENT_SECRET` | no | yes | Nomba sandbox |
@@ -235,6 +238,7 @@ step on `/demo`, goes on the web host as a server-only variable (no
 | `ANCHOR_URL` | yes on a host | no | Exactly the anchor's `ANCHOR_BASE_URL`. Required like `API_BASE_URL`. The API reads the anchor's `stellar.toml` at its first anchor call, not at start, so it starts and serves while the anchor is down (anchor calls answer `503 anchor_unavailable` meanwhile) |
 | `NODE_ENV` | set by the image | no | `production` marks a hosted deployment: localhost defaults are refused |
 | `RAILWAY_ENVIRONMENT` | set by Railway | no | Also marks a hosted deployment |
+| `API_WORKER_STALE_SECONDS` | no | no | When one of the worker's loops (payout sync, payroll sync, funding sync, webhook delivery) has been in the same pass for this long (default 600), the process logs it and exits with code 1 for the host to restart it. A loop whose passes fail is not stuck and is left alone |
 | `API_KEYLESS_QUOTES_PER_MINUTE` | no | no | Unpaid `POST /v1/x402/payouts` calls per minute across every caller together (default 300): each asks the anchor for a firm quote. Keep it below the anchor's `ANCHOR_API_CLIENT_PER_MINUTE`, so keyless traffic cannot use up what signed-in payouts and payroll share. Over it the API answers `429 rate_limited` |
 | `DATABASE_CONNECT_TIMEOUT_MS` | no | no | How long to wait for a Postgres connection before failing the request (default 10000) |
 | `DATABASE_STATEMENT_TIMEOUT_MS` | no | no | Postgres `statement_timeout` for every statement (default 30000; migrations are exempt) |

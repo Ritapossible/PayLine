@@ -32,6 +32,8 @@ export interface ApiConfig {
   readonly contractId: string;
   readonly usdcIssuer: string;
   readonly syncIntervalMs: number;
+  /** The worker exits (for the host to restart it) when one of its loops is stuck in a pass this long (API_WORKER_STALE_SECONDS). */
+  readonly workerStaleMs: number;
   /**
    * Unpaid x402 payout requests (each a firm quote at the anchor) per minute,
    * across every caller (API_KEYLESS_QUOTES_PER_MINUTE). Kept below the
@@ -192,6 +194,10 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
   const syncIntervalMs = Number(syncRaw);
   if (!Number.isInteger(syncIntervalMs) || syncIntervalMs < 500 || syncIntervalMs > 60_000) throw new ConfigError("API_SYNC_MS must be 500 to 60000");
 
+  const staleRaw = env["API_WORKER_STALE_SECONDS"]?.trim() || "600";
+  const workerStaleSeconds = Number(staleRaw);
+  if (!/^[0-9]+$/.test(staleRaw) || workerStaleSeconds < 60 || workerStaleSeconds > 86_400) throw new ConfigError("API_WORKER_STALE_SECONDS must be 60 to 86400");
+
   const keylessRaw = env["API_KEYLESS_QUOTES_PER_MINUTE"]?.trim() || String(PUBLIC_LIMITS.x402_all);
   const keylessQuotesPerMinute = Number(keylessRaw);
   if (!/^[0-9]+$/.test(keylessRaw) || keylessQuotesPerMinute < 1 || keylessQuotesPerMinute > 100_000) {
@@ -245,6 +251,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     usdcIssuer,
     syncIntervalMs,
     keylessQuotesPerMinute,
+    workerStaleMs: workerStaleSeconds * 1000,
     facilitatorUrl,
     rpcUrl,
     agentCapPerPaymentKobo,
