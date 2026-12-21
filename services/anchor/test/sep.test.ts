@@ -63,6 +63,7 @@ const horizon = { loadAccount: () => Promise.reject(new NotFoundError("not found
 describe.skipIf(!url)("SEP-6, SEP-12, SEP-24 and SEP-31", () => {
   let db: Db;
   let app: FastifyInstance;
+  let transactions: SepTransactions;
 
   beforeAll(async () => {
     db = createDb(url ?? "");
@@ -80,6 +81,7 @@ describe.skipIf(!url)("SEP-6, SEP-12, SEP-24 and SEP-31", () => {
       quoteTtlSeconds: 300,
     });
     const customers = new CustomerService({ db, rail, bankName: async (code) => (await quotes.bank(code)).name });
+    transactions = new SepTransactions({ db, quotes, customers });
     const sep10 = new Sep10({
       claim: claimChallenge(db),
       horizon,
@@ -102,7 +104,7 @@ describe.skipIf(!url)("SEP-6, SEP-12, SEP-24 and SEP-31", () => {
       baseUrl: BASE,
       spreadBps: 100,
       feeBps: 50,
-      sep: { customers, transactions: new SepTransactions({ db, quotes, customers }) },
+      sep: { customers, transactions },
     });
   });
   afterAll(async () => {
@@ -324,7 +326,6 @@ describe.skipIf(!url)("SEP-6, SEP-12, SEP-24 and SEP-31", () => {
       expect(needsInfo.statusCode).toBe(403);
       await customer(token, "sep6-withdraw", receiverFields);
 
-      expect((await app.inject({ method: "GET", url: path(""), headers: auth(token) })).statusCode).toBe(400);
       expect((await app.inject({ method: "GET", url: path(`&amount=40&account=${other.publicKey()}`), headers: auth(token) })).statusCode).toBe(400);
       expect((await app.inject({ method: "GET", url: "/sep6/withdraw?asset_code=XLM&amount=40", headers: auth(token) })).statusCode).toBe(400);
 
@@ -344,6 +345,105 @@ describe.skipIf(!url)("SEP-6, SEP-12, SEP-24 and SEP-31", () => {
       expect(funded.json()).toMatchObject({ transaction: { status: "pending_anchor" } });
       const withdrawals = await app.inject({ method: "GET", url: "/sep6/transactions?asset_code=USDC&kind=withdrawal", headers: auth(token) });
       expect(withdrawals.json<{ transactions: { id: string }[] }>().transactions.map((x) => x.id)).toEqual([body.id]);
+    });
+
+    it("withdraw accepts the customer's SEP-9 fields in the request and checks them like PUT /customer", async () => {
+      const token = await login(wallet);
+      const base = "/sep6/withdraw?asset_code=USDC&type=bank_account&amount=40";
+      const partial = await app.inject({ method: "GET", url: `${base}&first_name=Ada&last_name=Okafor`, headers: auth(token) });
+      expect(partial.statusCode).toBe(403);
+      expect(partial.json()).toMatchObject({ type: "non_interactive_customer_info_needed" });
+      expect((await app.inject({ method: "GET", url: `${base}&bank_account_number=12`, headers: auth(token) })).statusCode).toBe(400);
+      // dest / dest_extra are the older SEP-6 names for the account number and bank code.
+      const res = await app.inject({ method: "GET", url: `${base}&dest=0123456789&dest_extra=058`, headers: auth(token) });
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({ account_id: anchor, memo_type: "id", min_amount: 40 });
+      const kyc = await app.inject({ method: "GET", url: "/kyc/customer?type=sep6-withdraw", headers: auth(token) });
+      expect(kyc.json()).toMatchObject({ status: "ACCEPTED" });
+      const info = (await app.inject({ method: "GET", url: "/sep6/info" })).json<{ withdraw: { USDC: { types: { bank_account: { fields: Record<string, { optional?: boolean }> } } } } }>();
+      expect(info.withdraw.USDC.types.bank_account.fields["bank_account_number"]).toMatchObject({ optional: true });
+    });
+
+    it("withdraw without an amount takes what arrives, then fixes the quote for exactly that", async () => {
+      const token = await login(wallet);
+      await customer(token, "sep6-withdraw", receiverFields);
+      const res = await app.inject({ method: "GET", url: "/sep6/withdraw?asset_code=USDC&type=bank_account", headers: auth(token) });
+      expect(res.statusCode).toBe(200);
+      const body = res.json<{ id: string; memo: string; memo_type: string; account_id: string; min_amount: number; max_amount: number }>();
+      expect(body).toMatchObject({ account_id: anchor, memo_type: "id" });
+      expect(body.min_amount).toBeLessThan(body.max_amount);
+      const read = async () => (await app.inject({ method: "GET", url: `/sep6/transaction?id=${body.id}`, headers: auth(token) })).json<{ transaction: Record<string, unknown> }>().transaction;
+      expect(await read()).toMatchObject({ kind: "withdrawal", status: "pending_user_transfer_start", withdraw_anchor_account: anchor, withdraw_memo: body.memo });
+      expect((await read())["amount_in"]).toBeUndefined();
+
+      const pay = (op: string, amount: string, receivedAt = new Date()) =>
+        applyPayment(db, "c", {
+          operationId: op,
+          pagingToken: "1",
+          txHash: "ef".repeat(32),
+          from: wallet.publicKey(),
+          muxId: null,
+          memoId: BigInt(body.memo),
+          amountUsdc: parseUnits(amount, 7),
+          receivedAt,
+        });
+      expect(await pay("op-open-1", "40")).toEqual({ kind: "open", sepTransactionId: body.id });
+      expect(await read()).toMatchObject({ status: "pending_anchor", amount_in: "40.0000000", stellar_transaction_id: "ef".repeat(32) });
+      expect(await pay("op-open-2", "40")).toMatchObject({ kind: "refund", reason: "this withdrawal has already received its payment" });
+
+      await transactions.quoteOpenDeposits();
+      await transactions.quoteOpenDeposits(); // idempotent
+      const t = await read();
+      expect(t).toMatchObject({ status: "pending_anchor", amount_in: "40.0000000", withdraw_memo: body.memo, to: "******6789" });
+      expect(Number(t["amount_out"])).toBeGreaterThan(0);
+      expect(Number(t["amount_fee"])).toBeGreaterThan(0);
+      const { rows } = await db.query<{ status: string; deposit_tx: string; reference: string }>("select status, deposit_tx, reference from payouts where mux_id = $1", [body.memo]);
+      expect(rows).toEqual([{ status: "funded", deposit_tx: "ef".repeat(32), reference: body.id }]);
+      // The memo now names the payout, which already has its USDC.
+      expect(await pay("op-open-3", "40")).toMatchObject({ kind: "refund", reason: "payout is funded" });
+      const byHash = await app.inject({ method: "GET", url: `/sep6/transaction?stellar_transaction_id=${"ef".repeat(32)}`, headers: auth(token) });
+      expect(byHash.json()).toMatchObject({ transaction: { id: body.id } });
+    });
+
+    it("returns a payment no quote can be made for, and a late one", async () => {
+      const token = await login(wallet);
+      await customer(token, "sep6-withdraw", receiverFields);
+      const open = async () =>
+        (await app.inject({ method: "GET", url: "/sep6/withdraw?asset_code=USDC", headers: auth(token) })).json<{ id: string; memo: string }>();
+      const tiny = await open();
+      const decision = await applyPayment(db, "c", {
+        operationId: "op-tiny",
+        pagingToken: "1",
+        txHash: "01".repeat(32),
+        from: wallet.publicKey(),
+        muxId: null,
+        memoId: BigInt(tiny.memo),
+        amountUsdc: 1n,
+        receivedAt: new Date(),
+      });
+      expect(decision).toEqual({ kind: "open", sepTransactionId: tiny.id });
+      await transactions.quoteOpenDeposits();
+      const { rows } = await db.query<{ disposition: string; reason: string }>("select disposition, reason from deposits where operation_id = 'op-tiny'");
+      expect(rows[0]?.disposition).toBe("refund_due");
+      expect(rows[0]?.reason).toMatch(/^no quote for this amount/);
+      const t = (await app.inject({ method: "GET", url: `/sep6/transaction?id=${tiny.id}`, headers: auth(token) })).json<{ transaction: Record<string, unknown> }>().transaction;
+      expect(t["status"]).toBe("pending_anchor"); // until the refund is sent
+      await db.query("update deposits set disposition = 'refunded', refund_tx = $1 where operation_id = 'op-tiny'", ["02".repeat(32)]);
+      const refunded = (await app.inject({ method: "GET", url: `/sep6/transaction?id=${tiny.id}`, headers: auth(token) })).json<{ transaction: Record<string, unknown> }>().transaction;
+      expect(refunded).toMatchObject({ status: "refunded", refunds: { amount_refunded: "0.0000001", payments: [{ id: "02".repeat(32), id_type: "stellar" }] } });
+
+      const late = await open();
+      const lateDecision = await applyPayment(db, "c", {
+        operationId: "op-late",
+        pagingToken: "1",
+        txHash: "03".repeat(32),
+        from: wallet.publicKey(),
+        muxId: null,
+        memoId: BigInt(late.memo),
+        amountUsdc: parseUnits("40", 7),
+        receivedAt: new Date(Date.now() + 2 * 86_400_000),
+      });
+      expect(lateDecision).toMatchObject({ kind: "refund", reason: "arrived after the withdrawal expired" });
     });
 
     it("refuses a quote made for SEP-31", async () => {
@@ -503,12 +603,23 @@ describe("sepStatus", () => {
     formExpiresAt: new Date("2026-12-21T10:30:00Z"),
     lang: null,
     closedReason: null,
+    openMuxId: null,
+    openDeadline: null,
     createdAt: new Date(),
     updatedAt: new Date(),
     ...overrides,
   });
   const payout = (status: PayoutRow["status"]) => ({ status }) as PayoutRow;
   const now = new Date("2026-12-21T10:00:00Z");
+
+  it("an open SEP-6 withdrawal waits for its payment, then expires", () => {
+    const open = tx({ protocol: "sep6", formExpiresAt: null, openMuxId: 1000n, openDeadline: new Date("2026-12-21T11:00:00Z") });
+    expect(sepStatus("sep6", { tx: open, payout: null, deposit: null }, now)).toBe("pending_user_transfer_start");
+    expect(sepStatus("sep6", { tx: open, payout: null, deposit: null }, new Date("2026-12-21T12:00:00Z"))).toBe("expired");
+    const deposit = { amountUsdc: 1n, txHash: "h", reason: null, refundTx: null };
+    expect(sepStatus("sep6", { tx: open, payout: null, deposit: { ...deposit, disposition: "awaiting_quote" } }, now)).toBe("pending_anchor");
+    expect(sepStatus("sep6", { tx: open, payout: null, deposit: { ...deposit, disposition: "refunded" } }, now)).toBe("refunded");
+  });
 
   it("is incomplete until the form is done, and expired after the link lapses", () => {
     expect(sepStatus("sep24", { tx: tx(), payout: null }, now)).toBe("incomplete");

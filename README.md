@@ -71,6 +71,7 @@ pnpm setup:testnet     # creates and funds the treasury, anchor, settler, demo a
 pnpm test              # TypeScript unit tests
 pnpm smoke:bank        # live check against the Nomba sandbox: banks, name lookup, a transfer, a refused transfer
 pnpm smoke:anchor      # live end to end on testnet: deposit, on-chain receipt, Nomba transfer, refunds (needs Postgres)
+pnpm smoke:sep         # live over HTTP like a wallet: SEP-10, SEP-12, then SEP-6 (no amount), SEP-24 and SEP-31 paid with bank proofs (needs Postgres; uses 3 Reclaim proofs)
 pnpm anchor            # run the sandbox anchor worker
 pnpm api               # run the Payline API (sign-in, API keys, banks, quotes, payouts)
 pnpm smoke:api         # live: Stellar sign-in with the treasury, create, use and revoke an API key (API running)
@@ -119,7 +120,7 @@ The contract flows above ran again on 21 December against the current contract, 
 | Single payouts through the REST API with a key | Live on testnet: deposit, on-chain receipt, bank transfer, refund |
 | Agent payouts over x402 | Live on testnet, settled by the x402.org facilitator |
 | Naira quotes | Our sandbox anchor, built to the SEP-38 spec |
-| Other Stellar wallets | Built and tested: the anchor speaks SEP-1, 6, 10, 12, 24, 31 and 38, and passes Stellar's own anchor test suite for SEP-1, 10, 12, 31 and 38 ([docs/ANCHOR.md](docs/ANCHOR.md)). Not hosted yet |
+| Other Stellar wallets | Built and tested: the anchor speaks SEP-1, 6, 10, 12, 24, 31 and 38, and passes Stellar's own anchor test suite for SEP-1, 10, 12, 31 and 38 and every withdrawal check of SEP-6 and 24 (deposits are not offered). Paid live on testnet through SEP-6 (with no amount), SEP-24 and SEP-31 on 21 Dec, each with a bank proof (`pnpm smoke:sep`, [docs/ANCHOR.md](docs/ANCHOR.md)). Not hosted yet |
 | Bank payouts and name check | Nomba sandbox: real API calls with Nomba transaction ids, no real money moves. Without Nomba account credentials a transfer's final status stays `pending` |
 | CBN reference rate | Read live from the CBN's public rates API (`/api/GetAllExchangeRates`, US dollar central rate) |
 | Payroll through the API, payslips, demo team | Live on testnet: `pnpm smoke:payroll` invites a payee, refuses the employer's redirect, runs payroll and sends the naira leg to Nomba. `pnpm seed:demo` runs once the API is hosted |

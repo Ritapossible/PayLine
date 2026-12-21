@@ -16,7 +16,7 @@ These all ran live on testnet on 18 and 21 December. Each one has its transactio
 - treasury funding from Base Sepolia over Circle CCTP V2
 - every naira receipt checked on chain against a SEP-40 oracle rate, and refused if the CBN rate or the quote is more than 5% off ([docs/ORACLE.md](docs/ORACLE.md))
 - proof of reserves: the contract's own count of what the anchor owes on open naira legs, against the USDC it holds, readable by anyone
-- a standard Stellar anchor (SEP-1, 6, 10, 12, 24, 31 and 38), so other wallets can pay out through Payline. It passes Stellar's own anchor test suite for SEP-1, 10, 12, 31 and 38 ([docs/ANCHOR.md](docs/ANCHOR.md))
+- a standard Stellar anchor (SEP-1, 6, 10, 12, 24, 31 and 38), so other wallets can pay out through Payline. It passes Stellar's own anchor test suite for SEP-1, 10, 12, 31 and 38, and every withdrawal check of SEP-6 and 24, and has paid live on testnet through SEP-6, 24 and 31 ([docs/ANCHOR.md](docs/ANCHOR.md))
 
 Five ways to cheat Payline are refused, on chain or in plain code: redirecting someone else's pay, overspending a leaked key, tampering with a private receipt, an agent going over its cap, and replaying an x402 payment. Two of these, and the reserves, can be checked live from the judge page.
 

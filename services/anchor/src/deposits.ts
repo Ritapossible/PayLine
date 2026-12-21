@@ -23,7 +23,9 @@ export interface IncomingPayment {
 
 export type Decision =
   | { readonly kind: "match"; readonly payoutId: string }
-  | { readonly kind: "refund"; readonly payoutId: string | null; readonly reason: string };
+  | { readonly kind: "refund"; readonly payoutId: string | null; readonly reason: string }
+  /** A payment for a SEP-6 withdrawal opened without an amount: it is quoted next (SepTransactions.quoteOpenDeposits). */
+  | { readonly kind: "open"; readonly sepTransactionId: string };
 
 /**
  * Decides what to do with a USDC payment to a deposit address. Only an exact
@@ -76,24 +78,53 @@ async function payoutFor(tx: Pick<Db, "query">, payment: IncomingPayment): Promi
 }
 
 /**
+ * A SEP-6 withdrawal opened without an amount whose memo (or muxed id) this
+ * payment carries, locked, and whether it can still take a payment.
+ */
+async function openWithdrawalFor(tx: Pick<Db, "query">, payment: IncomingPayment): Promise<Decision | null> {
+  const id = payment.muxId ?? payment.memoId;
+  if (id === null) return null;
+  const { rows } = await tx.query<{ id: string; open_deadline: Date; taken: boolean }>(
+    `select t.id, t.open_deadline,
+            exists (select 1 from deposits d where d.sep_transaction_id = t.id and d.disposition in ('awaiting_quote', 'matched')) as taken
+       from sep_transactions t where t.open_mux_id = $1 and t.payout_id is null for update of t`,
+    [id.toString()],
+  );
+  const open = rows[0];
+  if (!open) return null;
+  if (open.taken) return { kind: "refund", payoutId: null, reason: "this withdrawal has already received its payment" };
+  if (payment.receivedAt.getTime() > new Date(open.open_deadline).getTime()) {
+    return { kind: "refund", payoutId: null, reason: "arrived after the withdrawal expired" };
+  }
+  return { kind: "open", sepTransactionId: open.id };
+}
+
+/**
  * Records one payment and its decision atomically, with the cursor. Replaying
  * the same operation is a no-op (the operation id is the primary key).
  */
 export async function applyPayment(db: Db, cursorName: string, payment: IncomingPayment): Promise<Decision | null> {
   return withTransaction(db, async (tx) => {
     let decision: Decision | null = null;
-    const row = await payoutFor(tx, payment);
+    // A payout with this memo takes precedence: once an open withdrawal has its payout, the memo names that.
+    let row = await payoutFor(tx, payment);
+    let open: Decision | null = null;
+    if (!row) {
+      open = await openWithdrawalFor(tx, payment);
+      if (open) row = null;
+    }
     if (row !== undefined) {
       const payout = row ? toPayout(row) : null;
       decision =
-        payout && payout.status === "awaiting_funds" && payout.expectedTx !== null && payout.expectedTx !== payment.txHash
+        open ??
+        (payout && payout.status === "awaiting_funds" && payout.expectedTx !== null && payout.expectedTx !== payment.txHash
           ? { kind: "refund", payoutId: payout.id, reason: "not the transaction this payout expects" }
-          : decide(payment, payout, row ? BigInt(String(row["total_usdc"])) : null);
+          : decide(payment, payout, row ? BigInt(String(row["total_usdc"])) : null));
 
       const inserted = await tx.query(
         `insert into deposits (operation_id, tx_hash, paging_token, from_account, mux_id, amount_usdc,
-           payout_id, disposition, reason, received_at, memo_id)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+           payout_id, disposition, reason, received_at, memo_id, sep_transaction_id)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
          on conflict (operation_id) do nothing`,
         [
           payment.operationId,
@@ -102,11 +133,12 @@ export async function applyPayment(db: Db, cursorName: string, payment: Incoming
           payment.from,
           payment.muxId?.toString() ?? null,
           payment.amountUsdc.toString(),
-          decision.payoutId,
-          decision.kind === "match" ? "matched" : "refund_due",
+          decision.kind === "open" ? null : decision.payoutId,
+          decision.kind === "match" ? "matched" : decision.kind === "open" ? "awaiting_quote" : "refund_due",
           decision.kind === "refund" ? decision.reason : null,
           payment.receivedAt,
           payment.memoId?.toString() ?? null,
+          decision.kind === "open" ? decision.sepTransactionId : null,
         ],
       );
       if (inserted.rowCount === 0) {

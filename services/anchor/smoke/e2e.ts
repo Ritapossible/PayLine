@@ -44,6 +44,7 @@ assert(locked[0]?.ok, "another anchor worker is running; stop it first");
 async function work(): Promise<void> {
   await runtime.ratePublisher?.tick();
   await pollDeposits({ db: runtime.db, horizon: runtime.horizon, anchorAccount: config.anchor.publicKey(), usdcIssuer: config.usdcIssuer, log });
+  await runtime.sepTransactions.quoteOpenDeposits();
   await runtime.settler.tick();
   await runtime.bankProofs?.tick();
 }

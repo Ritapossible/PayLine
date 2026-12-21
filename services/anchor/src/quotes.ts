@@ -295,7 +295,11 @@ export class QuoteService {
    * Turns a quote into a payout with its own deposit address. `reference` is
    * the caller's idempotency key: repeating the call returns the same payout.
    */
-  async createPayout(input: { quoteId: string; reference: string; refundTo?: string; account?: string }): Promise<PayoutRow> {
+  /**
+   * `muxId` is for a SEP-6 withdrawal opened without an amount: the payout keeps the memo the wallet
+   * already paid to (it came from the same sequence), so it is never taken from the sequence twice.
+   */
+  async createPayout(input: { quoteId: string; reference: string; refundTo?: string; account?: string; muxId?: bigint }): Promise<PayoutRow> {
     if (!REFERENCE.test(input.reference)) {
       throw new QuoteError("invalid_reference", "reference must be 1 to 64 letters, digits or _ . : -");
     }
@@ -313,8 +317,7 @@ export class QuoteService {
     if (!quote || quote.account !== account || quote.kind !== "payout") throw new QuoteError("quote_not_found", `quote ${input.quoteId} does not exist`);
     if (quote.expiresAt.getTime() <= this.#now().getTime()) throw new QuoteError("quote_expired", `quote ${quote.id} has expired`);
 
-    const { rows: seq } = await this.#o.db.query<{ id: string }>("select nextval('payout_mux_id')::text as id");
-    const muxId = BigInt(seq[0]?.id ?? "");
+    const muxId = input.muxId ?? (await this.nextMuxId());
     const depositAddress = new MuxedAccount(new Account(this.#o.anchorAccount, "0"), muxId.toString()).accountId();
 
     const { rows } = await this.#o.db.query(
@@ -330,6 +333,12 @@ export class QuoteService {
     const raced = await getPayoutByReference(this.#o.db, account, input.reference);
     if (raced) return sameRequest(raced, input);
     throw new QuoteError("quote_used", `quote ${quote.id} already has a payout`);
+  }
+
+  /** A fresh muxed id: a payout's deposit address and the memo id SEP wallets pay with. */
+  async nextMuxId(): Promise<bigint> {
+    const { rows } = await this.#o.db.query<{ id: string }>("select nextval('payout_mux_id')::text as id");
+    return BigInt(rows[0]?.id ?? "");
   }
 }
 

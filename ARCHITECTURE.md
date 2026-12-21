@@ -39,7 +39,7 @@ The employer and agents never touch bank rails directly. USDC settles on-chain f
 | MCP server | `services/mcp` | Six tools over the API's keyless routes, streamable HTTP or stdio; holds no wallet and signs nothing |
 | Payroll engine | `services/api/src/payroll.ts` | Split, quote, reference rate, preview, build the `run_payroll` call |
 | SDK | `packages/sdk` | Typed client from `openapi.yaml`, `verifyWebhook()` |
-| Sandbox anchor | `services/anchor` | SEP-10 auth, SEP-38 quotes, payouts with muxed deposit addresses, Horizon deposit watcher, settler (receipt, bank payout, refunds) |
+| Sandbox anchor | `services/anchor` | SEP-1, 6, 10, 12, 24, 31 and 38 ([docs/ANCHOR.md](docs/ANCHOR.md)), payouts with muxed deposit addresses or memo ids, Horizon deposit watcher (an amountless SEP-6 withdrawal is quoted for what arrives), settler (receipt, bank payout through zkTLS, refunds) |
 | Stellar helpers | `packages/stellar` | Testnet network, Soroban invoke/read, contract ScVal encoders, SEP-10, `deploy/testnet.json` |
 | Chains | `packages/chains` | Circle CCTP V2 inbound to Stellar: Circle's addresses and domains, the EVM burn calls with the CctpForwarder hook, the V2 message decoder and checks, the attestation API client, and the `mint_and_forward` sender. No bridge of our own |
 | Bank rail | `packages/bank-rail` | `BankRail` interface and the Nomba sandbox adapter; final transfer status only from the provider |

@@ -7,7 +7,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "start": "tsx src/main.ts",
-    "smoke": "tsx smoke/e2e.ts"
+    "smoke": "tsx smoke/e2e.ts",
+    "smoke:sep": "tsx smoke/sep.ts"
   },
   "dependencies": {
     "@fastify/formbody": "8.0.2",

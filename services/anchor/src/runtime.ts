@@ -30,6 +30,8 @@ export interface Runtime {
   readonly quotes: QuoteService;
   readonly settler: Settler;
   readonly payroll: PayrollSettler;
+  /** SEP-6/24/31 transactions; quotes payments for SEP-6 withdrawals opened without an amount. */
+  readonly sepTransactions: SepTransactions;
   readonly referenceRate: () => Promise<ReferenceRate>;
   /** Publishes the naira's market price to Payline's feed, when RATE_FEED_* are set. */
   readonly ratePublisher: RatePublisher | null;
@@ -151,7 +153,7 @@ export async function createRuntime(config: AnchorConfig, log: (message: string)
     networkPassphrase: Networks.TESTNET,
   });
   const customers = new CustomerService({ db, rail, bankName: async (code) => (await quotes.bank(code)).name });
-  const sepTransactions = new SepTransactions({ db, quotes, customers });
+  const sepTransactions = new SepTransactions({ db, quotes, customers, log });
   const http = (logger = false) =>
     buildServer({
       db,
@@ -179,6 +181,7 @@ export async function createRuntime(config: AnchorConfig, log: (message: string)
     quotes,
     settler,
     payroll,
+    sepTransactions,
     referenceRate: rates,
     ratePublisher: config.rateFeed ? new RatePublisher({ ...config.rateFeed, log }) : null,
     bankProofs: config.bankProof

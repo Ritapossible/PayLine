@@ -159,7 +159,8 @@ export function registerSepRoutes(app: FastifyInstance, o: SepRouteOptions): voi
           authentication_required: true,
           min_amount: Number(limits.min),
           max_amount: Number(limits.max),
-          types: { bank_account: { fields: {} } },
+          // Optional here: they can be set with SEP-12 PUT /customer instead.
+          types: { bank_account: { fields: Object.fromEntries(Object.entries(SEP12_FIELDS).map(([k, v]) => [k, { ...v, optional: true }])) } },
         },
       },
       "withdraw-exchange": {
@@ -179,7 +180,24 @@ export function registerSepRoutes(app: FastifyInstance, o: SepRouteOptions): voi
   });
 
   /** The SEP-6 withdraw response: where and how much to pay, and by when. */
-  const withdrawResponse = (view: SepView) => {
+  const withdrawResponse = async (view: SepView) => {
+    if (view.tx.openMuxId !== null && view.tx.openDeadline !== null && !view.payout) {
+      // Opened without an amount: any amount within the limits; the quote is fixed when it arrives.
+      const limits = await usdcLimits(o);
+      const memo = view.tx.openMuxId.toString();
+      return {
+        id: view.tx.id,
+        account_id: o.anchorAccount,
+        memo_type: "id",
+        memo,
+        eta: 600,
+        min_amount: Number(limits.min),
+        max_amount: Number(limits.max),
+        extra_info: {
+          message: `Send between ${limits.min} and ${limits.max} USDC to ${o.anchorAccount} with memo id ${memo} before ${view.tx.openDeadline.toISOString()}. The naira rate and fee are fixed when the USDC arrives and shown on the transaction; a payment outside the limits, a second payment or a late one is returned. For a rate fixed in advance, use /sep6/withdraw-exchange with a SEP-38 quote.`,
+        },
+      };
+    }
     if (!view.payout || !view.quote) throw new Error("payout missing after withdraw");
     const memo = view.payout.muxId.toString();
     return {
@@ -216,11 +234,22 @@ export function registerSepRoutes(app: FastifyInstance, o: SepRouteOptions): voi
       if (type !== undefined && type !== "bank_account") throw bad("type must be bank_account");
       const named = field(q, "account");
       if (named !== undefined && named !== account) throw bad("account must be the SEP-10 authenticated account");
-      // Payline pays out against a firm quote and matches the payment exactly, so the amount is needed up front.
+      // SEP-6 lets the wallet send the customer's SEP-9 fields with the request (and the older dest /
+      // dest_extra for the account number and bank code). They go through the same SEP-12 store and bank
+      // check as PUT /customer, so a request carrying them is no shortcut past KYC.
+      const sep9 = {
+        first_name: field(q, "first_name"),
+        last_name: field(q, "last_name"),
+        email_address: field(q, "email_address"),
+        bank_number: field(q, "bank_number") ?? field(q, "dest_extra"),
+        bank_account_number: field(q, "bank_account_number") ?? field(q, "dest"),
+      };
+      const inline = Object.fromEntries(Object.entries(sep9).filter(([, v]) => v !== undefined)) as Record<string, string>;
+      if (Object.keys(inline).length > 0) await o.customers.put(account, { type: "sep6-withdraw", fields: inline });
+      // With an amount the quote is fixed now and the payment must match it; without one it is fixed on arrival.
       const amount = field(q, "amount");
-      if (amount === undefined) throw bad("amount is required: the USDC you will send, fee included");
       try {
-        return withdrawResponse(await o.transactions.withdraw(account, { amountUsdc: parseUsdc(amount) }));
+        return await withdrawResponse(await o.transactions.withdraw(account, amount === undefined ? {} : { amountUsdc: parseUsdc(amount) }));
       } catch (error) {
         return customerErrors(error);
       }
@@ -240,7 +269,7 @@ export function registerSepRoutes(app: FastifyInstance, o: SepRouteOptions): voi
       const amount = field(q, "amount");
       if (amount === undefined) throw bad("amount is required");
       try {
-        return withdrawResponse(await o.transactions.withdrawExchange(account, { quoteId, amountUsdc: parseUsdc(amount) }));
+        return await withdrawResponse(await o.transactions.withdrawExchange(account, { quoteId, amountUsdc: parseUsdc(amount) }));
       } catch (error) {
         return customerErrors(error);
       }

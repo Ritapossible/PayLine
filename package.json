@@ -21,6 +21,7 @@
     "smoke:treasury-account": "tsx scripts/smoke-treasury-account.ts",
     "smoke:bank": "tsx scripts/smoke-bank-rail.ts",
     "smoke:anchor": "pnpm -F @payline/anchor smoke",
+    "smoke:sep": "pnpm -F @payline/anchor smoke:sep",
     "anchor": "pnpm -F @payline/anchor start",
     "api": "pnpm -F @payline/api start",
     "smoke:api": "pnpm -F @payline/api smoke",

@@ -232,5 +232,44 @@
       "0x244897572368eadf65bfbc5aec98d8e5443a9072"
     ],
     "endpoint": "https://sandbox.nomba.com/v2/transfers/bank"
+  },
+  "sep": {
+    "checkedAt": "2026-12-21T15:05:57.773Z",
+    "wallet": "GDC77RRLQYNA5WG37V2EE34TXUS3VAMWKLXDQMQN4A43F5HNFNITY5AV",
+    "walletFundTx": "0c3d08291c269f90db6b00e0384b6452f25b4a768cf24229722ed0c30c0ab2bf",
+    "sep6WithdrawNoAmount": {
+      "transaction": "tx_01MACJ4T1RRZJD4PPMV38C5DNN",
+      "status": "pending_external",
+      "amountInUsdc": "1.5000000",
+      "amountOutNgn": "2063.46",
+      "feeUsdc": "0.0074627",
+      "depositTx": "6868fbede3cb9b304796b82b613e10596c50dd1811735c65e8aec94a0f298c90",
+      "receiptTx": "83df4420decc1873f2a2fc25535f0c143ab6dfa10f445db876c7dcb98a02c842",
+      "nombaId": "API-TRANSFER-613BB-9f04eb68-003b-4ad7-8b9b-baf7728d3401",
+      "bankProofTx": "ffb66b58f803dc55699a255c2ab155368010ccdc94de0774b85a94c4d7d93c2b"
+    },
+    "sep24Withdraw": {
+      "transaction": "tx_01MACJ5HESRMSXK5Z936KR0EN4",
+      "status": "pending_external",
+      "amountInUsdc": "0.8723180",
+      "amountOutNgn": "1200.00",
+      "feeUsdc": "0.0043399",
+      "depositTx": "0f7b977c35b2511cfada86efc2a208425cbd8ad15240a7e8e924e40768427e37",
+      "receiptTx": "72d733d7c30a19d42e4a527d6865c4ecc5f5adc099f383ba38935f348f8f37f2",
+      "nombaId": "API-TRANSFER-613BB-88a3bca0-6a5e-41bf-9603-d8560fedc422",
+      "bankProofTx": "6c36461dd392ddfab6309fcd696964c5a75af8f9fbc3c2e9e2058ce2a28a3b7d"
+    },
+    "sep31Receive": {
+      "transaction": "tx_01MACJ626D9M7FRP5PRRX1KW1A",
+      "status": "pending_external",
+      "amountInUsdc": "0.7996249",
+      "amountOutNgn": "1100.00",
+      "feeUsdc": "0.0039783",
+      "depositTx": "90375d697adce48a1eee1a098475feab77a1847767e4dba92cc209148e48be45",
+      "receiptTx": "a76bec96b884212c0b4885cf7daf740052c75047236adaebf62f27c15aea54e4",
+      "nombaId": "API-TRANSFER-613BB-b89b04b5-1200-481b-af0d-dd95a962d1ff",
+      "bankProofTx": "175b6063ff14816b4eee449211b92725109f5b0cceca0143a8114b59b184bb2c",
+      "quote": "sq_01MACJ61ZD6WECNPZKZW31GCWP"
+    }
   }
 }

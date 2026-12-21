@@ -39,6 +39,7 @@ while (!controller.signal.aborted) {
   try {
     await pollDeposits({ db: runtime.db, horizon: runtime.horizon, anchorAccount: config.anchor.publicKey(), usdcIssuer: config.usdcIssuer, log });
     await runtime.ratePublisher?.tick();
+    await runtime.sepTransactions.quoteOpenDeposits();
     await runtime.settler.tick();
     await runtime.payroll.tick();
     await runtime.bankProofs?.tick();
