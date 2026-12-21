@@ -10,6 +10,9 @@
  *   LIVE_DEMO_ACCOUNT_NUMBER   10-digit sandbox account the demo pays
  * Optional: LIVE_DEMO_MIN_NGN (default 1000), LIVE_DEMO_MAX_NGN (default 2000),
  * LIVE_DEMO_MAX_USDC (default 5, the most the payer signs for one payout),
+ * LIVE_DEMO_DAILY_CAP (default 50, live payouts a day per server instance),
+ * LIVE_DEMO_TOKEN_SECRET (32+ characters; signs the short-lived send token,
+ * otherwise a key derived from the payer secret is used),
  * LIVE_DEMO_DISABLED=1 to switch it off without removing the key.
  */
 
@@ -24,6 +27,7 @@ export interface LiveDemoConfig {
   readonly minNgn: number;
   readonly maxNgn: number;
   readonly maxUsdc: string;
+  readonly dailyCap: number;
 }
 
 export type LiveDemoOff = "disabled" | "no_api" | "no_payer" | "no_account" | "bad_config";
@@ -74,7 +78,11 @@ export function readLiveDemoSettings(env: Env = process.env): LiveDemoSettings {
   }
   const maxUsdc = env.LIVE_DEMO_MAX_USDC?.trim() || "5";
   if (!USDC.test(maxUsdc)) return { enabled: false, reason: "bad_config", detail: "LIVE_DEMO_MAX_USDC must be a USDC amount." };
-  return { enabled: true, config: { apiUrl: api, payerSecret, bankCode, accountNumber, minNgn, maxNgn, maxUsdc } };
+  const capRaw = env.LIVE_DEMO_DAILY_CAP?.trim() || "50";
+  if (!/^[0-9]{1,5}$/.test(capRaw) || Number(capRaw) < 1) return { enabled: false, reason: "bad_config", detail: "LIVE_DEMO_DAILY_CAP must be a whole number of payouts, 1 or more." };
+  const tokenSecret = env.LIVE_DEMO_TOKEN_SECRET?.trim() ?? "";
+  if (tokenSecret && tokenSecret.length < 32) return { enabled: false, reason: "bad_config", detail: "LIVE_DEMO_TOKEN_SECRET must be at least 32 characters." };
+  return { enabled: true, config: { apiUrl: api, payerSecret, bankCode, accountNumber, minNgn, maxNgn, maxUsdc, dailyCap: Number(capRaw) } };
 }
 
 /** "0554772814" as "******2814", the way the API shows account numbers. */

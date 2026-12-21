@@ -1,5 +1,6 @@
 import { liveJson, maskAccount, settings } from "@/lib/live-demo/http";
 import { payerDeps } from "@/lib/live-demo/wallet";
+import { issueToken, tokenKey } from "@/lib/live-demo/token";
 import { SETTLEMENT_LABEL } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -29,6 +30,7 @@ export async function GET(): Promise<Response> {
   }
   const { config } = current;
   const up = await apiUp(config.apiUrl);
+  const key = tokenKey(process.env);
   return liveJson({
     enabled: up,
     reason: up ? null : "api_down",
@@ -38,5 +40,7 @@ export async function GET(): Promise<Response> {
     limits: { min_amount_ngn: config.minNgn, max_amount_ngn: config.maxNgn, max_usdc: config.maxUsdc },
     bank: { bank_code: config.bankCode, account_masked: maskAccount(config.accountNumber) },
     payer: payerDeps(config).payerAddress,
+    // The send route asks for this; it lasts ten minutes.
+    token: up && key ? issueToken(key) : null,
   });
 }

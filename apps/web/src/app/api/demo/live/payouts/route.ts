@@ -1,6 +1,7 @@
-import { liveError, liveJson, sameOrigin, settings, visitorKey } from "@/lib/live-demo/http";
+import { fromThisSite, liveError, liveJson, settings, visitorKey } from "@/lib/live-demo/http";
 import { LiveDemoError, startLivePayout } from "@/lib/live-demo/payer";
-import { oneAtATime, perInstance, perVisitor } from "@/lib/live-demo/rate-limit";
+import { oneAtATime, perDay, perInstance, perVisitor } from "@/lib/live-demo/rate-limit";
+import { checkToken, tokenKey } from "@/lib/live-demo/token";
 import { payerDeps } from "@/lib/live-demo/wallet";
 
 export const runtime = "nodejs";
@@ -11,12 +12,19 @@ export const maxDuration = 60;
  * Starts one live payout: the demo wallet pays PayLine over x402 on Stellar
  * testnet and PayLine pays the sandbox bank account. The visitor picks only
  * the amount, inside the demo's limits; the bank account is fixed by the host.
+ * Only a page on this site can call it (Origin), with the short-lived token
+ * GET /api/demo/live issued, inside per-visitor, hourly and daily limits.
  */
 export async function POST(request: Request): Promise<Response> {
-  if (!sameOrigin(request)) return liveError("forbidden", "The live demo only answers this site.", 403);
+  if (!fromThisSite(request)) return liveError("forbidden", "The live demo only answers this site.", 403);
   const current = settings();
   if (!current.enabled) return liveError("live_demo_off", current.detail, 503);
   const { config } = current;
+  const key = tokenKey(process.env);
+  const token = key ? checkToken(key, request.headers.get("x-live-demo-token")) : "invalid";
+  if (token !== "ok") {
+    return liveError(token === "expired" ? "token_expired" : "forbidden", token === "expired" ? "This page has been open a while. Try again." : "Start the live demo from the /demo page.", 403);
+  }
 
   let body: unknown;
   try {
@@ -38,6 +46,12 @@ export async function POST(request: Request): Promise<Response> {
     perVisitor.refund(visitor);
     return liveError("rate_limited", "The live demo has had a lot of runs this hour. The sample walk-through still works.", 429, { "Retry-After": String(site.retryAfter) });
   }
+  const day = perDay.take("all", Date.now(), config.dailyCap);
+  if (!day.ok) {
+    perVisitor.refund(visitor);
+    perInstance.refund("all");
+    return liveError("rate_limited", "The live demo has used today's test USDC. The sample walk-through still works.", 429, { "Retry-After": String(day.retryAfter) });
+  }
 
   try {
     const started = await oneAtATime(() =>
@@ -56,6 +70,7 @@ export async function POST(request: Request): Promise<Response> {
       if (!e.mayHavePaid) {
         perVisitor.refund(visitor);
         perInstance.refund("all");
+        perDay.refund("all");
       }
       return liveError(e.code, e.message, e.status);
     }
