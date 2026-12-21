@@ -18,7 +18,7 @@ import { withTransaction, type Db } from "../db/index.js";
 import { BankRailError } from "@payline/bank-rail";
 import { MAX_PAYOUT_KOBO, MIN_PAYOUT_KOBO, PricingError } from "../pricing.js";
 import { QuoteError, type QuoteService } from "../quotes.js";
-import { getPayout, getPayoutByReference, getQuote, type PayoutRow, type PayoutStatus, type QuoteRow } from "../store.js";
+import { getPayout, getPayoutByReference, getQuote, toPayout, toQuote, type PayoutRow, type PayoutStatus, type QuoteRow } from "../store.js";
 import type { CustomerRow, CustomerService, CustomerType } from "./customers.js";
 
 export type SepProtocol = "sep6" | "sep24" | "sep31";
@@ -386,7 +386,38 @@ export class SepTransactions {
        order by created_at desc limit $5`,
       [account, protocol, options.noOlderThan ?? null, options.kinds ?? null, limit],
     );
-    return Promise.all(rows.map((r) => this.view(toTx(r as Row))));
+    const txs = rows.map((r) => toTx(r as Row));
+    // Three queries for the whole page, not two per transaction.
+    const payoutIds = txs.map((t) => t.payoutId).filter((id): id is string => id !== null);
+    const payouts = new Map<string, PayoutRow>();
+    const quotes = new Map<string, QuoteRow>();
+    if (payoutIds.length) {
+      const found = await this.#o.db.query("select * from payouts where id = any($1)", [payoutIds]);
+      for (const r of found.rows) payouts.set(String((r as Row)["id"]), toPayout(r as Row));
+      const quoteIds = [...payouts.values()].map((p) => p.quoteId);
+      const q = await this.#o.db.query("select * from quotes where id = any($1)", [quoteIds]);
+      for (const r of q.rows) quotes.set(String((r as Row)["id"]), toQuote(r as Row));
+    }
+    const openIds = txs.filter((t) => t.payoutId === null && t.openMuxId !== null).map((t) => t.id);
+    const deposits = new Map<string, OpenDeposit>();
+    if (openIds.length) {
+      const d = await this.#o.db.query<{ sep_transaction_id: string; amount_usdc: string; tx_hash: string; disposition: OpenDeposit["disposition"]; reason: string | null; refund_tx: string | null }>(
+        `select distinct on (sep_transaction_id) sep_transaction_id, amount_usdc, tx_hash, disposition, reason, refund_tx
+           from deposits where sep_transaction_id = any($1)
+          order by sep_transaction_id, (disposition in ('awaiting_quote', 'matched')) desc, received_at desc`,
+        [openIds],
+      );
+      for (const r of d.rows) {
+        deposits.set(r.sep_transaction_id, { amountUsdc: BigInt(r.amount_usdc), txHash: r.tx_hash, disposition: r.disposition, reason: r.reason, refundTx: r.refund_tx });
+      }
+    }
+    return txs.map((tx): SepView => {
+      if (tx.payoutId === null) {
+        return tx.openMuxId === null ? { tx, payout: null, quote: null } : { tx, payout: null, quote: null, deposit: deposits.get(tx.id) ?? null };
+      }
+      const payout = payouts.get(tx.payoutId) ?? null;
+      return { tx, payout, quote: payout ? (quotes.get(payout.quoteId) ?? null) : null };
+    });
   }
 
   async view(tx: SepTransactionRow): Promise<SepView> {

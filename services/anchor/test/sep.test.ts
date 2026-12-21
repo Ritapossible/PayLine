@@ -1,6 +1,6 @@
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Horizon, Keypair, Networks, NotFoundError, TransactionBuilder } from "@stellar/stellar-sdk";
 import type { FastifyInstance } from "fastify";
 import { BankRailError, type Bank, type BankRail, type ResolvedAccount, type TransferResult } from "@payline/bank-rail";
@@ -353,6 +353,35 @@ describe.skipIf(!url)("SEP-6, SEP-12, SEP-24 and SEP-31", () => {
       expect(funded.json()).toMatchObject({ transaction: { status: "pending_anchor" } });
       const withdrawals = await app.inject({ method: "GET", url: "/sep6/transactions?asset_code=USDC&kind=withdrawal", headers: auth(token) });
       expect(withdrawals.json<{ transactions: { id: string }[] }>().transactions.map((x) => x.id)).toEqual([body.id]);
+    });
+
+    it("lists transactions in a few queries, each exactly as it reads alone", async () => {
+      const token = await login(wallet);
+      await customer(token, "sep6-withdraw", receiverFields);
+      const fixed = (await app.inject({ method: "GET", url: "/sep6/withdraw?asset_code=USDC&amount=40", headers: auth(token) })).json<{ id: string }>();
+      const open = (await app.inject({ method: "GET", url: "/sep6/withdraw?asset_code=USDC", headers: auth(token) })).json<{ id: string; memo: string }>();
+      const empty = (await app.inject({ method: "GET", url: "/sep6/withdraw?asset_code=USDC", headers: auth(token) })).json<{ id: string }>();
+      await applyPayment(db, "c", {
+        operationId: "op-list",
+        pagingToken: "1",
+        txHash: "06".repeat(32),
+        from: wallet.publicKey(),
+        muxId: null,
+        memoId: BigInt(open.memo),
+        amountUsdc: parseUnits("40", 7),
+        receivedAt: new Date(),
+      });
+      const spy = vi.spyOn(db, "query");
+      const views = await transactions.list(wallet.publicKey(), "sep6");
+      const queries = spy.mock.calls.length;
+      spy.mockRestore();
+      expect(queries).toBeLessThanOrEqual(4);
+      expect(views.map((v) => v.tx.id).sort()).toEqual([fixed.id, open.id, empty.id].sort());
+      const listed = (await app.inject({ method: "GET", url: "/sep6/transactions?asset_code=USDC", headers: auth(token) })).json<{ transactions: { id: string }[] }>().transactions;
+      for (const t of listed) {
+        const alone = (await app.inject({ method: "GET", url: `/sep6/transaction?id=${t.id}`, headers: auth(token) })).json<{ transaction: unknown }>().transaction;
+        expect(t).toEqual(alone);
+      }
     });
 
     it("withdraw accepts the customer's SEP-9 fields in the request and checks them like PUT /customer", async () => {
