@@ -2142,12 +2142,15 @@ components:
 webhooks:
   payoutEvent:
     post:
-      summary: A payout event, signed with the endpoint secret
+      summary: A payout or payroll run event, signed with the endpoint secret
       description: |
         Headers: `Payline-Signature: t=<unix>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">`,
         `Payline-Event-Id`, `Payline-Event-Type`. Reject signatures older than 5
         minutes. Any 2xx within 10 seconds acknowledges; anything else is
         retried with backoff for 24 hours. Events for one payout arrive in order.
+        `payout.*` events carry `data.payout`; `payroll_run.settled`, sent once
+        when every leg of a run that landed has reached a final status, carries
+        `data.payroll_run`.
       security: []
       requestBody:
         required: true
@@ -2163,10 +2166,15 @@ webhooks:
                 sequence: { type: integer }
                 network: { $ref: "#/components/schemas/Network" }
                 data:
-                  type: object
-                  required: [payout]
-                  properties:
-                    payout: { $ref: "#/components/schemas/Payout" }
+                  oneOf:
+                    - type: object
+                      required: [payout]
+                      properties:
+                        payout: { $ref: "#/components/schemas/Payout" }
+                    - type: object
+                      required: [payroll_run]
+                      properties:
+                        payroll_run: { $ref: "#/components/schemas/PayrollRun" }
       responses:
         "200":
           description: Any 2xx acknowledges.

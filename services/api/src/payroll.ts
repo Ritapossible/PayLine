@@ -16,7 +16,9 @@ import { AnchorError, type AnchorClient, type AnchorLegStatus, type AnchorPayrol
 import { ChainUnavailable, type ChainReceipt, type ReceiptReader } from "./chain-receipts.js";
 import { big, withTransaction, type Db, type Queryable } from "./db.js";
 import { ApiError } from "./errors.js";
+import { recordEvent } from "./events.js";
 import { fromAnchor } from "./payouts.js";
+import { runBody } from "./routes-payroll.js";
 import {
   ContractRefused,
   preparedAuth,
@@ -87,6 +89,10 @@ export interface PayeeView {
 }
 
 export type LegStatus = (typeof LEG_STATUSES)[number];
+/** Leg statuses nothing more happens to. */
+const FINAL_LEG = new Set<LegStatus>(["failed", "expired", "paid", "refunded", "needs_support"]);
+/** How often the worker looks again at a run whose legs are still moving. */
+const CLOSE_CHECK_MS = 15_000;
 export type RunStatus = (typeof RUN_STATUSES)[number];
 
 export interface RunLeg {
@@ -1216,6 +1222,40 @@ export class PayrollService {
         if (error instanceof AnchorError && error.transient) return;
         this.#log(`payroll chunk ${id}: anchor registration failed: ${error instanceof Error ? error.message : String(error)}`);
       }
+    }
+    await this.#closeRuns();
+  }
+
+  /**
+   * Runs whose every leg has reached a final status are closed once, and those
+   * that paid anyone announce payroll_run.settled (outbox: the event and the
+   * close in one transaction). Only runs with no transaction still open and
+   * every landed chunk handed to the anchor are read.
+   */
+  async #closeRuns(): Promise<void> {
+    const now = this.#now();
+    const { rows } = await this.#db.query<{ id: string; organization_id: string }>(
+      `select r.id, r.organization_id from payroll_runs r
+       where r.closed_at is null and r.next_close_check_at <= $1
+         and not exists (select 1 from prepared_txs t where t.payroll_run_id = r.id and t.status in ('prepared', 'submitting', 'pending'))
+         and not exists (select 1 from prepared_txs t where t.payroll_run_id = r.id and t.status = 'succeeded' and not t.anchor_registered)
+       order by r.next_close_check_at limit 20`,
+      [now],
+    );
+    for (const { id, organization_id: organizationId } of rows) {
+      const run = await this.#run(organizationId, id);
+      if (!run.legs.every((l) => FINAL_LEG.has(l.status))) {
+        await this.#db.query("update payroll_runs set next_close_check_at = $2 where id = $1", [id, new Date(now.getTime() + CLOSE_CHECK_MS)]);
+        continue;
+      }
+      const landed = run.transactions.some((t) => t.status === "succeeded");
+      await withTransaction(this.#db, async (client) => {
+        const closed = await client.query("update payroll_runs set closed_at = now() where id = $1 and closed_at is null returning id", [id]);
+        if (closed.rowCount && landed) {
+          await recordEvent(client, { organizationId, type: "payroll_run.settled", payoutId: null, data: { payroll_run: runBody(run, this.#passphrase) } });
+        }
+      });
+      if (landed) this.#log(`payroll ${id}: every leg is final (${run.status}); payroll_run.settled recorded`);
     }
   }
 }

@@ -212,6 +212,11 @@ describe.skipIf(!url)("payroll: payees, bank accounts, runs", () => {
     let after = (await call<RunBody>("GET", `/v1/payroll-runs/${run.id}`, employer)).body;
     expect(after.status).toBe("settling");
     expect(after.legs.map((l) => l.status)).toEqual(["settling", "paid"]);
+    // Not every leg is final yet: no payroll_run.settled.
+    const settledEvents = async () =>
+      (await h.db.query<{ data: { payroll_run: RunBody } }>("select data from events where type = 'payroll_run.settled'")).rows.map((r) => r.data.payroll_run);
+    await h.payroll.syncDue();
+    expect(await settledEvents()).toEqual([]);
 
     // Sent to the bank: the transfer id shows before the bank confirms.
     h.anchor.moveLeg(BigInt(run.run_id), ada.id, { status: "paying_bank", bank_transfer_id: "API-TRANSFER-1" });
@@ -224,6 +229,14 @@ describe.skipIf(!url)("payroll: payees, bank accounts, runs", () => {
     expect(after.status).toBe("completed");
     expect(after.legs[0]).toMatchObject({ status: "paid", bank_transfer_id: "API-TRANSFER-1", bank_reference: "NMB-1" });
     expect((await call<{ data: RunBody[] }>("GET", "/v1/payroll-runs", employer)).body.data.map((r) => r.id)).toEqual([run.id]);
+
+    // Every leg final: the worker announces the run once, with the run as it ended.
+    await h.db.query("update payroll_runs set next_close_check_at = now() - interval '1 second'");
+    await h.payroll.syncDue();
+    await h.payroll.syncDue();
+    const announced = await settledEvents();
+    expect(announced).toHaveLength(1);
+    expect(announced[0]).toMatchObject({ id: run.id, status: "completed", legs: [{ status: "paid", bank_reference: "NMB-1" }, { status: "paid" }] });
   });
 
   it("refuses a run the contract would refuse, before anything is signed", async () => {
@@ -264,6 +277,16 @@ describe.skipIf(!url)("payroll: payees, bank accounts, runs", () => {
     expect(after.legs[0]?.status).toBe("failed");
     expect(h.registry.balances.get(h.registry.treasury.publicKey())).toBe(1_000n * USDC);
     expect(h.anchor.legs).toEqual([]);
+  });
+
+  it("closes a run nobody signed without announcing it as settled", async () => {
+    const ada = await onboard(owner, ownerToken, 6000);
+    const run = (await call<RunBody>("POST", "/v1/payroll-runs", employer, { lines: [{ payee_id: ada.id, gross_usdc: "100" }] })).body;
+    h.clock.offsetMs += 60 * 60_000;
+    await h.payroll.syncDue();
+    const row = await h.db.query<{ closed_at: Date | null }>("select closed_at from payroll_runs where id = $1", [run.id]);
+    expect(row.rows[0]?.closed_at).not.toBeNull();
+    expect((await h.db.query("select 1 from events where type = 'payroll_run.settled'")).rowCount).toBe(0);
   });
 
   it("expires a run nobody signed in time", async () => {

@@ -5,6 +5,7 @@ import { big, type Db, type Queryable, withTransaction } from "./db.js";
 import { AnchorError, type AnchorClient, type AnchorPayout, type AnchorPayoutStatus, type AnchorPrice } from "./anchor.js";
 import { payoutBody } from "./bodies.js";
 import { ApiError } from "./errors.js";
+import { recordEvent } from "./events.js";
 
 export type PayoutStatus = AnchorPayoutStatus;
 export const PAYOUT_STATUSES: readonly PayoutStatus[] = ["awaiting_funds", "funded", "settled", "paying_bank", "paid", "expired", "refunding", "refunded", "needs_support"];
@@ -464,9 +465,9 @@ export class PayoutService {
         );
         if (released.rows[0]) after = toPayout(released.rows[0] as Row);
       }
-      if (before.receiptTx === null && after.receiptTx !== null) await recordEvent(client, after, "payout.settled", this.#contractId);
+      if (before.receiptTx === null && after.receiptTx !== null) await recordPayoutEvent(client, after, "payout.settled", this.#contractId);
       const type = EVENT_FOR[after.status];
-      if (after.status !== before.status && type) await recordEvent(client, after, type, this.#contractId);
+      if (after.status !== before.status && type) await recordPayoutEvent(client, after, type, this.#contractId);
       return after;
     });
   }
@@ -543,16 +544,6 @@ function sameRequest(existing: Payout, input: { quoteId: string; refundTo?: stri
  * Writes an event with a snapshot of the payout as it is now, and one pending
  * webhook delivery per endpoint that wants it, in the caller's transaction.
  */
-async function recordEvent(q: Queryable, payout: Payout, type: string, contractId: string): Promise<void> {
-  const id = newId("evt");
-  const { rows } = await q.query<{ seq: string }>(
-    "insert into events (id, organization_id, type, payout_id, data) values ($1, $2, $3, $4, $5) returning seq",
-    [id, payout.organizationId, type, payout.id, JSON.stringify({ payout: payoutBody(payout, contractId) })],
-  );
-  await q.query(
-    `insert into webhook_deliveries (endpoint_id, event_id, event_seq, payout_id)
-     select w.id, $1, $2, $3 from webhook_endpoints w
-     where w.organization_id = $4 and w.disabled_at is null and $5 = any (w.events)`,
-    [id, rows[0]?.seq, payout.id, payout.organizationId, type],
-  );
+async function recordPayoutEvent(q: Queryable, payout: Payout, type: string, contractId: string): Promise<void> {
+  await recordEvent(q, { organizationId: payout.organizationId, type, payoutId: payout.id, data: { payout: payoutBody(payout, contractId) } });
 }

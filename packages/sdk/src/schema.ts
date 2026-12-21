@@ -924,11 +924,14 @@ export interface webhooks {
         get?: never;
         put?: never;
         /**
-         * A payout event, signed with the endpoint secret
+         * A payout or payroll run event, signed with the endpoint secret
          * @description Headers: `Payline-Signature: t=<unix>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">`,
          *     `Payline-Event-Id`, `Payline-Event-Type`. Reject signatures older than 5
          *     minutes. Any 2xx within 10 seconds acknowledges; anything else is
          *     retried with backoff for 24 hours. Events for one payout arrive in order.
+         *     `payout.*` events carry `data.payout`; `payroll_run.settled`, sent once
+         *     when every leg of a run that landed has reached a final status, carries
+         *     `data.payroll_run`.
          */
         post: {
             parameters: {
@@ -948,6 +951,8 @@ export interface webhooks {
                         network: components["schemas"]["Network"];
                         data: {
                             payout: components["schemas"]["Payout"];
+                        } | {
+                            payroll_run: components["schemas"]["PayrollRun"];
                         };
                     };
                 };
