@@ -56,6 +56,11 @@ receipts share a date.
 `receipt_tag = Poseidon(leaf, secret)` is the same for every proof about one
 receipt. A checker can use it to see that two proofs are about the same receipt
 (or to refuse a second claim on one receipt); it does not reveal which receipt.
+It does not depend on `context`, on purpose: two checkers who compare notes can
+see that proofs shown to each of them are about the same receipt. A payee who
+wants proofs to different checkers to be unlinkable can't get that from this
+circuit; that would need a tag that includes `context`, which is a new circuit,
+a new trusted setup and a new deployment.
 
 `context` is chosen by the checker, for example a hash of their request or their
 name. A proof made for `context = 0` can be shown to anyone; a proof made for a
@@ -81,9 +86,12 @@ checker's context is useful only to them.
 - **Range checks.** Every bounded value is range-checked to 64 bits in the
   circuit before comparing, so field wrap-around cannot fake a comparison.
 - **Who can prove a payout.** Single payouts: the secret is derived from
-  `PROOF_SECRET` on Payline's servers (HMAC per payout), so Payline proves on the
-  organization's request through the API and hands the proof to the payee.
-  This is custodial. Payroll legs: the payee owner commits with their own random
+  `PROOF_SECRET` on Payline's servers (HMAC per payout), and `commit_receipt` for
+  a payout is signed by the settler key, which picks the holder. Payouts have no
+  payee account on chain to ask, so this can't be the recipient's own choice.
+  Payline proves on the organization's request through the API and hands the
+  proof to the payee. This is custodial: whoever holds the settler key and
+  `PROOF_SECRET` can make or withhold these proofs. Payroll legs: the payee owner commits with their own random
   secret and proves themselves, so Payline never knows it. Losing that secret
   only means that receipt can no longer be proved.
 
@@ -99,14 +107,46 @@ Groth16 needs a trusted setup; it is not transparent.
   `snarkjs powersoftau verify` on the whole file did not finish in ten minutes on
   the build machine, so phase 1 was not re-verified here; we rely on the pinned
   hash and on `snarkjs zkey verify`, which checks the phase-2 key against it.
-- **Phase 2** (this circuit): `snarkjs groth16 setup` plus one contribution with
-  64 random bytes, then `snarkjs zkey verify` ("ZKey Ok!"). The committed key,
-  `packages/zk/artifacts/payline_receipt.zkey`, has SHA-256
-  `88eb899c2628d5d1add5cc4d8ce6f2b39e6a5a8ae8e1b51f7e704ba178c9ec3f`.
-  If every contributor to phase 2 colluded or kept their randomness, they could
-  forge proofs for this circuit. For the hackathon there is one contribution,
-  made by whoever ran `pnpm -F @payline/zk trusted-setup`; for anything real,
-  collect several independent contributions and publish the transcript.
+- **Phase 2** (this circuit): `snarkjs groth16 setup` plus contributions, then
+  `snarkjs zkey verify` ("ZKey Ok!"). If every contributor to phase 2 colluded
+  or kept their randomness, they could forge proofs for this circuit.
+- **The committed testnet key comes from a single contribution.** The key in
+  the repo and in the deployed registry,
+  `packages/zk/artifacts/payline_receipt.zkey` (SHA-256
+  `88eb899c2628d5d1add5cc4d8ce6f2b39e6a5a8ae8e1b51f7e704ba178c9ec3f`), was made
+  with one contribution by whoever ran the setup, and that older script passed
+  the entropy on the command line. Anyone who saw that entropy could forge any
+  private-receipt proof. It is fine for a testnet demo and **must be replaced by
+  a multi-party ceremony (below) before any real use.** It is not regenerated
+  here, because a new key needs a new verifier deployment.
+
+### A multi-party ceremony
+
+`packages/zk/scripts/setup.ts` now takes each contribution's randomness from
+the OS's random source inside the process and gives it to snarkjs on stdin, so
+it never appears on a command line, in shell history or in a log. The steps:
+
+1. **Coordinator:** `pnpm -F @payline/zk trusted-setup init` compiles the
+   circuit, checks the Powers of Tau hash and writes
+   `packages/zk/build/ceremony/payline_receipt_0000.zkey`. Publish its SHA-256.
+2. **Each contributor, in turn, on their own machine:**
+   `pnpm -F @payline/zk trusted-setup contribute <previous.zkey> <next.zkey> "<name>"`,
+   then publish the printed contribution hash and the output's SHA-256, and pass
+   the output on. There is no secret to keep or destroy: the randomness never
+   left the process. Use independent people and machines; one honest
+   contributor is enough.
+3. **Coordinator:** announce in advance a public beacon nobody can predict (for
+   example a drand round or a block hash at a stated future height), then
+   `pnpm -F @payline/zk trusted-setup beacon <last.zkey> <final.zkey> <beacon hex> 10`.
+4. **Coordinator:** `pnpm -F @payline/zk trusted-setup finalize <final.zkey>`
+   verifies the whole chain against the circuit and phase 1, installs the key,
+   writes `artifacts/setup-transcript.txt` (every contribution's hash, from
+   `snarkjs zkey verify`) and `contracts/payline_registry/src/zk_vk.rs`. Then run
+   `pnpm -F @payline/zk fixture`, rebuild and redeploy the registry.
+
+Anyone can re-run `snarkjs zkey verify` on the published final key to check the
+transcript. `pnpm -F @payline/zk trusted-setup` with no command still does a
+single-contribution setup, for testnet only.
 - The verification key is compiled into the contract (`src/zk_vk.rs`), so a new
   key means a new deployment, and `artifacts/` must stay the matching set: the
   zk package's tests check that `verification_key.json` and `zk_vk.rs` hold the
@@ -188,7 +228,8 @@ Run this with your own keys; nothing here touches mainnet.
    (`packages/zk/artifacts`, `src/zk_vk.rs`). To make your own key instead, run
    `pnpm -F @payline/zk trusted-setup` (compiles the circuit, checks the Powers of
    Tau file's hash, makes the phase-2 key with one contribution, and writes
-   `zk_vk.rs`), then `pnpm -F @payline/zk fixture`.
+   `zk_vk.rs`), then `pnpm -F @payline/zk fixture`. For anything beyond testnet,
+   use the multi-party ceremony under "Trusted setup".
 2. Rebuild and test the contract: `cd contracts && cargo test && stellar contract build`.
    The proof tests (valid proof accepted, tampered proof and inputs rejected)
    run against the committed key.

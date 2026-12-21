@@ -2,13 +2,13 @@ import { Asset, Horizon, Networks, rpc, scValToNative } from "@stellar/stellar-s
 import { NOMBA_TRANSFER_ENDPOINT, NombaRail, ProvingRail, type BankRail } from "@payline/bank-rail";
 import { fetchCbnUsdRate, type ReferenceRate } from "@payline/shared";
 import { HORIZON_URL, RPC_URL } from "@payline/stellar";
-import { Chain } from "./chain.js";
+import { Chain, horizonHistory } from "./chain.js";
 import type { AnchorConfig } from "./config.js";
 import { createDb, type Db } from "./db/index.js";
 import { QuoteService } from "./quotes.js";
 import { Settler } from "./settler.js";
 import { PayrollSettler } from "./payroll.js";
-import { buildServer } from "./http/server.js";
+import { buildServer, type ServerOptions } from "./http/server.js";
 import { Sep10 } from "@payline/stellar";
 import { claimChallenge } from "./http/challenges.js";
 import { CustomerService } from "./sep/customers.js";
@@ -18,6 +18,10 @@ import { OracleCheck } from "./oracle-check.js";
 import { RatePublisher } from "./rate-publisher.js";
 import { BankProofSubmitter } from "./bank-proofs.js";
 import { reclaimProver } from "./reclaim-prover.js";
+import { requireCurrentRegistry } from "./registry-check.js";
+import { RateLimiter } from "./http/limits.js";
+
+const NETWORK_TIMEOUT_MS = 30_000;
 
 export interface Runtime {
   readonly db: Db;
@@ -38,7 +42,7 @@ export interface Runtime {
   /** Puts zkTLS bank proofs on chain, when RECLAIM_ORG_SECRET and BANK_PROOF_CONTRACT_ID are set. */
   readonly bankProofs: BankProofSubmitter | null;
   /** Builds the HTTP server (SEP-10, SEP-38, payouts). Not listening until the caller says so. */
-  readonly http: (logger?: boolean) => FastifyInstance;
+  readonly http: (logger?: boolean, health?: ServerOptions["health"]) => FastifyInstance;
 }
 
 interface RegistryConfig {
@@ -62,10 +66,15 @@ interface RegistryConfig {
  */
 export async function createRuntime(config: AnchorConfig, log: (message: string) => void): Promise<Runtime> {
   const db = createDb(config.databaseUrl);
-  const server = new rpc.Server(RPC_URL);
-  const chain = new Chain({ db, server, networkPassphrase: Networks.TESTNET });
+  // No outside call may hang a worker stage: RPC and Horizon requests give up after 30 s (transient, retried).
+  const server = new rpc.Server(RPC_URL, { timeout: NETWORK_TIMEOUT_MS });
+  const horizon = new Horizon.Server(HORIZON_URL);
+  horizon.httpClient.defaults.timeout = NETWORK_TIMEOUT_MS;
+  // Horizon's full history proves a transaction RPC forgot never landed, before a replacement is built.
+  const chain = new Chain({ db, server, networkPassphrase: Networks.TESTNET, history: horizonHistory(horizon, HORIZON_URL) });
   const usdc = new Asset("USDC", config.usdcIssuer);
 
+  await requireCurrentRegistry((method) => chain.read(config.settler.publicKey(), config.contractId, method, []));
   const raw = await chain.read(config.settler.publicKey(), config.contractId, "config", []);
   if (!raw) throw new Error("payline_registry returned no config");
   const registry = scValToNative(raw) as RegistryConfig;
@@ -84,15 +93,11 @@ export async function createRuntime(config: AnchorConfig, log: (message: string)
   // With a Reclaim org token, transfers go through the zkTLS attestor and come back with a signed proof.
   const rail: BankRail = config.bankProof ? new ProvingRail(nomba, reclaimProver({ orgToken: config.bankProof.reclaimOrgToken }), log) : nomba;
   if (config.bankProof) await checkBankProofContract(chain, config, log);
-  // Sandbox only: applies only while the rail cannot check status (no Nomba account). See sandbox.ts.
+  // Sandbox only: config refuses it with a Nomba account, whose rail reports real status. See sandbox.ts.
   const assumeMs = config.sandboxAssumePaidAfterSeconds * 1000;
   const sandboxAssume = assumeMs > 0 && !rail.canQueryStatus ? { sandboxAssumePaidAfterMs: assumeMs } : {};
   if (assumeMs > 0) {
-    log(
-      rail.canQueryStatus
-        ? "SANDBOX_ASSUME_PAID_AFTER_SECONDS is ignored: the bank rail reports real transfer status"
-        : `SANDBOX ONLY: transfers the bank accepted are treated as paid after ${config.sandboxAssumePaidAfterSeconds}s (bank reference sandbox-assumed-...)`,
-    );
+    log(`SANDBOX ONLY: transfers the bank accepted are treated as paid after ${config.sandboxAssumePaidAfterSeconds}s (bank reference sandbox-assumed-...)`);
   }
   const rates = cachedRate(() => fetchCbnUsdRate(), 10 * 60_000);
   // The contract checks every naira rate against the oracles; the anchor checks first so nobody pays into a refused quote.
@@ -141,7 +146,6 @@ export async function createRuntime(config: AnchorConfig, log: (message: string)
     log,
     ...sandboxAssume,
   });
-  const horizon = new Horizon.Server(HORIZON_URL);
   const sep10 = new Sep10({
     claim: claimChallenge(db),
     horizon,
@@ -154,7 +158,7 @@ export async function createRuntime(config: AnchorConfig, log: (message: string)
   });
   const customers = new CustomerService({ db, rail, bankName: async (code) => (await quotes.bank(code)).name });
   const sepTransactions = new SepTransactions({ db, quotes, customers, log });
-  const http = (logger = false) =>
+  const http = (logger = false, health?: ServerOptions["health"]) =>
     buildServer({
       db,
       quotes,
@@ -168,7 +172,11 @@ export async function createRuntime(config: AnchorConfig, log: (message: string)
       spreadBps: config.spreadBps,
       feeBps: registry.fee_bps,
       logger,
+      apiClients: config.apiClients,
+      limiter: new RateLimiter({ limits: { bank_api_client: config.apiClientPerMinute } }),
+      trustProxy: config.trustProxy,
       sep: { customers, transactions: sepTransactions },
+      ...(health === undefined ? {} : { health }),
     });
   return {
     db,
@@ -202,18 +210,36 @@ async function checkBankProofContract(chain: Chain, config: AnchorConfig, log: (
   log(`bank transfers are proved with zkTLS (payline_bank_proof ${config.bankProof.contractId})`);
 }
 
-/** Caches the CBN rate; concurrent callers share one fetch, and a failed fetch is not cached. */
-export function cachedRate(fetchRate: () => Promise<ReferenceRate>, ttlMs: number): () => Promise<ReferenceRate> {
-  let cached: { at: number; value: Promise<ReferenceRate> } | undefined;
+/**
+ * Caches the CBN rate. Concurrent callers share one fetch, and a failed fetch
+ * is not cached. Once the rate is older than `ttlMs` it is refreshed in the
+ * background while callers keep the last good one, for up to `staleMs`: a slow
+ * or down CBN feed (it publishes once a day) does not hold up every quote.
+ * Past that, callers wait for a fresh rate, or get the fetch's error.
+ */
+export function cachedRate(
+  fetchRate: () => Promise<ReferenceRate>,
+  ttlMs: number,
+  staleMs = 6 * 60 * 60_000,
+  now: () => number = Date.now,
+): () => Promise<ReferenceRate> {
+  let good: { at: number; value: ReferenceRate } | undefined;
+  let inflight: Promise<ReferenceRate> | undefined;
   return () => {
-    const now = Date.now();
-    if (!cached || now - cached.at > ttlMs) {
-      const value = fetchRate();
-      cached = { at: now, value };
-      value.catch(() => {
-        if (cached?.value === value) cached = undefined;
+    const t = now();
+    if (good && t - good.at <= ttlMs) return Promise.resolve(good.value);
+    if (!inflight) {
+      const started = fetchRate().then((value) => {
+        good = { at: now(), value };
+        return value;
       });
+      inflight = started;
+      started.then(
+        () => (inflight = inflight === started ? undefined : inflight),
+        () => (inflight = inflight === started ? undefined : inflight),
+      );
     }
-    return cached.value;
+    if (good && t - good.at <= staleMs) return Promise.resolve(good.value);
+    return inflight;
   };
 }

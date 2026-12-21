@@ -24,15 +24,15 @@ export class FixedWindowLimiter {
     private readonly maxKeys = 10_000,
   ) {}
 
-  /** Counts one call for `key` and says whether it is allowed. */
-  take(key: string, now = Date.now()): LimitResult {
+  /** Counts one call for `key` and says whether it is allowed; `limit` overrides the rule's limit. */
+  take(key: string, now = Date.now(), limit = this.rule.limit): LimitResult {
     const entry = this.hits.get(key);
     if (!entry || now - entry.start >= this.rule.windowMs) {
       if (this.hits.size >= this.maxKeys) this.sweep(now);
       this.hits.set(key, { start: now, count: 1 });
       return { ok: true, retryAfter: 0 };
     }
-    if (entry.count >= this.rule.limit) {
+    if (entry.count >= limit) {
       return { ok: false, retryAfter: Math.ceil((entry.start + this.rule.windowMs - now) / 1000) };
     }
     entry.count += 1;
@@ -62,6 +62,8 @@ export class FixedWindowLimiter {
 export const perVisitor = new FixedWindowLimiter({ limit: 3, windowMs: 10 * 60_000 });
 /** Thirty live payouts an hour for the whole instance. */
 export const perInstance = new FixedWindowLimiter({ limit: 30, windowMs: 60 * 60_000 });
+/** A daily cap for the whole instance (LIVE_DEMO_DAILY_CAP); see DEPLOY.md for a cap shared across instances. */
+export const perDay = new FixedWindowLimiter({ limit: 50, windowMs: 24 * 60 * 60_000 });
 
 /** One payout at a time from the demo wallet, so two visitors never race for the same USDC. */
 let chain: Promise<unknown> = Promise.resolve();

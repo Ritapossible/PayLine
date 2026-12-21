@@ -8,6 +8,22 @@ export type Stored =
   | { mode: "live"; via: "stellar"; token: string; account: string; expiresAt: number }
   | { mode: "live"; via: "privy"; account: string | null };
 
+/** Where the dashboard session lives in sessionStorage. */
+export const SESSION_KEY = "payline.session";
+
+/**
+ * Opens sample mode without the session provider, for pages outside the
+ * dashboard (such as /demo) that link straight into it. The dashboard reads
+ * it on load.
+ */
+export function startSampleSession(): void {
+  try {
+    window.sessionStorage.setItem(SESSION_KEY, JSON.stringify({ mode: "sample" } satisfies Stored));
+  } catch {
+    // Storage blocked: the dashboard sends the person to sign-in, which offers sample mode too.
+  }
+}
+
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }

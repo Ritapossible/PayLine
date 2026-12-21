@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
-import { Code2, FileText, LayoutGrid, Link2, LogOut, Menu, Send, Sparkles, Users, Wallet, WalletCards, X } from "lucide-react";
+import { Code2, FileText, KeyRound, LayoutGrid, Link2, LogOut, Menu, Send, Sparkles, Users, Wallet, WalletCards, X } from "lucide-react";
 import { Logo } from "../logo";
 import { cx, Mono } from "../ui";
 import { useData, useSession } from "@/lib/session";
@@ -20,6 +20,7 @@ const NAV = [
   { href: "/app/payees", label: "Payees", icon: Users },
   { href: "/app/payslips", label: "Payslips", icon: FileText },
   { href: "/app/me", label: "My pay", icon: Wallet },
+  { href: "/app/wallet", label: "Wallet", icon: KeyRound },
   { href: "/app/developers", label: "Developers", icon: Code2 },
 ];
 
@@ -140,14 +141,14 @@ function AccountCard() {
 }
 
 export function AppShell({ children }: { children: ReactNode }) {
-  const { ready, session } = useSession();
+  const { ready, session, ended } = useSession();
   const router = useRouter();
   const path = usePathname();
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
-    if (ready && !session) router.replace("/sign-in");
-  }, [ready, session, router]);
+    if (ready && !session) router.replace(ended ? "/sign-in?expired=1" : "/sign-in");
+  }, [ready, session, ended, router]);
 
   useEffect(() => setOpen(false), [path]);
 
@@ -186,11 +187,18 @@ export function AppShell({ children }: { children: ReactNode }) {
                   <Sparkles className="size-3.5" aria-hidden /> Sample data<span className="hidden lg:inline"> · nothing here is on-chain</span>
                 </span>
               )}
-              <span className="hidden items-center gap-1.5 whitespace-nowrap rounded-full border border-line bg-card px-3 py-1 text-muted md:inline-flex">
-                <span className="size-1.5 rounded-full bg-teal" aria-hidden /> {SETTLEMENT_LABEL}
-              </span>
+              {!sample && (
+                <span className="hidden items-center gap-1.5 whitespace-nowrap rounded-full border border-line bg-card px-3 py-1 text-muted md:inline-flex">
+                  <span className="size-1.5 rounded-full bg-teal" aria-hidden /> {SETTLEMENT_LABEL}
+                </span>
+              )}
             </div>
           </div>
+          {!sample && (
+            <p className="flex items-center gap-1.5 border-t border-line/80 px-5 py-1.5 text-[0.7rem] text-muted sm:px-8 md:hidden">
+              <span className="size-1.5 shrink-0 rounded-full bg-teal" aria-hidden /> {SETTLEMENT_LABEL}
+            </p>
+          )}
         </header>
         <main className="mx-auto max-w-6xl px-5 py-8 sm:px-8 sm:py-10">{children}</main>
       </div>

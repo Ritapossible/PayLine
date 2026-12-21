@@ -113,6 +113,27 @@ describe("ProvingRail", () => {
     expect(prove.mock.calls[0]?.[0]?.secret.paramValues).toEqual({ accountNumber: "0554772814", accountName: "Noah Sophia", bankCode: "058" });
   });
 
+  it("sends the rail's credentials as secret headers, so the transfer lands where its status is read", async () => {
+    const inner = Object.assign(plainRail(), { authHeaders: vi.fn(async () => ({ Authorization: "Bearer jwt-1", accountId: "acct-1" })) });
+    const prove = vi.fn<TransferProver>(async () => REAL);
+    await new ProvingRail(inner, prove).sendTransfer(request());
+    const sent = prove.mock.calls[0]?.[0];
+    expect(sent?.secret.headers).toEqual({ Authorization: "Bearer jwt-1", accountId: "acct-1" });
+    // Nothing secret in the public part of the request, which ends up in the claim.
+    expect(JSON.stringify({ url: sent?.url, body: sent?.body, headers: sent?.headers, context: sent?.context })).not.toMatch(/jwt-1|acct-1/);
+
+    // Without credentials there are no secret headers at all.
+    const bare = vi.fn<TransferProver>(async () => REAL);
+    await new ProvingRail(plainRail(), bare).sendTransfer(request());
+    expect(bare.mock.calls[0]?.[0]?.secret.headers).toBeUndefined();
+
+    // No token, no transfer: nothing was sent, so it can be tried again.
+    const failing = Object.assign(plainRail(), { authHeaders: vi.fn(async () => Promise.reject(new TypeError("fetch failed"))) });
+    const never = vi.fn<TransferProver>();
+    await expect(new ProvingRail(failing, never).sendTransfer(request())).rejects.toMatchObject({ code: "provider_unavailable" });
+    expect(never).not.toHaveBeenCalled();
+  });
+
   it("leaves transfers without a receipt to the plain rail", async () => {
     const inner = plainRail();
     const prove = vi.fn();

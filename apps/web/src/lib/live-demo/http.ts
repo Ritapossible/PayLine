@@ -17,21 +17,37 @@ export function liveError(code: string, message: string, status: number, extra: 
 
 export const PAYOUT_ID = /^po_[0-9A-HJKMNP-TV-Z]{26}$/;
 
-/** The visitor's address as the host reports it; "unknown" if it reports none. */
+/**
+ * The visitor's address for rate limits. Vercel sets x-real-ip to the
+ * client's address and overwrites anything the client sent; elsewhere the
+ * right-most x-forwarded-for entry is the one the nearest trusted proxy added.
+ * The first x-forwarded-for entry is whatever the client chose, so it is
+ * never used.
+ */
 export function visitorKey(request: Request): string {
-  const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  return forwarded || request.headers.get("x-real-ip")?.trim() || "unknown";
+  const real = request.headers.get("x-real-ip")?.trim();
+  if (real) return real;
+  const hops = request.headers.get("x-forwarded-for")?.split(",").map((h) => h.trim()).filter(Boolean) ?? [];
+  return hops.at(-1) ?? "unknown";
 }
 
-/** True when a browser request comes from this site (or from no page at all, as from curl). */
-export function sameOrigin(request: Request): boolean {
+/**
+ * True only for a browser request from a page on this site: an Origin header
+ * naming this host. A request with no Origin (curl, a script) is refused; a
+ * browser always sends Origin on a POST.
+ */
+export function fromThisSite(request: Request): boolean {
+  if (request.headers.get("sec-fetch-site") === "cross-site") return false;
   const origin = request.headers.get("origin");
-  if (!origin) return request.headers.get("sec-fetch-site") !== "cross-site";
+  if (!origin) return false;
+  let host: string;
   try {
-    return new URL(origin).host === new URL(request.url).host;
+    host = new URL(origin).host;
   } catch {
     return false;
   }
+  const hosts = [new URL(request.url).host, request.headers.get("x-forwarded-host")?.split(",")[0]?.trim()].filter(Boolean);
+  return hosts.includes(host);
 }
 
 export function settings(): LiveDemoSettings {

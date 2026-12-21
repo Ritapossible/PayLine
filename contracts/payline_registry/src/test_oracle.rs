@@ -129,12 +129,22 @@ fn add_human(s: &Setup, naira_bps: u32, bank_no: u8) -> u32 {
     id
 }
 
+/// The payee's current USDC wallet, as a preview would show it, or a fresh
+/// address for a payee with no destination.
+fn wallet_of(s: &Setup, payee_id: u32) -> Address {
+    match s.client.try_destination(&payee_id) {
+        Ok(Ok(d)) => d.usdc_wallet,
+        _ => Address::generate(&s.env),
+    }
+}
+
 fn leg(s: &Setup, payee_id: u32, gross: i128, bps: u32, bank_no: u8, ngn_out: i128) -> PayrollLeg {
     PayrollLeg {
         payee_id,
         gross_usdc: gross,
         expected_naira_bps: bps,
         expected_bank_ref: BytesN::from_array(&s.env, &[bank_no; 32]),
+        expected_usdc_wallet: wallet_of(s, payee_id),
         ngn_out,
         quote_id: String::from_str(&s.env, if ngn_out > 0 { "qt_1" } else { "" }),
     }
@@ -151,7 +161,7 @@ fn payout(s: &Setup, id: u64, reference_rate: i128, rate: i128) -> PayoutRecord 
         reference_date: 20_261_215,
         fee_usdc: USDC / 2,
         quote_id: String::from_str(&s.env, "qt_9"),
-        deposit_tx: BytesN::from_array(&s.env, &[1; 32]),
+        deposit_tx: crate::test::deposit_tx(&s.env, id),
     }
 }
 
@@ -405,4 +415,50 @@ fn reserves_follow_every_open_naira_leg() {
         (0, 0, 0)
     );
     assert!(done.covered);
+}
+
+#[test]
+fn a_price_dated_more_than_five_minutes_ahead_is_refused() {
+    let s = setup();
+    s.env.ledger().set_timestamp(NOW + 1_000);
+    s.feeds
+        .ngn
+        .set_price(&ngn_asset(&s.env), &usd_per_naira(CBN), &(NOW + 1_000));
+    // The ledger is then behind the price: by 300 seconds is clock skew.
+    s.env.ledger().set_timestamp(NOW + 700);
+    assert!(s.client.try_oracle_rate().is_ok());
+    s.env.ledger().set_timestamp(NOW + 699);
+    assert_eq!(s.client.try_oracle_rate(), Err(Ok(Error::OracleFromFuture)));
+}
+
+#[test]
+fn a_guard_wider_than_twenty_percent_is_refused() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let sac = env.register_stellar_asset_contract_v2(Address::generate(&env));
+    let deploy = |drift: u32, gap: u32| {
+        let mut guard = feeds(&env, CBN).guard;
+        guard.max_reference_drift_bps = drift;
+        guard.max_executed_gap_bps = gap;
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            env.register(
+                PaylineRegistry,
+                (
+                    Address::generate(&env),
+                    Address::generate(&env),
+                    sac.address(),
+                    Address::generate(&env),
+                    Address::generate(&env),
+                    Address::generate(&env),
+                    50u32,
+                    guard,
+                ),
+            )
+        }))
+        .is_ok()
+    };
+    assert!(deploy(2_000, 2_000));
+    assert!(!deploy(2_001, 300));
+    assert!(!deploy(300, 2_001));
+    assert!(!deploy(10_000, 10_000));
 }

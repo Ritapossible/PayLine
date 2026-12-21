@@ -52,7 +52,7 @@ describe.skipIf(!url)("x402 payouts for agents", () => {
     return res.json<Required402>();
   }
 
-  it("answers 402 with x402 requirements to the anchor's plain address and the bank's account name", async () => {
+  it("answers 402 with x402 requirements to the anchor's plain address and the account name masked", async () => {
     const res = await call(body());
     expect(res.statusCode).toBe(402);
     expect(res.headers["cache-control"]).toBe("private, no-store");
@@ -72,8 +72,11 @@ describe.skipIf(!url)("x402 payouts for agents", () => {
       extra: { areFeesSponsored: true },
     });
     expect(b.payout.funding.deposit_address).toMatch(/^M/);
-    expect(b.quote).toMatchObject({ amount_ngn: "20000.00", total_usdc: "36.3324439", bank: { account_name: "ADA OKAFOR" } });
-    expect(b.resource.description).toContain("ADA OKAFOR");
+    // An unpaid 402 is no free name lookup: the name is masked (the public name check is limited per IP).
+    expect(b.quote).toMatchObject({ amount_ngn: "20000.00", total_usdc: "36.3324439", bank: { account_name: "A** O*****" } });
+    expect(b.resource.description).toContain("A** O*****");
+    expect(JSON.stringify(b)).not.toContain("OKAFOR");
+    expect(String(res.headers["payment-required"])).not.toContain("OKAFOR");
     expect(b.resource.description).toContain("Live Stellar Testnet settlement · sandbox bank payout");
   });
 
@@ -170,6 +173,8 @@ describe.skipIf(!url)("x402 payouts for agents", () => {
     const lost = await call(body(), payment);
     expect(lost.statusCode).toBe(502);
     expect(lost.json()).toMatchObject({ code: "upstream_error" });
+    // The facilitator's own error text is logged, not passed on.
+    expect(lost.body).not.toContain("timed out");
     h.facilitator.settleResult = "success";
     const retry = await call(body(), payment);
     expect(retry.statusCode).toBe(202);
@@ -240,6 +245,29 @@ describe.skipIf(!url)("x402 payouts for agents", () => {
       const over = await call(body({ amount_ngn: "100", reference: "c" }));
       expect(over.statusCode).toBe(422);
       expect(over.json()).toMatchObject({ code: "over_daily_limit", message: "this bank account has reached the agent limit of ₦100000.00 per 24 hours on testnet" });
+    });
+
+    it("counts the verified paying wallet, not refund_to, so naming someone else's wallet uses up nothing of theirs", async () => {
+      // An attacker pays from its own wallet up to its cap, naming the victim's wallet as refund_to.
+      const victim = Keypair.random().publicKey();
+      const attacker = Keypair.random().publicKey();
+      agent = victim;
+      expect((await pay({ amount_ngn: "50000", reference: "x1" }, attacker)).statusCode).toBe(200);
+      expect((await pay({ amount_ngn: "50000", reference: "x2", account_number: "0123456780" }, attacker)).statusCode).toBe(200);
+      // The victim, paying from its own wallet with its own refund_to, still has its whole allowance.
+      expect((await pay({ amount_ngn: "50000", reference: "v1", account_number: "0123456781" }, victim)).statusCode).toBe(200);
+    });
+
+    it("leaves an unpaid 402 alone until its deadline, and follows it once a payment arms it", async () => {
+      const r = await required(body({ reference: "slow-1" }));
+      const row = async () =>
+        (await h.db.query<{ next_sync_at: Date; funds_deadline: Date }>("select next_sync_at, funds_deadline from payouts where id = $1", [r.payout.id])).rows[0];
+      const unpaid = await row();
+      expect(unpaid?.next_sync_at.getTime()).toBeGreaterThan(unpaid?.funds_deadline.getTime() ?? Infinity);
+      expect(await h.payouts.syncDue()).toBe(0);
+      expect((await call(body({ reference: "slow-1" }), sign(r.accepts[0] as PaymentRequirements, Keypair.random().publicKey()))).statusCode).toBe(200);
+      expect((await row())?.next_sync_at.getTime()).toBeLessThanOrEqual(Date.now());
+      expect(await h.payouts.syncDue()).toBe(1);
     });
 
     it("holds the cap when payments race", async () => {

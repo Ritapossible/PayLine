@@ -144,7 +144,7 @@ class RefusingChain {
     this.#method = method;
     return Promise.resolve({} as Transaction);
   }
-  preparePayment(_signer: Keypair, destination: string, _asset: Asset, amount: bigint): Promise<Transaction> {
+  preparePayTo(_signer: Keypair, destination: string, _asset: Asset, amount: bigint): Promise<Transaction> {
     this.#method = `payment ${amount} -> ${destination}`;
     return Promise.resolve({} as Transaction);
   }

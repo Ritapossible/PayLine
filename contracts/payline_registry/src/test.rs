@@ -2,6 +2,7 @@ extern crate std;
 
 use super::*;
 use soroban_sdk::{
+    contract, contractimpl, contracttype,
     testutils::{Address as _, MockAuth, MockAuthInvoke},
     token::{Client as TokenClient, StellarAssetClient},
     vec, Env, IntoVal,
@@ -79,12 +80,22 @@ fn add_human(s: &Setup, naira_bps: u32, bank_no: u8) -> (u32, Address, Address) 
     (id, owner, wallet)
 }
 
+/// The payee's current USDC wallet, as a preview would show it, or a fresh
+/// address for a payee with no destination.
+fn wallet_of(s: &Setup, payee_id: u32) -> Address {
+    match s.client.try_destination(&payee_id) {
+        Ok(Ok(d)) => d.usdc_wallet,
+        _ => Address::generate(&s.env),
+    }
+}
+
 fn leg(s: &Setup, payee_id: u32, gross: i128, bps: u32, bank_no: u8, ngn_out: i128) -> PayrollLeg {
     PayrollLeg {
         payee_id,
         gross_usdc: gross,
         expected_naira_bps: bps,
         expected_bank_ref: bank(&s.env, bank_no),
+        expected_usdc_wallet: wallet_of(s, payee_id),
         ngn_out,
         quote_id: String::from_str(&s.env, if ngn_out > 0 { "qt_1" } else { "" }),
     }
@@ -463,6 +474,13 @@ fn payroll_needs_the_treasury_signature() {
     assert!(result.is_err());
 }
 
+/// A distinct, non-zero deposit transaction hash per payout.
+pub(crate) fn deposit_tx(env: &Env, payout_id: u64) -> BytesN<32> {
+    let mut tx = [0xab; 32];
+    tx[..8].copy_from_slice(&payout_id.to_be_bytes());
+    BytesN::from_array(env, &tx)
+}
+
 fn payout(s: &Setup, id: u64) -> PayoutRecord {
     PayoutRecord {
         payout_id: id,
@@ -473,7 +491,7 @@ fn payout(s: &Setup, id: u64) -> PayoutRecord {
         reference_date: 20_261_215,
         fee_usdc: 1_582_011,
         quote_id: String::from_str(&s.env, "qt_9"),
-        deposit_tx: BytesN::from_array(&s.env, &[7; 32]),
+        deposit_tx: deposit_tx(&s.env, id),
     }
 }
 
@@ -548,4 +566,281 @@ fn only_the_settler_records_payouts() {
         }])
         .try_record_payout(&record);
     assert!(result.is_err());
+}
+
+#[test]
+fn a_usdc_wallet_changed_after_preview_stops_the_run() {
+    // The bank and split are unchanged; only the USDC wallet moved.
+    let s = setup();
+    let (ada, _, wallet) = add_human(&s, 5000, 1);
+    let previewed = leg(&s, ada, 100 * USDC, 5000, 1, 7_901_250);
+    let moved = Address::generate(&s.env);
+    s.client
+        .set_destination(&ada, &destination(&s.env, 5000, &moved, 1));
+    let legs = vec![&s.env, previewed];
+    assert_eq!(
+        s.client.try_run_payroll(&1, &0, &legs, &CBN, &20_261_215),
+        Err(Ok(Error::DestinationChanged))
+    );
+    assert_eq!(s.token.balance(&wallet), 0);
+    assert_eq!(s.token.balance(&moved), 0);
+
+    // An all-naira leg checks the wallet too: any change to the destination stops it.
+    let (tunde, _, _) = add_human(&s, 10_000, 2);
+    let mut stale = leg(&s, tunde, 100 * USDC, 10_000, 2, 15_802_500);
+    stale.expected_usdc_wallet = Address::generate(&s.env);
+    assert_eq!(
+        s.client
+            .try_run_payroll(&2, &0, &vec![&s.env, stale], &CBN, &20_261_215),
+        Err(Ok(Error::DestinationChanged))
+    );
+
+    let legs = vec![&s.env, leg(&s, ada, 100 * USDC, 5000, 1, 7_901_250)];
+    s.client.run_payroll(&1, &0, &legs, &CBN, &20_261_215);
+    assert_eq!(s.token.balance(&moved), 50 * USDC);
+}
+
+#[test]
+fn a_removed_payee_comes_back_only_when_its_owner_accepts_again() {
+    let s = setup();
+    let (ada, owner, wallet) = add_human(&s, 7000, 1);
+    s.client.remove_payee(&ada);
+    assert_eq!(
+        s.client
+            .try_accept_invite(&ada, &destination(&s.env, 0, &wallet, 1)),
+        Err(Ok(Error::AlreadyAccepted))
+    );
+
+    // Only the admin re-invites, and only a removed payee.
+    let (bola, _, _) = add_human(&s, 0, 2);
+    assert_eq!(
+        s.client.try_reinvite_payee(&bola),
+        Err(Ok(Error::PayeeNotRemoved))
+    );
+    let intruder = Address::generate(&s.env);
+    let refused = s
+        .client
+        .mock_auths(&[MockAuth {
+            address: &intruder,
+            invoke: &MockAuthInvoke {
+                contract: &s.client.address,
+                fn_name: "reinvite_payee",
+                args: (ada,).into_val(&s.env),
+                sub_invokes: &[],
+            },
+        }])
+        .try_reinvite_payee(&ada);
+    assert!(refused.is_err());
+
+    s.client.reinvite_payee(&ada);
+    let payee = s.client.payee(&ada);
+    assert!(!payee.accepted && !payee.active);
+    // Still not payable, and nobody but the owner can set where pay goes.
+    let legs = vec![&s.env, leg(&s, ada, 100 * USDC, 7000, 1, 11_061_750)];
+    assert_eq!(
+        s.client.try_run_payroll(&1, &0, &legs, &CBN, &20_261_215),
+        Err(Ok(Error::PayeeInactive))
+    );
+    let grab = destination(&s.env, 0, &s.admin, 9);
+    let refused = s
+        .client
+        .mock_auths(&[MockAuth {
+            address: &s.admin,
+            invoke: &MockAuthInvoke {
+                contract: &s.client.address,
+                fn_name: "accept_invite",
+                args: (ada, grab.clone()).into_val(&s.env),
+                sub_invokes: &[],
+            },
+        }])
+        .try_accept_invite(&ada, &grab);
+    assert!(refused.is_err());
+
+    let chosen = destination(&s.env, 2000, &wallet, 4);
+    s.client
+        .mock_auths(&[MockAuth {
+            address: &owner,
+            invoke: &MockAuthInvoke {
+                contract: &s.client.address,
+                fn_name: "accept_invite",
+                args: (ada, chosen.clone()).into_val(&s.env),
+                sub_invokes: &[],
+            },
+        }])
+        .accept_invite(&ada, &chosen);
+    assert!(s.client.payee(&ada).active);
+    assert_eq!(s.client.destination(&ada), chosen);
+}
+
+#[test]
+fn a_withdrawn_invite_can_no_longer_be_accepted() {
+    let s = setup();
+    let owner = Address::generate(&s.env);
+    let id = s.client.invite_payee(&owner, &PayeeKind::Human, &None);
+    s.client.remove_payee(&id);
+    let wallet = Address::generate(&s.env);
+    assert_eq!(
+        s.client
+            .try_accept_invite(&id, &destination(&s.env, 0, &wallet, 1)),
+        Err(Ok(Error::AlreadyAccepted))
+    );
+    assert!(!s.client.payee(&id).active);
+    assert_eq!(
+        s.client.try_destination(&id),
+        Err(Ok(Error::PayeeNotAccepted))
+    );
+    s.client.reinvite_payee(&id);
+    s.client
+        .accept_invite(&id, &destination(&s.env, 0, &wallet, 1));
+    assert!(s.client.payee(&id).active);
+}
+
+#[test]
+fn reference_dates_must_be_plausible() {
+    let s = setup();
+    let (chika, _, _) = add_human(&s, 0, 3);
+    let legs = vec![&s.env, leg(&s, chika, 100 * USDC, 0, 3, 0)];
+    for bad in [
+        0u32, 19_991_231, 21_010_101, 20_261_301, 20_260_010, 20_261_200, 20_261_232,
+    ] {
+        assert_eq!(
+            s.client.try_run_payroll(&1, &0, &legs, &CBN, &bad),
+            Err(Ok(Error::InvalidDate)),
+            "{bad}"
+        );
+        let mut record = payout(&s, 1);
+        record.reference_date = bad;
+        assert_eq!(
+            s.client.try_record_payout(&record),
+            Err(Ok(Error::InvalidDate))
+        );
+    }
+    s.client.run_payroll(&1, &0, &legs, &CBN, &20_261_231);
+}
+
+#[test]
+fn a_payout_keeps_its_deposit_and_needs_one() {
+    let s = setup();
+    let record = payout(&s, 7);
+    s.client.record_payout(&record);
+    assert_eq!(s.client.payout_deposit(&7), Some(record.deposit_tx.clone()));
+    assert_eq!(s.client.payout_deposit(&8), None);
+
+    let mut missing = payout(&s, 8);
+    missing.deposit_tx = BytesN::from_array(&s.env, &[0; 32]);
+    assert_eq!(
+        s.client.try_record_payout(&missing),
+        Err(Ok(Error::MissingDeposit))
+    );
+    assert_eq!(s.client.reserves().open_receipts, 1);
+
+    // One transaction can pay several deposit addresses, so it may back more than one payout.
+    let mut batch = payout(&s, 9);
+    batch.deposit_tx = record.deposit_tx.clone();
+    s.client.record_payout(&batch);
+    assert_eq!(s.client.payout_deposit(&9), Some(record.deposit_tx.clone()));
+}
+
+// ------------------------------------------------- requiring bank proofs
+
+#[contracttype]
+enum ProofKey {
+    Registry,
+    Final(ReceiptSource),
+}
+
+/// Stands in for `payline_bank_proof` (its own tests run the real pair).
+#[contract]
+struct MockProofs;
+
+#[contractimpl]
+impl MockProofs {
+    pub fn __constructor(env: Env, registry: Address) {
+        env.storage().instance().set(&ProofKey::Registry, &registry);
+    }
+    pub fn config(env: Env) -> crate::bank_proof::BankProofConfig {
+        crate::bank_proof::BankProofConfig {
+            registry: env.storage().instance().get(&ProofKey::Registry).unwrap(),
+            attestors: Vec::new(&env),
+            endpoint: String::from_str(&env, "https://bank.test"),
+        }
+    }
+    pub fn set_final(env: Env, source: ReceiptSource, transfer_id: String) {
+        env.storage()
+            .instance()
+            .set(&ProofKey::Final(source), &transfer_id);
+    }
+    pub fn final_transfer_id(env: Env, source: ReceiptSource) -> Option<String> {
+        env.storage().instance().get(&ProofKey::Final(source))
+    }
+}
+
+#[test]
+fn bank_proofs_are_off_by_default_and_set_once_by_the_admin() {
+    let s = setup();
+    assert_eq!(s.client.bank_proof(), None);
+    let proofs = s.env.register(MockProofs, (s.client.address.clone(),));
+    let elsewhere = s.env.register(MockProofs, (Address::generate(&s.env),));
+    assert_eq!(
+        s.client.try_set_bank_proof(&elsewhere),
+        Err(Ok(Error::BankProofWrongRegistry))
+    );
+
+    let refused = s
+        .client
+        .mock_auths(&[MockAuth {
+            address: &s.treasury,
+            invoke: &MockAuthInvoke {
+                contract: &s.client.address,
+                fn_name: "set_bank_proof",
+                args: (proofs.clone(),).into_val(&s.env),
+                sub_invokes: &[],
+            },
+        }])
+        .try_set_bank_proof(&proofs);
+    assert!(refused.is_err(), "only the admin sets it");
+
+    s.client.set_bank_proof(&proofs);
+    assert_eq!(s.client.bank_proof(), Some(proofs.clone()));
+    let other = s.env.register(MockProofs, (s.client.address.clone(),));
+    assert_eq!(
+        s.client.try_set_bank_proof(&other),
+        Err(Ok(Error::BankProofAlreadySet))
+    );
+}
+
+#[test]
+fn with_bank_proofs_required_a_receipt_is_paid_only_with_a_final_proof() {
+    let s = setup();
+    let proofs = s.env.register(MockProofs, (s.client.address.clone(),));
+    s.client.set_bank_proof(&proofs);
+    let mock = MockProofsClient::new(&s.env, &proofs);
+
+    s.client.record_payout(&payout(&s, 3));
+    let source = ReceiptSource::Payout(3);
+    let transfer = String::from_str(&s.env, "API-TRANSFER-1");
+    assert_eq!(
+        s.client.try_mark_bank_paid(&source, &transfer),
+        Err(Ok(Error::BankProofMissing))
+    );
+    // A final proof of another transfer doesn't count either.
+    mock.set_final(&source, &String::from_str(&s.env, "API-TRANSFER-2"));
+    assert_eq!(
+        s.client.try_mark_bank_paid(&source, &transfer),
+        Err(Ok(Error::BankProofMissing))
+    );
+    assert_eq!(s.client.reserves().open_receipts, 1);
+
+    mock.set_final(&source, &transfer);
+    s.client.mark_bank_paid(&source, &transfer);
+    assert_eq!(s.client.receipt(&source).status, ReceiptStatus::Paid);
+    assert_eq!(s.client.reserves().open_receipts, 0);
+
+    // A refund needs no bank proof: the attestor never signs a refusal.
+    s.client.record_payout(&payout(&s, 4));
+    s.client.mark_refunded(
+        &ReceiptSource::Payout(4),
+        &BytesN::from_array(&s.env, &[2; 32]),
+    );
+    assert_eq!(s.client.reserves().open_receipts, 0);
 }

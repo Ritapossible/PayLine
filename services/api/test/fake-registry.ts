@@ -47,6 +47,7 @@ interface LegArg {
   gross_usdc: bigint;
   expected_naira_bps: number;
   expected_bank_ref: Uint8Array;
+  expected_usdc_wallet: string;
   ngn_out: bigint;
   quote_id: string;
 }
@@ -106,7 +107,20 @@ export class FakeRegistry implements Registry, WalletChain {
     return Promise.resolve({ admin: t, treasury: t, token: USDC_SAC, anchor: this.anchorAccount, settler: this.anchorAccount, feeTo: this.feeTo, feeBps: 50 });
   }
 
+  /** An older payline_registry, deployed before bank_proof and expected_usdc_wallet. */
+  old = false;
+
+  bankProof(): Promise<string | null> {
+    if (this.failing) return Promise.reject(new ChainUnavailable("rpc down"));
+    if (this.old) return Promise.reject(new ContractRefused("HostError: Error(WasmVm, MissingValue) trying to invoke non-existent contract function bank_proof", null));
+    return Promise.resolve(null);
+  }
+
+  /** Contract reads of payees, to show how many the API makes. */
+  payeeReads = 0;
+
   payee(id: number): Promise<ChainPayee | null> {
+    this.payeeReads++;
     if (this.failing) return Promise.reject(new ChainUnavailable("rpc down"));
     return Promise.resolve(this.payees.get(id) ?? null);
   }
@@ -372,7 +386,7 @@ export class FakeRegistry implements Registry, WalletChain {
           if (!payee.active) this.#refuse(RegistryError.PayeeInactive);
           const d = this.destinations.get(leg.payee_id);
           if (!d) return this.#refuse(RegistryError.PayeeNotAccepted);
-          if (d.nairaBps !== leg.expected_naira_bps || d.bankRef !== hex(leg.expected_bank_ref)) this.#refuse(RegistryError.DestinationChanged);
+          if (d.nairaBps !== leg.expected_naira_bps || d.bankRef !== hex(leg.expected_bank_ref) || d.usdcWallet !== String(leg.expected_usdc_wallet)) this.#refuse(RegistryError.DestinationChanged);
           if (this.receipts.has(`${runId}:${leg.payee_id}`) || writes.some((w) => w.payeeId === leg.payee_id)) this.#refuse(RegistryError.DuplicatePayee);
           const { nairaLegUsdc, usdcLeg } = splitGross(leg.gross_usdc, d.nairaBps);
           if (nairaLegUsdc > 0n && (leg.ngn_out <= 0n || leg.quote_id === "")) this.#refuse(RegistryError.MissingQuote);

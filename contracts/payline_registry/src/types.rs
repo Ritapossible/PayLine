@@ -18,7 +18,8 @@ pub struct Config {
     pub fee_to: Address,
     /// Payline's fee in basis points of the gross amount, charged on top.
     pub fee_bps: u32,
-    /// Every naira rate is checked against two price oracles before a receipt is written.
+    /// Every naira rate is checked against the oracle cross rate (naira per USDC,
+    /// from two SEP-40 feeds) before a receipt is written.
     pub rate_guard: RateGuard,
 }
 
@@ -68,6 +69,12 @@ pub struct OracleRate {
 
 /// What the anchor owes on naira legs not yet confirmed by the bank, against
 /// the USDC it holds. Anyone can read it; every number comes from the chain.
+///
+/// This is a lower-bound sanity check, not segregated reserves: `held_usdc` is
+/// the anchor account's whole USDC balance, which can include money that is
+/// not for these receipts, and a receipt stops being owed when the settler
+/// marks it paid or refunded (with a bank proof, when the registry requires
+/// one: `set_bank_proof`).
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Reserves {
@@ -80,7 +87,9 @@ pub struct Reserves {
     pub owed_kobo: i128,
     /// Number of those receipts.
     pub open_receipts: u32,
-    /// `held_usdc >= owed_usdc`: the anchor could return every open naira leg in USDC.
+    /// `held_usdc >= owed_usdc`: the anchor's whole USDC balance is at least
+    /// what it received for open naira legs. It does not show that this USDC
+    /// is set aside for them.
     pub covered: bool,
 }
 
@@ -100,7 +109,9 @@ pub struct Destination {
     pub naira_bps: u32,
     /// Receives the USDC share.
     pub usdc_wallet: Address,
-    /// SHA-256 of the bank code and account number. The account number is never on-chain.
+    /// HMAC-SHA-256 of the bank code and account number under Payline's
+    /// `BANK_REF_SECRET`. The account number is never on chain, and without the
+    /// secret the hash can't be matched to an account.
     pub bank_ref: BytesN<32>,
 }
 
@@ -119,8 +130,9 @@ pub struct Payee {
 }
 
 /// One payee's line in a payroll call, built by the engine from a preview.
-/// `expected_*` must match the payee's current destination, so a change made
-/// after the preview makes the call fail instead of paying on stale terms.
+/// `expected_*` must match the payee's current destination (split, bank and
+/// USDC wallet), so a change made after the preview makes the call fail
+/// instead of paying on stale terms.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PayrollLeg {
@@ -128,6 +140,9 @@ pub struct PayrollLeg {
     pub gross_usdc: i128,
     pub expected_naira_bps: u32,
     pub expected_bank_ref: BytesN<32>,
+    /// The USDC wallet the preview showed. Checked even when the leg is all
+    /// naira, so any change to the destination after the preview stops the run.
+    pub expected_usdc_wallet: Address,
     /// Naira (kobo) the anchor committed to deliver for this leg's naira share.
     pub ngn_out: i128,
     /// The anchor's SEP-38 quote id for this leg (empty when there is no naira share).
@@ -237,6 +252,21 @@ pub enum Error {
     ReferenceOffOracle = 26,
     /// A quote's executed rate is further from the oracle rate than `max_executed_gap_bps`.
     RateOffOracle = 27,
+    /// An oracle's price is dated more than a few minutes after the ledger.
+    OracleFromFuture = 28,
+    /// The deposit transaction hash is all zeros: every payout receipt names the transaction that funded it.
+    MissingDeposit = 29,
+    /// The registry requires a final bank proof before `mark_bank_paid`, and
+    /// there is none for this receipt with this bank reference.
+    BankProofMissing = 30,
+    /// The bank-proof contract is already set; it can't change.
+    BankProofAlreadySet = 31,
+    /// That bank-proof contract checks receipts of another registry.
+    BankProofWrongRegistry = 32,
+    /// Only a removed payee (accepted, then removed) can be invited back.
+    PayeeNotRemoved = 33,
+    /// `reference_date` is not a plausible YYYYMMDD date.
+    InvalidDate = 34,
 }
 
 /// A Groth16 proof over BN254, in the host's encoding: G1 is be(x) || be(y);

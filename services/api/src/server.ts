@@ -4,7 +4,8 @@ import { getMe, linkIdentity, renameOrganization, type Me } from "./accounts.js"
 import type { Authenticator } from "./auth.js";
 import type { Db } from "./db.js";
 import { ApiError } from "./errors.js";
-import { createKey, listKeys, revokeKey, type ApiKey } from "./keys.js";
+import { NGN_DECIMALS, USDC_DECIMALS, formatUnits, parseNgn, parseUsdc } from "@payline/shared";
+import { createKey, listKeys, revokeKey, updateKeyLimits, type ApiKey, type KeyLimits } from "./keys.js";
 import { registerFundingRoutes } from "./routes-funding.js";
 import type { FundingService } from "./funding.js";
 import { registerPasskeyRoutes } from "./routes-passkey.js";
@@ -15,9 +16,10 @@ import { registerPayoutRoutes, type PayoutRoutesOptions } from "./routes-payouts
 import { registerPublicRoutes } from "./routes-public.js";
 import { registerReservesRoutes, type ReservesReader } from "./routes-reserves.js";
 import { registerX402Routes } from "./routes-x402.js";
-import { RateLimiter } from "./rate-limit.js";
+import { PgRateStore, RateLimiter } from "./rate-limit.js";
 import { registerWebhookRoutes } from "./routes-webhooks.js";
 import type { WebhookService } from "./webhooks.js";
+import type { WorkerStatus } from "./worker.js";
 import type { X402Service } from "./x402.js";
 
 export interface ServerOptions {
@@ -32,7 +34,7 @@ export interface ServerOptions {
   /** Browser origins allowed to call the API (the dashboard). */
   readonly corsOrigins: readonly string[];
   /** Banks, quotes and payouts; left out in tests that only cover accounts. */
-  readonly payouts?: Omit<PayoutRoutesOptions, "auth" | "limiter">;
+  readonly payouts?: Omit<PayoutRoutesOptions, "db" | "auth" | "limiter">;
   /** The x402 endpoint for agents; needs `payouts`. */
   readonly x402?: X402Service;
   /** Payees, bank accounts and payroll runs; their routes are left out when absent. */
@@ -45,10 +47,14 @@ export interface ServerOptions {
   readonly passkeyWallets?: PasskeyWalletService;
   /** Proof of reserves and the oracle rate, read from the contract; the route is left out when absent. */
   readonly reserves?: { readonly reader: ReservesReader; readonly contractId: string };
-  /** Counts keyless requests per caller; one per process unless a test passes its own. */
+  /** Counts requests per caller and group; by default in Postgres, shared by every copy of the API. */
   readonly limiter?: RateLimiter;
+  /** Unpaid x402 payout requests per minute across every caller (API_KEYLESS_QUOTES_PER_MINUTE). */
+  readonly keylessQuotesPerMinute?: number;
   /** Trust X-Forwarded-For from a proxy in front (a hop count behind Railway and the like), so limits count real callers. */
   readonly trustProxy?: boolean | number | readonly string[];
+  /** The background worker's state, reported by /health. */
+  readonly worker?: WorkerStatus;
   readonly logger?: boolean;
 }
 
@@ -61,7 +67,21 @@ const keyBody = (k: ApiKey) => ({
   created_at: k.createdAt.toISOString(),
   last_used_at: k.lastUsedAt?.toISOString() ?? null,
   revoked_at: k.revokedAt?.toISOString() ?? null,
+  daily_limit_ngn: k.limits.dailyKobo === null ? null : formatUnits(k.limits.dailyKobo, NGN_DECIMALS, NGN_DECIMALS),
+  daily_limit_usdc: k.limits.dailyUsdc === null ? null : formatUnits(k.limits.dailyUsdc, USDC_DECIMALS, USDC_DECIMALS),
 });
+
+/** Daily limits as the API takes them: decimal strings, null for none. */
+const LIMIT_NGN = { type: ["string", "null"], pattern: "^[0-9]{1,10}(\\.[0-9]{1,2})?$" } as const;
+const LIMIT_USDC = { type: ["string", "null"], pattern: "^[0-9]{1,12}(\\.[0-9]{1,7})?$" } as const;
+
+function limitsFrom(body: { daily_limit_ngn?: string | null; daily_limit_usdc?: string | null }): Partial<KeyLimits> {
+  const out: { dailyKobo?: bigint | null; dailyUsdc?: bigint | null } = {};
+  if (body.daily_limit_ngn !== undefined) out.dailyKobo = body.daily_limit_ngn === null ? null : parseNgn(body.daily_limit_ngn);
+  if (body.daily_limit_usdc !== undefined) out.dailyUsdc = body.daily_limit_usdc === null ? null : parseUsdc(body.daily_limit_usdc);
+  if (out.dailyKobo === 0n || out.dailyUsdc === 0n) throw new ApiError("invalid_request", "a daily limit must be above zero; send null for no limit");
+  return out;
+}
 
 const meBody = (me: Me) => ({
   id: me.userId,
@@ -113,7 +133,7 @@ export function buildServer(o: ServerOptions): FastifyInstance {
       reply
         .header("access-control-allow-origin", origin)
         .header("vary", "Origin")
-        .header("access-control-expose-headers", "payment-required, payment-response");
+        .header("access-control-expose-headers", "payment-required, payment-response, idempotent-replayed");
       if (request.method === "OPTIONS") {
         return reply
           .header("access-control-allow-methods", "GET, POST, PUT, PATCH, DELETE")
@@ -131,7 +151,10 @@ export function buildServer(o: ServerOptions): FastifyInstance {
   );
 
   app.setErrorHandler((error, _request, reply) => {
-    if (error instanceof ApiError) return reply.status(error.status).send({ code: error.code, message: error.message });
+    if (error instanceof ApiError) {
+      if (error.retryAfterSeconds !== null) void reply.header("retry-after", String(error.retryAfterSeconds));
+      return reply.status(error.status).send({ code: error.code, message: error.message });
+    }
     if (error instanceof Sep10Error) return reply.status(401).send({ code: "unauthorized", message: error.message });
     const fastifyError = error as { validation?: unknown; statusCode?: number; message?: string };
     if (fastifyError.validation || fastifyError.statusCode === 400 || fastifyError.statusCode === 415) {
@@ -143,7 +166,46 @@ export function buildServer(o: ServerOptions): FastifyInstance {
   });
   app.setNotFoundHandler((_request, reply) => reply.status(404).send({ code: "not_found", message: "no such endpoint" }));
 
-  app.get("/health", () => ({ ok: true }));
+  // Liveness for the host: the database answers (503 when it does not), and on the copy that runs
+  // the worker, when each of its loops last finished a pass.
+  app.get("/health", async (_request, reply) => {
+    let dbUp = false;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([
+        o.db.query("select 1"),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error("database check timed out")), 2_000);
+        }),
+      ]);
+      dbUp = true;
+    } catch (error) {
+      app.log.warn({ err: error }, "health: database check failed");
+    } finally {
+      clearTimeout(timer);
+    }
+    const w = o.worker?.snapshot();
+    const worker = w
+      ? {
+          leader: w.leader,
+          leader_since: w.leaderSince?.toISOString() ?? null,
+          loops: Object.fromEntries(
+            Object.entries(w.loops).map(([name, l]) => [
+              name,
+              {
+                passes: l.passes,
+                last_started_at: l.lastStartedAt?.toISOString() ?? null,
+                last_ok_at: l.lastOkAt?.toISOString() ?? null,
+                last_error_at: l.lastErrorAt?.toISOString() ?? null,
+                // Anyone can read /health: the error's own text (hosts, queries, upstream answers) stays in the logs.
+                last_error: l.lastError === null ? null : "failed",
+              },
+            ]),
+          ),
+        }
+      : null;
+    return reply.status(dbUp ? 200 : 503).send({ ok: dbUp, database: dbUp ? "up" : "down", worker });
+  });
 
   app.get("/.well-known/stellar.toml", (_request, reply) =>
     reply
@@ -151,11 +213,16 @@ export function buildServer(o: ServerOptions): FastifyInstance {
       .send([`NETWORK_PASSPHRASE="${o.networkPassphrase}"`, `SIGNING_KEY="${o.signingKey}"`, `WEB_AUTH_ENDPOINT="${o.baseUrl}/v1/auth/stellar"`, ""].join("\n")),
   );
 
+  const limiter =
+    o.limiter ?? new RateLimiter({ store: new PgRateStore(o.db), ...(o.keylessQuotesPerMinute === undefined ? {} : { limits: { x402_all: o.keylessQuotesPerMinute } }) });
+
   // Stellar sign-in (SEP-10): GET a challenge for an account, sign it, POST it back for a token.
+  // Limited per caller IP: a sign-in creates an organization, and every new organization gets fresh limits.
   app.get<{ Querystring: { account: string } }>(
     "/v1/auth/stellar",
     { schema: { querystring: { type: "object", required: ["account"], properties: { account: { type: "string", maxLength: 56 } } } } },
-    (request) => {
+    async (request) => {
+      await limiter.hitIp("auth", request.ip);
       try {
         return { transaction: o.sep10.challenge(request.query.account), network_passphrase: o.networkPassphrase };
       } catch (error) {
@@ -167,7 +234,10 @@ export function buildServer(o: ServerOptions): FastifyInstance {
   app.post<{ Body: { transaction: string } }>(
     "/v1/auth/stellar",
     { schema: { body: { type: "object", required: ["transaction"], properties: { transaction: { type: "string", maxLength: 8192 } } } } },
-    async (request) => ({ token: await o.sep10.token(request.body.transaction) }),
+    async (request) => {
+      await limiter.hitIp("auth", request.ip);
+      return { token: await o.sep10.token(request.body.transaction) };
+    },
   );
 
   app.get("/v1/auth/methods", () => ({ privy: o.auth.privyEnabled, stellar: true, passkey_wallet: Boolean(o.passkeyWallets && o.payroll) }));
@@ -179,6 +249,7 @@ export function buildServer(o: ServerOptions): FastifyInstance {
     "/v1/me/sign-in-methods",
     { schema: { body: { type: "object", required: ["token"], properties: { token: { type: "string", maxLength: 8192 } } } } },
     async (request) => {
+      await limiter.hitIp("auth", request.ip);
       const session = await o.auth.session(request.headers.authorization);
       await linkIdentity(o.db, session.userId, await o.auth.identity(request.body.token));
       return meBody(await getMe(o.db, session));
@@ -197,27 +268,42 @@ export function buildServer(o: ServerOptions): FastifyInstance {
 
   app.get("/v1/api-keys", async (request) => ({ data: (await listKeys(o.db, await o.auth.session(request.headers.authorization))).map(keyBody) }));
 
-  app.post<{ Body: { name: string } }>(
+  app.post<{ Body: { name: string; daily_limit_ngn?: string | null; daily_limit_usdc?: string | null } }>(
     "/v1/api-keys",
-    { schema: { body: { type: "object", required: ["name"], additionalProperties: false, properties: { name: name(60) } } } },
+    {
+      schema: {
+        body: { type: "object", required: ["name"], additionalProperties: false, properties: { name: name(60), daily_limit_ngn: LIMIT_NGN, daily_limit_usdc: LIMIT_USDC } },
+      },
+    },
     async (request, reply) => {
       const session = await o.auth.session(request.headers.authorization);
-      const { key, secret } = await createKey(o.db, session, request.body.name.trim());
+      const limits = limitsFrom(request.body);
+      const { key, secret } = await createKey(o.db, session, request.body.name.trim(), { dailyKobo: limits.dailyKobo ?? null, dailyUsdc: limits.dailyUsdc ?? null });
       return reply.status(201).send({ ...keyBody(key), secret });
     },
+  );
+
+  // The owner sets or clears a key's daily limits; enforced on every payout made with the key.
+  app.patch<{ Params: { id: string }; Body: { daily_limit_ngn?: string | null; daily_limit_usdc?: string | null } }>(
+    "/v1/api-keys/:id",
+    {
+      schema: {
+        body: { type: "object", additionalProperties: false, minProperties: 1, properties: { daily_limit_ngn: LIMIT_NGN, daily_limit_usdc: LIMIT_USDC } },
+      },
+    },
+    async (request) => keyBody(await updateKeyLimits(o.db, await o.auth.session(request.headers.authorization), request.params.id, limitsFrom(request.body))),
   );
 
   app.delete<{ Params: { id: string } }>("/v1/api-keys/:id", async (request) =>
     keyBody(await revokeKey(o.db, await o.auth.session(request.headers.authorization), request.params.id)),
   );
 
-  const limiter = o.limiter ?? new RateLimiter();
   if (o.payouts) {
-    registerPayoutRoutes(app, { ...o.payouts, auth: o.auth, limiter });
+    registerPayoutRoutes(app, { ...o.payouts, db: o.db, auth: o.auth, limiter });
     registerPublicRoutes(app, { banks: o.payouts.banks, payouts: o.payouts.payouts, limiter });
   }
   if (o.reserves) registerReservesRoutes(app, { ...o.reserves, limiter });
-  if (o.payroll) registerPayrollRoutes(app, { auth: o.auth, payroll: o.payroll, limiter, ...(o.payouts ? { contractId: o.payouts.contractId } : {}) });
+  if (o.payroll) registerPayrollRoutes(app, { db: o.db, auth: o.auth, payroll: o.payroll, limiter, ...(o.payouts ? { contractId: o.payouts.contractId } : {}) });
   if (o.passkeyWallets && o.payroll) registerPasskeyRoutes(app, { auth: o.auth, wallets: o.passkeyWallets, payroll: o.payroll, limiter });
   if (o.webhooks) registerWebhookRoutes(app, { auth: o.auth, webhooks: o.webhooks });
   if (o.funding) registerFundingRoutes(app, { auth: o.auth, funding: o.funding });

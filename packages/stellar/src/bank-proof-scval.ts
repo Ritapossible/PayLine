@@ -62,4 +62,7 @@ export const BankProofError = {
   BadSignature: 6,
   ProofExists: 7,
   ClaimFromFuture: 8,
+  ReceiptRefunded: 9,
+  TransferFailed: 10,
+  TransferMismatch: 11,
 } as const;

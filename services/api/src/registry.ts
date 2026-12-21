@@ -2,7 +2,7 @@
 // unsigned transactions built for the signer who must sign them. The API holds
 // no key that can sign for the treasury, the admin or any payee owner, so
 // nothing here can move money or change a destination on its own.
-import { Account, BASE_FEE, Contract, FeeBumpTransaction, Networks, Operation, StrKey, TransactionBuilder, rpc, scValToNative, type Keypair, xdr } from "@stellar/stellar-sdk";
+import { Account, BASE_FEE, Contract, FeeBumpTransaction, Networks, Operation, StrKey, TransactionBuilder, rpc, scValToNative, type Keypair, type Transaction, xdr } from "@stellar/stellar-sdk";
 import { RegistryError, authEntryAddress, deployTreasuryAccount, parseTreasuryConfig, registryErrorCode, scv, withAuthSignature, type TreasuryRules } from "@payline/stellar";
 import { ChainUnavailable } from "./chain-receipts.js";
 
@@ -82,6 +82,12 @@ export interface PrepareInput {
 
 export interface Registry {
   config(): Promise<RegistryConfig>;
+  /**
+   * The bank-proof contract the registry requires before a bank payout counts
+   * as paid, or null when it requires none. Only the current payline_registry
+   * has this read, so it also tells an older deployment apart.
+   */
+  bankProof(): Promise<string | null>;
   payee(id: number): Promise<ChainPayee | null>;
   destination(id: number): Promise<ChainDestination | null>;
   /** USDC held by `address`, read from the token contract. */
@@ -119,6 +125,26 @@ export interface WalletChain {
   deployWallet(accountWasmHash: string, constructorArgs: xdr.ScVal[]): Promise<{ contractId: string; hash: string }>;
   walletRules(contractId: string): Promise<TreasuryRules>;
   walletSettings(contractId: string): Promise<WalletSettings>;
+}
+
+/** What a deployment of payline_registry older than this API is told to do. */
+export const OLD_REGISTRY_MESSAGE =
+  "this PAYLINE_CONTRACT_ID is an older payline_registry (it has no bank_proof read, and its run_payroll takes legs without expected_usdc_wallet); redeploy with pnpm deploy:registry and set the new ID (DEPLOY.md, Before hosting this version)";
+
+/**
+ * Checks at start that PAYLINE_CONTRACT_ID is the payline_registry this API
+ * was built for. Throws when the contract refuses a read only the current
+ * registry has. When Soroban RPC does not answer, logs and returns: the API
+ * starts and serves while a dependency is down, and payroll calls answer
+ * chain_unavailable meanwhile.
+ */
+export async function requireCurrentRegistry(registry: Pick<Registry, "bankProof">, log: (message: string) => void): Promise<void> {
+  try {
+    await registry.bankProof();
+  } catch (error) {
+    if (error instanceof ContractRefused) throw new Error(`refusing to start: ${OLD_REGISTRY_MESSAGE}`);
+    log(`could not check payline_registry at start (${error instanceof Error ? error.message : String(error)}); carrying on`);
+  }
 }
 
 /** Every entry must be address credentials (V1 or protocol 30's V2) for `account`; anything else is refused before it is signed. */
@@ -211,6 +237,12 @@ export interface RpcRegistryOptions {
    * cannot be prepared for.
    */
   readonly relayer?: Keypair;
+  /**
+   * Runs `work` while no other copy of the API is sending from the relayer (a
+   * Postgres advisory lock), so two copies never take the same sequence
+   * number. Without it, sends are serialised in this process only.
+   */
+  readonly relayerLock?: <T>(work: () => Promise<T>) => Promise<T>;
 }
 
 export class RpcRegistry implements Registry, WalletChain {
@@ -218,6 +250,7 @@ export class RpcRegistry implements Registry, WalletChain {
   readonly #contractId: string;
   readonly #passphrase: string;
   readonly #relayer: Keypair | undefined;
+  readonly #relayerLock: (<T>(work: () => Promise<T>) => Promise<T>) | undefined;
   /** The relayer sends one transaction at a time, so two never take the same sequence number. */
   #relayerQueue: Promise<unknown> = Promise.resolve();
   #config: Promise<RegistryConfig> | undefined;
@@ -227,6 +260,7 @@ export class RpcRegistry implements Registry, WalletChain {
     this.#contractId = options.contractId;
     this.#passphrase = options.networkPassphrase ?? Networks.TESTNET;
     this.#relayer = options.relayer;
+    this.#relayerLock = options.relayerLock;
   }
 
   #relayerKey(): Keypair {
@@ -234,8 +268,11 @@ export class RpcRegistry implements Registry, WalletChain {
     return this.#relayer;
   }
 
+  /** One relayer send at a time: in this process (a queue), and across copies (relayerLock). */
   #alone<T>(work: () => Promise<T>): Promise<T> {
-    const run = this.#relayerQueue.then(work, work);
+    const lock = this.#relayerLock;
+    const locked = lock ? () => lock(work) : work;
+    const run = this.#relayerQueue.then(locked, locked);
     this.#relayerQueue = run.catch(() => undefined);
     return run;
   }
@@ -247,6 +284,11 @@ export class RpcRegistry implements Registry, WalletChain {
       this.#config = undefined;
     });
     return this.#config;
+  }
+
+  async bankProof(): Promise<string | null> {
+    const value = await this.#read(this.#contractId, "bank_proof", []);
+    return typeof value === "string" ? value : null;
   }
 
   async payee(id: number): Promise<ChainPayee | null> {
@@ -318,7 +360,8 @@ export class RpcRegistry implements Registry, WalletChain {
   sponsor(prepared: string, auth: readonly xdr.SorobanAuthorizationEntry[], onBuilt: (built: { hash: string; envelope: string }) => Promise<void>): Promise<SubmitResult> {
     const relayer = this.#relayerKey();
     const { func, maxTime } = preparedAuth(prepared, this.#passphrase);
-    return this.#alone(async () => {
+    // Only loading the sequence number, building and sending need the relayer to itself; waiting for the result does not.
+    const sent = this.#alone(async (): Promise<SubmitResult | { hash: string; tx: Transaction }> => {
       let loaded: Account;
       try {
         loaded = await this.#server.getAccount(relayer.publicKey());
@@ -342,8 +385,9 @@ export class RpcRegistry implements Registry, WalletChain {
       tx.sign(relayer);
       const envelope = tx.toXDR();
       await onBuilt({ hash: Buffer.from(tx.hash()).toString("hex"), envelope });
-      return this.submit(envelope);
+      return this.#send(tx);
     });
+    return sent.then((s) => ("status" in s ? s : this.#poll(s.hash, s.tx)));
   }
 
   deployWallet(accountWasmHash: string, constructorArgs: xdr.ScVal[]): Promise<{ contractId: string; hash: string }> {
@@ -372,6 +416,12 @@ export class RpcRegistry implements Registry, WalletChain {
   async submit(envelope: string): Promise<SubmitResult> {
     const tx = TransactionBuilder.fromXDR(envelope, this.#passphrase);
     if (tx instanceof FeeBumpTransaction) throw new Error("fee bump transactions are not accepted");
+    const sent = await this.#send(tx);
+    return "status" in sent ? sent : this.#poll(sent.hash, sent.tx);
+  }
+
+  /** Sends a transaction; a refusal before it ran is the result, otherwise its hash to wait for. */
+  async #send(tx: Transaction): Promise<SubmitResult | { hash: string; tx: Transaction }> {
     const hash = Buffer.from(tx.hash()).toString("hex");
     let sent: rpc.Api.SendTransactionResponse;
     try {
@@ -384,6 +434,10 @@ export class RpcRegistry implements Registry, WalletChain {
       const code = sent.errorResult?.result.type ?? "unknown";
       return { status: "failed", hash, error: `rejected before it ran: ${code}`, contractError: null };
     }
+    return { hash, tx };
+  }
+
+  async #poll(hash: string, tx: Transaction): Promise<SubmitResult> {
     const final = await this.#server.pollTransaction(hash, { attempts: 20, sleepStrategy: () => 1_000 });
     return this.#outcome(hash, final, tx);
   }

@@ -232,6 +232,49 @@ describe.skipIf(!url)("passkey wallets", () => {
     expect((await call<TxBody>("POST", `/v1/transactions/${accept.body.id}/submit`, token, { auth })).body.status).toBe("succeeded");
   });
 
+  it("limits what the relayer pays per person: calls per minute and a daily fee budget", async () => {
+    const limited = await harness({ relayerDailyFeeStroops: 250n, limits: { prepare: 4 } });
+    try {
+      const at = async <T = Record<string, unknown>>(method: "GET" | "POST" | "PUT", path: string, token: string, payload?: unknown) => {
+        const res = await limited.app.inject({ method, url: path, headers: bearer(token), ...(payload === undefined ? {} : { payload: payload as object }) });
+        return { status: res.statusCode, body: res.json<T & { code?: string }>() };
+      };
+      const token = await limited.privyToken("did:privy:budget01");
+      const key = softPasskey();
+      const c = (await at<{ challenge: string }>("POST", "/v1/passkey-wallet/challenge", token)).body.challenge;
+      const wallet = (await at<WalletBody>("POST", "/v1/passkey-wallet", token, createBody(key, c))).body;
+      const accept = async () => {
+        const payeeId = limited.registry.seedPayee(wallet.contract_id, null);
+        const prepared = await at<TxBody>("POST", `/v1/payees/${payeeId}/accept`, token, { naira_bps: 0, usdc_wallet: wallet.contract_id });
+        expect(prepared.status).toBe(201);
+        return prepared.body;
+      };
+      const send = async (tx: TxBody) => at<TxBody>("POST", `/v1/transactions/${tx.id}/submit`, token, { auth: await signAuth(tx, wallet, key) });
+
+      // Each sponsored send here costs at most 100 stroops; the budget is 250 a day.
+      expect((await send(await accept())).body.status).toBe("succeeded");
+      expect((await send(await accept())).body.status).toBe("succeeded");
+      const third = await accept();
+      const sentBefore = limited.registry.submitted.length;
+      const refused = await send(third);
+      expect(refused.status).toBe(429);
+      expect(refused.body.code).toBe("relayer_budget_exceeded");
+      // Nothing went out, and the transaction can be sent once the budget allows.
+      expect(limited.registry.submitted).toHaveLength(sentBefore);
+      expect((await at<TxBody>("GET", `/v1/transactions/${third.id}`, token)).body.status).toBe("prepared");
+      await limited.db.query("update relayer_fees set created_at = now() - interval '25 hours'");
+      expect((await send(third)).body.status).toBe("succeeded");
+
+      // Four transactions prepared this minute: the fifth is refused.
+      expect((await at("PUT", "/v1/passkey-wallet/limit", token, { daily_limit_usdc: "10" })).status).toBe(201);
+      const over = await at("PUT", "/v1/passkey-wallet/limit", token, { daily_limit_usdc: "10" });
+      expect(over.status).toBe(429);
+      expect(over.body.code).toBe("rate_limited");
+    } finally {
+      await limited.close();
+    }
+  });
+
   it("fails a call signed by a different passkey", async () => {
     const token = await h.privyToken("did:privy:ngozi07");
     const wallet = await createWallet(token, softPasskey());

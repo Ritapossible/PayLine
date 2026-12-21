@@ -2,16 +2,20 @@ import { Asset, Keypair, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import { BankRailError, provedReference, type BankRail, type ReceiptRef, type TransferResult } from "@payline/bank-rail";
 import { ORACLE_ERRORS, RegistryError, payoutRecord, payoutSource, registryErrorCode } from "@payline/stellar";
 import { big, type Db } from "./db/index.js";
-import { Chain, ChainBusy, SimulationRefused } from "./chain.js";
+import { Chain, ChainBusy, ChainOpFailed, SimulationRefused } from "./chain.js";
+import { MAX_REFUSED_ATTEMPTS, classifyStepError } from "./retry.js";
 import {
+  deferPayout,
   getQuote,
   payoutsIn,
   transition,
   updateBankStatus,
   type PayoutRow,
+  type PayoutStatus,
   type QuoteRow,
 } from "./store.js";
 import { sandboxAssumedPaid } from "./sandbox.js";
+import { runParts } from "./worker.js";
 import { holderOf, payoutSecret } from "@payline/zk";
 
 export interface SettlerOptions {
@@ -57,24 +61,45 @@ export class Settler {
 
   /** One pass over everything that can move. Safe to run repeatedly; each step is idempotent. */
   async tick(): Promise<void> {
-    await this.#expire();
-    await this.#refundStrayDeposits();
-    for (const p of await payoutsIn(this.#o.db, "funded")) await this.#guard(p, () => this.#record(p));
-    for (const p of await payoutsIn(this.#o.db, "settled")) await this.#guard(p, () => this.#sendToBank(p));
-    for (const p of await payoutsIn(this.#o.db, "paying_bank")) await this.#guard(p, () => this.#checkBank(p));
-    for (const p of await payoutsIn(this.#o.db, "refunding")) await this.#guard(p, () => this.#refund(p));
+    const each = (status: PayoutStatus, step: (payout: PayoutRow) => Promise<void>) => async () => {
+      for (const p of await payoutsIn(this.#o.db, status)) await this.#guard(p, () => step(p));
+    };
+    // Each part runs even if another fails: a stuck refund queue must not stop bank payouts.
+    await runParts(
+      "settler",
+      [
+        ["expire", () => this.#expire()],
+        ["stray refunds", () => this.#refundStrayDeposits()],
+        ["funded", each("funded", (p) => this.#record(p))],
+        ["settled", each("settled", (p) => this.#sendToBank(p))],
+        ["paying_bank", each("paying_bank", (p) => this.#checkBank(p))],
+        ["refunding", each("refunding", (p) => this.#refund(p))],
+      ],
+      this.#o.log,
+    );
   }
 
-  /** Transient trouble waits for the next tick; anything else stops the payout for a person. */
+  /**
+   * Passing trouble waits and is tried again with a growing delay; a refused
+   * transaction is counted; anything else stops the payout for a person, who
+   * can send it back where it stopped (support.ts) once the cause is fixed.
+   */
   async #guard(payout: PayoutRow, step: () => Promise<void>): Promise<void> {
     try {
       await step();
     } catch (error) {
       const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
-      const transient = error instanceof ChainBusy || (error instanceof BankRailError && error.retryable);
-      this.#o.log?.(`${payout.id} (${payout.status}): ${transient ? "will retry" : "needs support"}: ${message}`);
-      if (transient) return;
-      await transition(this.#o.db, payout.id, payout.status, "needs_support", { failure: message }).catch(() => undefined);
+      let outcome = classifyStepError(error);
+      if (outcome !== "stop") {
+        const attempts = await deferPayout(this.#o.db, payout.id, message);
+        if (outcome === "count" && attempts >= MAX_REFUSED_ATTEMPTS) outcome = "stop";
+        else {
+          this.#o.log?.(`${payout.id} (${payout.status}): will retry (try ${attempts}): ${message}`);
+          return;
+        }
+      }
+      this.#o.log?.(`${payout.id} (${payout.status}): needs support: ${message}`);
+      await transition(this.#o.db, payout.id, payout.status, "needs_support", { failure: message, supportFrom: payout.status }).catch(() => undefined);
     }
   }
 
@@ -94,20 +119,38 @@ export class Settler {
     if (rowCount) this.#o.log?.(`expired ${rowCount} payout(s) that were never funded`);
   }
 
-  /** Wrong amount, late, or unknown deposit address: the USDC goes back to whoever sent it. */
+  /**
+   * Wrong amount, late, or unknown deposit address: the USDC goes back to
+   * whoever sent it, by SAC transfer when that is a contract wallet. The
+   * least recently tried go first, so a refund that keeps failing cannot hold
+   * up the others. A refund that landed and failed (an account without a
+   * USDC trustline, say), or that the network refused MAX_REFUSED_ATTEMPTS
+   * times, stops at refund_failed for a person.
+   */
   async #refundStrayDeposits(): Promise<void> {
     const { rows } = await this.#o.db.query<{ operation_id: string; from_account: string; amount_usdc: string }>(
-      "select operation_id, from_account, amount_usdc from deposits where disposition = 'refund_due' order by created_at limit 20",
+      `select operation_id, from_account, amount_usdc from deposits where disposition = 'refund_due'
+       order by last_refund_attempt_at nulls first, created_at limit 20`,
     );
     for (const d of rows) {
       try {
         const hash = await this.#o.chain.once(`deposit:${d.operation_id}`, "refund", () =>
-          this.#o.chain.preparePayment(this.#o.anchor, d.from_account, this.#o.usdc, big(d.amount_usdc)),
+          this.#o.chain.preparePayTo(this.#o.anchor, d.from_account, this.#o.usdc, big(d.amount_usdc)),
         );
-        await this.#o.db.query("update deposits set disposition = 'refunded', refund_tx = $2 where operation_id = $1", [d.operation_id, hash]);
+        await this.#o.db.query("update deposits set disposition = 'refunded', refund_tx = $2, refund_error = null where operation_id = $1", [d.operation_id, hash]);
         this.#o.log?.(`returned stray deposit ${d.operation_id} to ${d.from_account}: ${hash}`);
       } catch (error) {
-        this.#o.log?.(`stray deposit ${d.operation_id}: ${error instanceof Error ? error.message : String(error)}`);
+        const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+        const outcome = error instanceof ChainOpFailed ? "stop" : classifyStepError(error);
+        const { rows: after } = await this.#o.db.query<{ disposition: string; refund_attempts: number }>(
+          `update deposits set last_refund_attempt_at = now(), refund_error = $2,
+             refund_attempts = refund_attempts + case when $3::text = 'retry' then 0 else 1 end,
+             disposition = case when $3::text = 'stop' or ($3::text = 'count' and refund_attempts + 1 >= $4::int) then 'refund_failed' else disposition end
+           where operation_id = $1 and disposition = 'refund_due' returning disposition, refund_attempts`,
+          [d.operation_id, message.slice(0, 2000), outcome, MAX_REFUSED_ATTEMPTS],
+        );
+        const failed = after[0]?.disposition === "refund_failed";
+        this.#o.log?.(`stray deposit ${d.operation_id}: ${failed ? "REFUND FAILED, needs support" : "will retry"}: ${message}`);
       }
     }
   }
@@ -181,12 +224,13 @@ export class Settler {
         senderName: this.#o.senderName,
       });
     } catch (error) {
-      if (error instanceof BankRailError && error.code !== "outcome_unknown") {
+      if (error instanceof BankRailError && error.transferRefused) {
         // The provider refused outright; no naira moved. Return the USDC.
         await transition(this.#o.db, payout.id, "paying_bank", "refunding", { bankStatus: error.code, failure: error.message });
         this.#o.log?.(`${payout.id}: bank refused (${error.code}); refunding`);
         return;
       }
+      // No answer, an unreadable one, or "duplicate reference": the transfer may exist. Look it up, never resend.
       await updateBankStatus(this.#o.db, payout.id, "paying_bank", UNKNOWN);
       throw error;
     }
@@ -263,7 +307,7 @@ export class Settler {
     const feeTx =
       quote.feeUsdc > 0n
         ? await this.#o.chain.once(payout.id, "fee", () =>
-            this.#o.chain.preparePayment(this.#o.anchor, this.#o.feesAccount, this.#o.usdc, quote.feeUsdc),
+            this.#o.chain.preparePayTo(this.#o.anchor, this.#o.feesAccount, this.#o.usdc, quote.feeUsdc),
           )
         : undefined;
     await transition(this.#o.db, payout.id, "paying_bank", "paid", {
@@ -297,7 +341,7 @@ export class Settler {
     const to = payout.refundTo ?? payout.depositFrom;
     if (!to) throw new Error("no refund address and no depositor on record");
     const refundTx = await this.#o.chain.once(payout.id, "refund", () =>
-      this.#o.chain.preparePayment(this.#o.anchor, to, this.#o.usdc, quote.totalUsdc),
+      this.#o.chain.preparePayTo(this.#o.anchor, to, this.#o.usdc, quote.totalUsdc),
     );
     if (await this.#hasReceipt(payout)) {
       await this.#o.chain.once(payout.id, "mark_refunded", () =>

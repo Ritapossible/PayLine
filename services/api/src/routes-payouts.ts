@@ -8,10 +8,14 @@ import { ChainUnavailable, payoutIdOf, type ReceiptReader } from "./chain-receip
 import { ApiError } from "./errors.js";
 import { PAYOUT_STATUSES, type Actor, type PayoutService, type PayoutStatus } from "./payouts.js";
 import { claimQuery, privateReceiptProof, type PrivateProofOptions } from "./private-receipts.js";
+import type { Db } from "./db.js";
+import { idempotent } from "./idempotency.js";
 import { receiptWithProof } from "./receipts.js";
 import type { RateLimiter } from "./rate-limit.js";
+import { TtlCache } from "./ttl-cache.js";
 
 export interface PayoutRoutesOptions {
+  readonly db: Db;
   readonly auth: Authenticator;
   readonly banks: Banks;
   readonly payouts: PayoutService;
@@ -22,7 +26,13 @@ export interface PayoutRoutesOptions {
   readonly limiter: RateLimiter;
   /** Private-receipt proofs; the route answers private_proofs_unavailable until PROOF_SECRET and the circuit files are set. */
   readonly privateProofs?: Omit<PrivateProofOptions, "contractId">;
+  /** How long a public receipt (with its on-chain check) is reused per payout id (default PUBLIC_RECEIPT_TTL_MS). */
+  readonly publicReceiptTtlMs?: number;
+  readonly now?: () => number;
 }
+
+/** A public receipt link can be opened by many people at once; each id is read at most this often. */
+export const PUBLIC_RECEIPT_TTL_MS = 30_000;
 
 const usdc = (units: bigint) => formatUnits(units, USDC_DECIMALS, USDC_DECIMALS);
 const ngn = (kobo: bigint) => formatUnits(kobo, NGN_DECIMALS, NGN_DECIMALS);
@@ -40,10 +50,13 @@ const CSV_COLUMNS = [
   "receipt_tx", "refund_tx", "bank_reference", "network",
 ] as const;
 
-/** One CSV field: quoted when needed, and never read as a formula by a spreadsheet. */
+/**
+ * One CSV field: quoted when needed, and text is never read as a formula by a
+ * spreadsheet. Numbers are written as they are: a negative gap must stay a number.
+ */
 export function csvField(value: string | number | null): string {
   let text = value === null ? "" : String(value);
-  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  if (typeof value === "string" && /^[=+\-@\t\r]/.test(text)) text = `'${text}`;
   return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
@@ -63,7 +76,8 @@ export function registerPayoutRoutes(app: FastifyInstance, o: PayoutRoutesOption
     },
     async (request) => {
       const who = await principal(request.headers.authorization);
-      o.limiter.hit("lookup", who.organizationId);
+      await o.limiter.hitIp("name_ip", request.ip);
+      await o.limiter.hit("lookup", who.organizationId);
       const r = await o.banks.resolve(request.body.bank_code, request.body.account_number);
       return { bank_code: r.bankCode, bank_name: r.bankName, account_number: r.accountNumber, account_name: r.accountName };
     },
@@ -83,10 +97,13 @@ export function registerPayoutRoutes(app: FastifyInstance, o: PayoutRoutesOption
     },
     async (request, reply) => {
       const who = await principal(request.headers.authorization);
-      o.limiter.hit("quote", who.organizationId);
+      await o.limiter.hitIp("name_ip", request.ip);
+      await o.limiter.hit("quote", who.organizationId);
       const b = request.body;
-      const quote = await o.payouts.createQuote(who.organizationId, { amountKobo: parseNgn(b.amount_ngn), bankCode: b.bank_code, accountNumber: b.account_number });
-      return reply.status(201).send(quoteBody(quote));
+      return idempotent(o.db, request, reply, who.organizationId, async () => {
+        const quote = await o.payouts.createQuote(who.organizationId, { amountKobo: parseNgn(b.amount_ngn), bankCode: b.bank_code, accountNumber: b.account_number });
+        return { status: 201, body: quoteBody(quote) };
+      });
     },
   );
 
@@ -130,6 +147,24 @@ export function registerPayoutRoutes(app: FastifyInstance, o: PayoutRoutesOption
     return payoutBody(await o.payouts.getPayout(who.organizationId, request.params.id), o.contractId);
   });
 
+  // A public receipt for any payout, by its id (80 random bits), for the payee or anyone the payer
+  // shares the link with: no key. Only once the receipt is written on-chain (a payout that never
+  // settled has none, and answers 404 like an unknown id), so it is never a free name lookup.
+  // Served from what the worker last read; limited per caller IP.
+  // Reused for PUBLIC_RECEIPT_TTL_MS per id. Only answers with a receipt and a definite on-chain
+  // check are kept: a 404 or an RPC outage is asked again next time.
+  const publicReceipts = new TtlCache<unknown>({ ttlMs: o.publicReceiptTtlMs ?? PUBLIC_RECEIPT_TTL_MS, ...(o.now ? { now: o.now } : {}) });
+  app.get<{ Params: { id: string } }>("/v1/public/receipts/:id", async (request) => {
+    await o.limiter.hitIp("read", request.ip);
+    const cached = publicReceipts.get(request.params.id);
+    if (cached !== undefined) return cached;
+    const payout = await o.payouts.stored(request.params.id);
+    if (!payout?.receiptTx) throw new ApiError("not_found", "no receipt for this payout");
+    const body = await receiptWithProof(payout, await o.payouts.getQuote(payout.organizationId, payout.quoteId), { reader: o.receipts, contractId: o.contractId });
+    if (body.on_chain.state !== "unavailable") publicReceipts.set(request.params.id, body);
+    return body;
+  });
+
   // The receipt of one of the organization's payouts, with the same receipt read live from the contract.
   app.get<{ Params: { id: string } }>("/v1/receipts/:id", async (request) => {
     const who = await principal(request.headers.authorization);
@@ -148,7 +183,7 @@ export function registerPayoutRoutes(app: FastifyInstance, o: PayoutRoutesOption
       const query = claimQuery(request.query);
       const payout = await o.payouts.getPayout(who.organizationId, request.params.id);
       if (!o.privateProofs) throw new ApiError("private_proofs_unavailable", "private-receipt proofs are not set up on this server");
-      o.limiter.hit("private_proof", who.organizationId);
+      await o.limiter.hit("private_proof", who.organizationId);
       const payoutId = payoutIdOf(payout.depositAddress);
       if (payoutId === null) throw new ApiError("receipt_not_committed", "this payout has no on-chain id");
       try {

@@ -58,6 +58,31 @@ The form link is single use and lasts 30 minutes. Only a hash of its token is st
 3. `POST /sep31/transactions` with `amount`, `asset_code=USDC`, `quote_id`, `sender_id` and `receiver_id`. The response has `stellar_account_id` and `stellar_memo`.
 4. It pays, then follows `GET /sep31/transactions/:id`.
 
+## Access and limits
+
+- **Browser wallets.** The SEP routes (`stellar.toml`, `/auth`, SEP-6, SEP-12, SEP-24, SEP-31 and SEP-38) answer CORS for any origin, so a wallet in a browser can call them directly. Tokens go in the `Authorization` header, never in cookies.
+- **Payline's own routes.** `/payouts`, `/bank-accounts`, `/payroll` and the `payline_bank_code` / `payline_account_number` fields on `POST /sep38/quote` are for Payline's API only: the SEP-10 accounts listed in `ANCHOR_API_CLIENTS`. Anyone else gets `403 forbidden`. They are not open to browsers.
+- **Rate limits.** Every route has a per-address limit (IPv6 counts per /64). Every request that makes the anchor ask the bank for an account holder's name (SEP-12 with bank details, SEP-6 withdraw with an amount or bank fields, SEP-6 withdraw-exchange, SEP-31 transactions, both steps of the SEP-24 form) also counts against a per-address and per-account limit, and each SEP-10 account may cause 50 such checks a day. Payline's API signs every call it makes (prices too) with its SEP-10 token, so it skips the per-address limits and the daily cap; its bank-calling requests count against one per-account limit of `ANCHOR_API_CLIENT_PER_MINUTE` (default 3,000 a minute), and the API caps its own keyless callers below that. Over a limit the answer is `429` with `Retry-After`. Behind a proxy, set `ANCHOR_TRUST_PROXY` so the real caller is counted.
+- **Logs and retention.** Requests are logged by path only: SEP-6 queries (names, account numbers) and SEP-24 form tokens never reach the logs. Quotes, SEP-38 quotes and SEP transactions that never became a payout are deleted `ANCHOR_RETENTION_DAYS` (default 30) after they expired. SEP-12 customers stay until their owner deletes them. Customer data is not encrypted in the database beyond what the host's disk encryption provides.
+
+## When something needs a person
+
+The worker retries anything that looks like passing trouble (RPC, Horizon or the bank unreachable, a busy network) with a growing delay, for as long as it takes. Before it replaces a transaction that RPC no longer knows, it proves the first can no longer land and never did (the source account's sequence, or Horizon's full history); otherwise it waits. It stops a payout at `needs_support` (SEP status `error`) only for something a person must look at: a transaction that landed and failed, a contract refusal, a receipt that does not match its quote, or five refusals in a row. A stray deposit whose refund lands and fails (for example an account without a USDC trustline) stops at `refund_failed`. A Horizon record the watcher cannot record after three tries is quarantined so the payments behind it still move.
+
+`GET /health` shows all of this: the worker's role (`leader` or `standby`), each stage's last success and error, the deposit cursor's age, and counts of payouts and legs retrying or needing support, refunds due or failed and quarantined deposits. On the worker's process it answers `503` once no stage has finished without an error for `ANCHOR_WORKER_STALE_SECONDS`. A host does not restart a running service for that, so the worker also watches itself from a timer: past the same time it logs and exits with code 1, and the host's restart policy (on failure) starts it again.
+
+Once the cause is fixed:
+
+```sh
+pnpm -F @payline/anchor support:list                       # what waits for a person
+pnpm -F @payline/anchor support:retry po_...               # back to the step it stopped in
+pnpm -F @payline/anchor support:retry po_... --refund      # or refund the payer instead
+pnpm -F @payline/anchor support:retry pl_...               # the same for a payroll leg
+pnpm -F @payline/anchor support:retry <deposit operation>  # retry a failed stray refund
+```
+
+Only `DATABASE_URL` is needed; the running worker picks the change up on its next tick. A transaction that landed and failed for that step is retired so a new one can be built (a failed transaction can never land again). Refund a payout that stopped while paying the bank only after checking with the bank that no naira moved.
+
 ## Statuses
 
 | Payout | SEP status |
@@ -105,6 +130,6 @@ Live Stellar Testnet settlement · sandbox bank payout. Each run uses three Recl
 
 ## What it is not yet
 
-- The bank leg is the Nomba sandbox. It takes transfers but cannot report a final status without production credentials, so `completed` comes from the sandbox setting `SANDBOX_ASSUME_PAID_AFTER_SECONDS`, not from the bank.
+- The bank leg is the Nomba sandbox. The public sandbox (no credentials) takes transfers but cannot report a final status, so there `completed` comes from the sandbox setting `SANDBOX_ASSUME_PAID_AFTER_SECONDS`, not from the bank. With Nomba sandbox account credentials (`NOMBA_CLIENT_ID`, `NOMBA_CLIENT_SECRET`, `NOMBA_ACCOUNT_ID`) the anchor reads each transfer's real status instead, and refuses to start if `SANDBOX_ASSUME_PAID_AFTER_SECONDS` is also set.
 - Deposits (naira in, USDC out) are not offered: that needs a naira collection account, which the public sandbox does not provide.
 - The KYC is a name check on the bank account, not identity verification. A mainnet anchor needs full KYC/AML and a licensed partner holding the naira (see `ROADMAP.md`).

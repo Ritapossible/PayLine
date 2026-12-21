@@ -39,6 +39,13 @@ describe("Payline client", () => {
     expect(error).toMatchObject({ status: 410, code: "quote_expired", message: "the quote has expired" });
   });
 
+  it("reads a public receipt by payout id", async () => {
+    const api = fakeApi((url) => (url.pathname === "/v1/public/receipts/po_1" ? json(200, { payout_id: "po_1", status: "paid" }) : json(404, { code: "not_found", message: "x" })));
+    const payline = new Payline({ baseUrl: "https://api.example", fetch: api.fetch });
+    expect(await payline.receipts.public("po_1")).toMatchObject({ payout_id: "po_1" });
+    await expect(payline.receipts.public("po_2")).rejects.toMatchObject({ status: 404, code: "not_found" });
+  });
+
   it("reports a network failure as network_error", async () => {
     const payline = new Payline({ fetch: () => Promise.reject(new Error("connection refused")) });
     await expect(payline.banks.list()).rejects.toMatchObject({ code: "network_error", status: 0 });

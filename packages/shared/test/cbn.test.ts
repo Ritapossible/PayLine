@@ -37,4 +37,14 @@ describe("fetchCbnUsdRate", () => {
     const down = (async () => new Response("", { status: 503 })) as typeof fetch;
     await expect(fetchCbnUsdRate("2026-12-15", down)).rejects.toThrow(ReferenceRateError);
   });
+
+  it("gives up on a feed that never answers", async () => {
+    const hung = ((_url: string, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+      })) as typeof fetch;
+    await expect(fetchCbnUsdRate("2026-12-15", hung, 20)).rejects.toThrow(/did not answer within 0.02s/);
+    const refused = (async () => Promise.reject(new TypeError("fetch failed"))) as typeof fetch;
+    await expect(fetchCbnUsdRate("2026-12-15", refused)).rejects.toThrow(/unreachable: fetch failed/);
+  });
 });

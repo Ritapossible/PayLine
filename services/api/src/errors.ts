@@ -8,12 +8,14 @@ export const ERROR_STATUS = {
   quote_expired: 410,
   identity_in_use: 409,
   identity_conflict: 409,
+  idempotency_conflict: 409,
   quote_used: 409,
   reference_used: 409,
   account_not_found: 422,
   invalid_amount: 422,
   over_payment_limit: 422,
   over_daily_limit: 422,
+  over_key_limit: 422,
   payer_busy: 409,
   destination_changed: 409,
   transaction_expired: 410,
@@ -24,19 +26,23 @@ export const ERROR_STATUS = {
   bank_account_unknown: 422,
   too_many_keys: 422,
   too_many_endpoints: 422,
+  too_many_funding_intents: 422,
   burn_already_linked: 409,
   invalid_claim: 400,
   receipt_not_paid: 409,
   receipt_not_committed: 409,
   claim_not_provable: 422,
   rate_limited: 429,
+  relayer_budget_exceeded: 429,
   upstream_error: 502,
   bank_unavailable: 503,
   anchor_unavailable: 503,
+  anchor_busy: 503,
   sign_in_unavailable: 503,
   chain_unavailable: 503,
   private_proofs_unavailable: 503,
   rate_check_failed: 503,
+  x402_unavailable: 503,
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_STATUS;
@@ -49,6 +55,8 @@ export class ApiError extends Error {
   constructor(
     readonly code: ErrorCode,
     message: string,
+    /** Sent as Retry-After when set. */
+    readonly retryAfterSeconds: number | null = null,
   ) {
     super(message);
     this.status = ERROR_STATUS[code];

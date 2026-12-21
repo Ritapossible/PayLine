@@ -11,7 +11,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Liveness check */
+        /**
+         * Health check, with the database and the worker
+         * @description Checks Postgres (503 when it does not answer within 2 seconds). On the copy that holds the worker lock, `worker.loops` says when each worker loop (payout sync, payroll sync, funding sync, webhook delivery) last finished a pass; on other copies `worker.leader` is false.
+         */
         get: operations["health"];
         put?: never;
         post?: never;
@@ -139,7 +142,7 @@ export interface paths {
         put?: never;
         /**
          * Create an API key
-         * @description The secret (`pl_test_...`) is in this response only. At most 20 active keys per organization.
+         * @description The secret (`pl_test_...`) is in this response only. At most 20 active keys per organization. Optional daily limits cap the naira and the USDC of payouts created with the key per rolling 24 hours (`422 over_key_limit`).
          */
         post: operations["createApiKey"];
         delete?: never;
@@ -165,7 +168,11 @@ export interface paths {
         delete: operations["revokeApiKey"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Set or clear an API key's daily limits
+         * @description Signed-in owner only. Send the limits to change; `null` removes one. They apply to payouts created from now on, counting the key's payouts of the last 24 hours (expired ones excluded).
+         */
+        patch: operations["updateApiKey"];
         trace?: never;
     };
     "/v1/banks": {
@@ -856,11 +863,13 @@ export interface paths {
         /**
          * Pay a bank account in naira with the agent's own USDC over x402
          * @description Without a payment header: `402` with x402 v2 requirements (also in the
-         *     `PAYMENT-REQUIRED` header), the firm quote and the payout. Sign the USDC
+         *     `PAYMENT-REQUIRED` header), the firm quote and the payout. The quote's
+         *     `bank.account_name` is masked to first letters (`A** O*****`): check
+         *     the full name with the keyless name check first. Sign the USDC
          *     transfer and repeat the same request with `PAYMENT-SIGNATURE`
          *     (`X-PAYMENT` for v1 clients): `200` once settled, `202` while a
          *     settlement is in flight. Limits (per payout and per 24 hours, for the
-         *     paying wallet, the refund wallet and the bank account) are enforced in
+         *     verified paying wallet and the bank account) are enforced in
          *     code. 30 creations a minute per caller.
          */
         post: operations["createX402Payout"];
@@ -887,6 +896,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/public/receipts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Any payout's receipt with its on-chain proof, public by payout id (120 reads a minute per caller)
+         * @description No key: the payout id (80 random bits) is the link to share with a payee. Answers only once the payout's receipt is written on-chain; before that, and for an unknown id, 404. The same shape as `GET /v1/receipts/{id}`: amounts, executed and CBN rates, the gap, the fee on its own line, the masked bank account, and `on_chain`.
+         */
+        get: operations["getPublicReceipt"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/x402/payouts/{id}/receipt": {
         parameters: {
             query?: never;
@@ -894,7 +923,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** An x402 payout's receipt with its on-chain proof */
+        /**
+         * An x402 payout's receipt with its on-chain proof
+         * @description The account holder's name is masked until the payout is funded.
+         */
         get: operations["getX402Receipt"];
         put?: never;
         post?: never;
@@ -916,11 +948,14 @@ export interface webhooks {
         get?: never;
         put?: never;
         /**
-         * A payout event, signed with the endpoint secret
+         * A payout or payroll run event, signed with the endpoint secret
          * @description Headers: `Payline-Signature: t=<unix>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">`,
          *     `Payline-Event-Id`, `Payline-Event-Type`. Reject signatures older than 5
          *     minutes. Any 2xx within 10 seconds acknowledges; anything else is
          *     retried with backoff for 24 hours. Events for one payout arrive in order.
+         *     `payout.*` events carry `data.payout`; `payroll_run.settled`, sent once
+         *     when every leg of a run that landed has reached a final status, carries
+         *     `data.payroll_run`.
          */
         post: {
             parameters: {
@@ -940,6 +975,8 @@ export interface webhooks {
                         network: components["schemas"]["Network"];
                         data: {
                             payout: components["schemas"]["Payout"];
+                        } | {
+                            payroll_run: components["schemas"]["PayrollRun"];
                         };
                     };
                 };
@@ -980,9 +1017,36 @@ export interface components {
         StellarAccount: string;
         /** @constant */
         Settlement: "Live Stellar Testnet settlement · sandbox bank payout";
+        Health: {
+            ok: boolean;
+            /** @enum {string} */
+            database: "up" | "down";
+            worker: null | {
+                leader: boolean;
+                /** Format: date-time */
+                leader_since: string | null;
+                loops: {
+                    [key: string]: {
+                        passes: number;
+                        /** Format: date-time */
+                        last_started_at: string | null;
+                        /** Format: date-time */
+                        last_ok_at: string | null;
+                        /** Format: date-time */
+                        last_error_at: string | null;
+                        /**
+                         * @description Set to failed once a pass of this loop has failed (when is last_error_at); the error text is only in the logs.
+                         * @enum {string|null}
+                         */
+                        last_error: "failed" | null;
+                    };
+                };
+            };
+            network?: components["schemas"]["Network"];
+        };
         Error: {
             /** @enum {string} */
-            code: "invalid_request" | "unauthorized" | "invalid_key" | "forbidden" | "not_found" | "quote_expired" | "identity_in_use" | "identity_conflict" | "quote_used" | "reference_used" | "account_not_found" | "invalid_amount" | "over_payment_limit" | "over_daily_limit" | "over_wallet_limit" | "payer_busy" | "too_many_keys" | "too_many_endpoints" | "burn_already_linked" | "invalid_claim" | "receipt_not_paid" | "receipt_not_committed" | "claim_not_provable" | "private_proofs_unavailable" | "rate_check_failed" | "rate_limited" | "upstream_error" | "bank_unavailable" | "anchor_unavailable" | "sign_in_unavailable" | "chain_unavailable" | "destination_changed" | "transaction_expired" | "transaction_mismatch" | "payee_not_ready" | "treasury_short" | "bank_account_unknown" | "internal";
+            code: "invalid_request" | "unauthorized" | "invalid_key" | "forbidden" | "not_found" | "quote_expired" | "identity_in_use" | "identity_conflict" | "idempotency_conflict" | "quote_used" | "reference_used" | "account_not_found" | "invalid_amount" | "over_payment_limit" | "over_daily_limit" | "over_key_limit" | "over_wallet_limit" | "payer_busy" | "too_many_keys" | "too_many_endpoints" | "too_many_funding_intents" | "burn_already_linked" | "invalid_claim" | "receipt_not_paid" | "receipt_not_committed" | "claim_not_provable" | "private_proofs_unavailable" | "rate_check_failed" | "rate_limited" | "relayer_budget_exceeded" | "upstream_error" | "bank_unavailable" | "anchor_unavailable" | "anchor_busy" | "sign_in_unavailable" | "chain_unavailable" | "destination_changed" | "transaction_expired" | "transaction_mismatch" | "payee_not_ready" | "treasury_short" | "bank_account_unknown" | "x402_unavailable" | "internal";
             message: string;
             network?: components["schemas"]["Network"];
         };
@@ -1016,8 +1080,16 @@ export interface components {
             last_used_at: string | null;
             /** Format: date-time */
             revoked_at: string | null;
+            /** @description Most naira of payouts created with this key per rolling 24 hours; null: no limit */
+            daily_limit_ngn: string | null;
+            /** @description Most USDC (payout totals) created with this key per rolling 24 hours; null: no limit */
+            daily_limit_usdc: string | null;
             network?: components["schemas"]["Network"];
         };
+        /** @description Naira per rolling 24 hours, above zero; null for no limit. */
+        DailyLimitNgn: string | null;
+        /** @description USDC per rolling 24 hours, above zero; null for no limit. */
+        DailyLimitUsdc: string | null;
         Bank: {
             code: string;
             name: string;
@@ -1531,7 +1603,7 @@ export interface components {
             received_at?: string | null;
             failure?: {
                 /** @enum {string} */
-                code: "ambiguous_burn" | "message_mismatch" | "nonce_used" | "receive_refused" | "receive_failed";
+                code: "ambiguous_burn" | "message_mismatch" | "nonce_used" | "receive_refused" | "receive_failed" | "attestation_timeout";
                 message: string;
             } | null;
             /** Format: date-time */
@@ -1625,6 +1697,8 @@ export interface components {
     };
     parameters: {
         Id: string;
+        /** @description Optional. The first request with a key runs and its answer is kept for 24 hours; a repeat with the same key, route and body gets the same answer (header `idempotent-replayed: true`) without running again. The same key with another body, or while the first is still running, answers 409 `idempotency_conflict`. A request that failed keeps nothing. */
+        IdempotencyKey: string;
     };
     requestBodies: never;
     headers: never;
@@ -1641,17 +1715,22 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The server is up. */
+            /** @description The server and its database are up. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        /** @constant */
-                        ok: true;
-                        network?: components["schemas"]["Network"];
-                    };
+                    "application/json": components["schemas"]["Health"];
+                };
+            };
+            /** @description The database does not answer. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Health"];
                 };
             };
         };
@@ -1854,6 +1933,8 @@ export interface operations {
             content: {
                 "application/json": {
                     name: string;
+                    daily_limit_ngn?: components["schemas"]["DailyLimitNgn"];
+                    daily_limit_usdc?: components["schemas"]["DailyLimitUsdc"];
                 };
             };
         };
@@ -1895,6 +1976,39 @@ export interface operations {
                     "application/json": components["schemas"]["ApiKey"];
                 };
             };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    updateApiKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    daily_limit_ngn?: components["schemas"]["DailyLimitNgn"];
+                    daily_limit_usdc?: components["schemas"]["DailyLimitUsdc"];
+                };
+            };
+        };
+        responses: {
+            /** @description The key with its limits. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiKey"];
+                };
+            };
+            400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
@@ -1948,7 +2062,10 @@ export interface operations {
     createQuote: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Optional. The first request with a key runs and its answer is kept for 24 hours; a repeat with the same key, route and body gets the same answer (header `idempotent-replayed: true`) without running again. The same key with another body, or while the first is still running, answers 409 `idempotency_conflict`. A request that failed keeps nothing. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -2219,7 +2336,10 @@ export interface operations {
     invitePayee: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Optional. The first request with a key runs and its answer is kept for 24 hours; a repeat with the same key, route and body gets the same answer (header `idempotent-replayed: true`) without running again. The same key with another body, or while the first is still running, answers 409 `idempotency_conflict`. A request that failed keeps nothing. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -2272,7 +2392,10 @@ export interface operations {
     acceptInvite: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Optional. The first request with a key runs and its answer is kept for 24 hours; a repeat with the same key, route and body gets the same answer (header `idempotent-replayed: true`) without running again. The same key with another body, or while the first is still running, answers 409 `idempotency_conflict`. A request that failed keeps nothing. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
             path: {
                 id: components["parameters"]["Id"];
             };
@@ -2320,7 +2443,10 @@ export interface operations {
     registerBankAccount: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Optional. The first request with a key runs and its answer is kept for 24 hours; a repeat with the same key, route and body gets the same answer (header `idempotent-replayed: true`) without running again. The same key with another body, or while the first is still running, answers 409 `idempotency_conflict`. A request that failed keeps nothing. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -2376,7 +2502,10 @@ export interface operations {
     previewPayrollRun: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Optional. The first request with a key runs and its answer is kept for 24 hours; a repeat with the same key, route and body gets the same answer (header `idempotent-replayed: true`) without running again. The same key with another body, or while the first is still running, answers 409 `idempotency_conflict`. A request that failed keeps nothing. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -3109,6 +3238,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Payout"];
+                };
+            };
+            404: components["responses"]["Error"];
+            429: components["responses"]["Error"];
+        };
+    };
+    getPublicReceipt: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The receipt. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Receipt"];
                 };
             };
             404: components["responses"]["Error"];

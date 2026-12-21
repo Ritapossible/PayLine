@@ -1,8 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { GeistSans } from "geist/font/sans";
 import { GeistMono } from "geist/font/mono";
-import { PrivyAuthProvider } from "@/lib/privy";
-import { SessionProvider } from "@/lib/session";
 import { RELOAD_TO_TOP_SCRIPT } from "@/lib/reload-to-top";
 import "./globals.css";
 
@@ -21,11 +19,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <head>
         <script dangerouslySetInnerHTML={{ __html: RELOAD_TO_TOP_SCRIPT }} />
       </head>
-      <body className="min-h-dvh">
-        <PrivyAuthProvider>
-          <SessionProvider>{children}</SessionProvider>
-        </PrivyAuthProvider>
-      </body>
+      <body className="min-h-dvh">{children}</body>
     </html>
   );
 }

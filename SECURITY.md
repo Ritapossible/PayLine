@@ -33,12 +33,36 @@ These are accepted for the hackathon and written down so nobody reports them as 
 
 - **One key holds two roles on testnet.** The demo treasury account is also the contract admin (`scripts/deploy-registry.ts`). A real employer would use separate keys.
 - **Service keys live in environment variables.** The treasury, anchor, settler, fee, CCTP relayer, passkey relayer and signing secrets are plain env values. Before mainnet they would move to a KMS or HSM.
-- **The private-receipt trusted setup has one contribution.** Phase 2 of the Groth16 setup was run once by us (`PRIVATE_RECEIPTS.md`, "Trusted setup"). Whoever holds that contribution's randomness could forge proofs. A real launch needs a multi-party ceremony.
-- **Rate limits count per server copy.** The public-route limiter keeps its counts in memory, so several API copies each count on their own. Money limits for agents are in the database and hold across copies.
+- **The private-receipt trusted setup has one contribution.** Phase 2 of the Groth16 setup for the committed testnet key was run once by us, with its entropy on the command line (`PRIVATE_RECEIPTS.md`, "Trusted setup"). Whoever saw that entropy could forge proofs. The setup script now supports a multi-party ceremony with a beacon; a real launch must use it and redeploy.
+- **Rate limits are per minute and per caller.** Counts are kept in Postgres, so they hold across API copies (if Postgres stops answering, each copy counts in memory until it is back). Callers are told apart by IP (IPv6 by its /64) and, on signed-in routes, by organization too. A caller with many IPs still gets more. Money limits for agents and API keys are in the database and hold across copies.
 - **Webhook secrets derive from one master key.** `API_WEBHOOK_SECRET` derives every endpoint's secret. A database leak alone cannot forge deliveries, but a leak of that key exposes them all. The rotation plan is in `ARCHITECTURE.md`, "Webhooks".
 - **Passkey wallets are for people, not yet for employer treasuries.** Email and Google users can make a passkey wallet with an on-chain daily spending limit ([`docs/TREASURY_ACCOUNT.md`](docs/TREASURY_ACCOUNT.md)). The owner passkey can change that limit, so it guards against API keys and mistakes, not against the owner. A lost passkey that was not synced can't be recovered. Employer treasuries still sign with a Stellar wallet such as Freighter, and API keys cannot move treasury funds: payouts made with a key are funded per payout by deposit.
-- **The passkey relayer pays fees for every wallet.** It holds XLM only and is never a signer, but anyone signed in can make one wallet, so a flood of sign-ups could spend its XLM. Wallet creation is rate limited per person.
+- **The passkey relayer pays fees for every wallet.** It holds XLM only and is never a signer, but anyone signed in can make one wallet, and a passkey assertion proves only control of a P-256 key (a script can make one), so a flood of sign-ups could spend its XLM. Wallet creation, prepared transactions and sponsored calls are rate limited per person, and each person's sponsored fees are capped per rolling 24 hours (`PASSKEY_RELAYER_DAILY_XLM_PER_USER`). Many sign-ups still add up: watch the relayer's balance.
 - **The contract has no upgrade path.** Fixes need a new deployment with a new contract id.
+
+## Trust model: what each key can and cannot do
+
+The contracts limit what each key can do, but several facts on chain are still one key's word. This is the honest list for the registry (`contracts/payline_registry`), its bank-proof contract and the treasury account.
+
+**Payee owner** (the payee's own wallet). The only key that can set or change where a payee's money goes (`accept_invite`, `set_destination`), and the only key that can commit a payroll receipt for private proofs, choosing its own secret.
+
+**Registry admin.** Invites payees, removes them and invites removed payees back (`reinvite_payee`); a removed payee is paid again only after its owner accepts again with a destination of their choosing. Can, once, require bank proofs (`set_bank_proof`). Cannot set or change any destination, move money, change the config, the fee, the oracle guard or the settler, or upgrade the contract.
+
+**Treasury** (whoever signs for it). Authorizes `run_payroll`, which pays only registered, active payees, to the destinations their owners set, at the split, bank and USDC wallet the preview showed (`expected_*`; any change after the preview stops the run). Every naira leg's rate must pass the oracle guard. With the passkey treasury account, an API key can authorize only `run_payroll` and its transfers, within the daily limit; only the owner passkey can send USDC directly or change the limit.
+
+**Settler** (a hot key on the anchor host). This is the key to watch. It can:
+
+- write a single-payout receipt (`record_payout`) with amounts, rate, quote and bank reference hash of its choosing, as long as the rate passes the oracle guard and it names a non-zero deposit hash. One Stellar transaction may fund several payouts, so the same hash may back more than one receipt. The contract stores the `deposit_tx` it names (`payout_deposit`) but can't read that Stellar transaction, so whether the USDC really arrived is checked by comparing the two off chain;
+- mark any `Settled` receipt paid or refunded (`mark_bank_paid`, `mark_refunded`). That also removes it from what the anchor owes in `reserves()`, so a compromised settler can make the anchor's reserves look covered. If the admin has called `set_bank_proof`, marking paid needs a final zkTLS bank proof of the same transfer id; refunds never do;
+- choose the holder when committing a *single payout* receipt for private proofs (`commit_receipt`), because a payout has no payee account on chain. Those proofs are custodial (`PRIVATE_RECEIPTS.md`).
+
+It cannot touch payees, destinations, payroll legs, the treasury's money, the fee, the oracle guard, or a receipt's amounts and rates once written (receipts are append-only; only the bank outcome is added, once).
+
+**Rate-feed publisher.** Publishes the naira price the oracle guard compares against. It runs from the anchor host today, so the guard checks PayLine against PayLine (`docs/ORACLE.md`): a compromised anchor host could publish a matching bad price and quote, and short payees by up to the executed band (700 bps on new deployments, 500 bps on the 21 Dec one) per leg. An independent naira feed is required before mainnet.
+
+**Bank-proof attestor** (Reclaim's key, fixed at deploy). A proof shows the bank accepted (or settled) a transfer of the receipt's amount with the receipt's reference. It does **not** show which account received the naira (`docs/BANK_PROOF.md`). A dishonest attestor could sign a false claim.
+
+**Anchor.** Receives the USDC for naira legs and pays the banks off chain. `reserves().covered` compares its *whole* USDC balance with what it received for open legs; it is a floor, not segregated reserves.
 
 ## Supported versions
 

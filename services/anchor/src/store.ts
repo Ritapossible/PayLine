@@ -21,7 +21,8 @@ export const TRANSITIONS: Readonly<Record<PayoutStatus, readonly PayoutStatus[]>
   paid: [],
   refunded: [],
   expired: [],
-  needs_support: [],
+  // Only by an operator (support.ts): back to the step it stopped in, or on to refunding.
+  needs_support: ["funded", "settled", "paying_bank", "refunding"],
 };
 
 export interface QuoteRow {
@@ -78,6 +79,12 @@ export interface PayoutRow {
   readonly expectedPayer: string | null;
   /** The settled x402 transaction that funds this payout, once the owner has named it. */
   readonly expectedTx: string | null;
+  /** Tries of the current step that hit passing trouble, and when the next may start. */
+  readonly attempts: number;
+  readonly nextAttemptAt: Date | null;
+  readonly lastError: string | null;
+  /** For needs_support: the status it stopped in. */
+  readonly supportFrom: PayoutStatus | null;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 }
@@ -213,6 +220,10 @@ export function toPayout(r: Row): PayoutRow {
     account: optStr(r["account"]),
     expectedPayer: optStr(r["expected_payer"]),
     expectedTx: optStr(r["expected_tx"]),
+    attempts: Number(r["attempts"] ?? 0),
+    nextAttemptAt: r["next_attempt_at"] === null || r["next_attempt_at"] === undefined ? null : date(r["next_attempt_at"]),
+    lastError: optStr(r["last_error"]),
+    supportFrom: (optStr(r["support_from"]) as PayoutStatus | null) ?? null,
     createdAt: date(r["created_at"]),
     updatedAt: date(r["updated_at"]),
   };
@@ -312,7 +323,8 @@ export interface PayoutChanges {
   bankReference?: string;
   refundTx?: string;
   feeTx?: string;
-  failure?: string;
+  failure?: string | null;
+  supportFrom?: PayoutStatus | null;
 }
 
 const COLUMN: Record<keyof PayoutChanges, string> = {
@@ -327,6 +339,7 @@ const COLUMN: Record<keyof PayoutChanges, string> = {
   refundTx: "refund_tx",
   feeTx: "fee_tx",
   failure: "failure",
+  supportFrom: "support_from",
 };
 
 /**
@@ -341,7 +354,8 @@ export async function transition(
   changes: PayoutChanges = {},
 ): Promise<PayoutRow> {
   if (!TRANSITIONS[from].includes(to)) throw new TransitionError(`payout ${id}: ${from} -> ${to} is not allowed`);
-  const sets = ["status = $3", "updated_at = now()"];
+  // A new step starts with no retries behind it.
+  const sets = ["status = $3", "updated_at = now()", "attempts = 0", "next_attempt_at = null", "last_error = null"];
   const values: unknown[] = [id, from, to];
   for (const [key, value] of Object.entries(changes) as [keyof PayoutChanges, unknown][]) {
     if (value === undefined) continue;
@@ -358,9 +372,28 @@ export async function updateBankStatus(db: Queryable, id: string, status: Payout
   await db.query("update payouts set bank_status = $3, updated_at = now() where id = $1 and status = $2", [id, status, bankStatus]);
 }
 
+/** Payouts in `status` whose next try is due (those waiting out a retry delay are left for later). */
 export async function payoutsIn(db: Queryable, status: PayoutStatus, limit = 20): Promise<PayoutRow[]> {
-  const { rows } = await db.query("select * from payouts where status = $1 order by updated_at limit $2", [status, limit]);
+  const { rows } = await db.query(
+    "select * from payouts where status = $1 and (next_attempt_at is null or next_attempt_at <= now()) order by updated_at limit $2",
+    [status, limit],
+  );
   return rows.map((r) => toPayout(r as Row));
+}
+
+/**
+ * Counts one failed try of a payout's current step and holds the next one
+ * back. Returns the new count. The status is left alone, and so is
+ * `updated_at`: nothing about the payout changed.
+ */
+export async function deferPayout(db: Queryable, id: string, error: string): Promise<number> {
+  const { rows } = await db.query<{ attempts: number }>(
+    `update payouts set attempts = attempts + 1, last_error = $2,
+       next_attempt_at = now() + make_interval(secs => least(5 * power(2, least(attempts, 10)), 600))
+     where id = $1 returning attempts`,
+    [id, error.slice(0, 2000)],
+  );
+  return rows[0]?.attempts ?? 0;
 }
 
 export async function getCursor(db: Queryable, name: string): Promise<string | null> {

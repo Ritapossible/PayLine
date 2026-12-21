@@ -25,7 +25,7 @@ import type { FacilitatorClient } from "@x402/core/server";
 import type { PaymentPayload, PaymentRequirements, SettleResponse, SupportedResponse, VerifyResponse } from "@x402/core/types";
 import { ExactStellarScheme } from "@x402/stellar/exact/server";
 import { X402Service } from "../src/x402.js";
-import { RateLimiter, type LimitGroup } from "../src/rate-limit.js";
+import { PUBLIC_LIMITS, RateLimiter, type LimitGroup } from "../src/rate-limit.js";
 import { WebhookService } from "../src/webhooks.js";
 import { PayrollService } from "../src/payroll.js";
 import { FakeRegistry } from "./fake-registry.js";
@@ -34,6 +34,9 @@ import { FundingService } from "../src/funding.js";
 import { PasskeyWalletService } from "../src/passkey-wallets.js";
 
 export const USDC_SAC = new Asset("USDC", USDC_ISSUER).contractId(Networks.TESTNET);
+
+/** Every limit group at 10,000 a minute: tests share one caller IP. A test that checks a limit sets its own. */
+const GENEROUS = Object.fromEntries(Object.keys(PUBLIC_LIMITS).map((g) => [g, 10_000])) as Record<LimitGroup, number>;
 
 /**
  * Stands in for the x402.org facilitator. The payer is whatever the test put
@@ -183,7 +186,14 @@ export interface Harness {
 }
 
 export async function harness(
-  options: { privy?: boolean; passkey?: boolean; limits?: Partial<Record<LimitGroup, number>>; trustProxy?: number | readonly string[]; privateProofs?: Omit<PrivateProofOptions, "contractId"> } = {},
+  options: {
+    privy?: boolean;
+    passkey?: boolean;
+    limits?: Partial<Record<LimitGroup, number>>;
+    trustProxy?: number | readonly string[];
+    privateProofs?: Omit<PrivateProofOptions, "contractId">;
+    relayerDailyFeeStroops?: bigint;
+  } = {},
 ): Promise<Harness> {
   const db = createDb(url ?? "");
   await db.query(`drop schema if exists ${SCHEMA} cascade`);
@@ -227,6 +237,7 @@ export async function harness(
     limits: { perPaymentKobo: 5_000_000n, perDayKobo: 10_000_000n },
     accountRefSecret: "r".repeat(32),
     resourceUrl: `${BASE}/v1/x402/payouts`,
+    log: () => undefined,
   });
   // Test receivers listen on 127.0.0.1, so private addresses are allowed here (and refused in their own test).
   const webhooks = new WebhookService({ db, secretKey: "w".repeat(32), allowPrivate: true, timeoutMs: 2_000 });
@@ -242,12 +253,14 @@ export async function harness(
     receipts,
     anchor: client,
     referenceRate: () => Promise.resolve({ rate: 13_970_317_000n, rateDate: "2026-12-14" }),
+    ...(options.relayerDailyFeeStroops === undefined ? {} : { relayerDailyFeeStroops: options.relayerDailyFeeStroops }),
     now,
   });
   const passkeyWallets = new PasskeyWalletService({
     db,
     chain: registry,
     config: {
+      dailyFeeStroopsPerUser: 100_000_000n,
       relayer: registry.relayer,
       webauthnVerifier: PASSKEY_KIT.webauthnVerifier,
       thresholdPolicy: PASSKEY_KIT.thresholdPolicy,
@@ -293,7 +306,7 @@ export async function harness(
     ...(options.passkey === false ? {} : { passkeyWallets }),
     // Tests share one app and one caller IP, so keyless limits are generous unless a test sets its own.
     ...(options.trustProxy !== undefined ? { trustProxy: options.trustProxy } : {}),
-    limiter: new RateLimiter({ limits: options.limits ?? { resolve: 10_000, price: 10_000, x402: 10_000, read: 10_000, quote: 10_000, lookup: 10_000, payroll_preview: 10_000, private_proof: 10_000, passkey_wallet: 10_000 } }),
+    limiter: new RateLimiter({ limits: { ...GENEROUS, ...options.limits } }),
   });
 
   return {
@@ -341,5 +354,5 @@ export async function harness(
 export const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 
 export async function truncate(db: Db): Promise<void> {
-  await db.query("truncate passkey_challenges, passkey_wallets, funding_intents, prepared_txs, payroll_legs, payroll_runs, bank_accounts, webhook_deliveries, webhook_endpoints, events, payouts, quotes, agents, api_keys, identities, memberships, organizations, users, sep10_challenges cascade");
+  await db.query("truncate idempotency_keys, relayer_fees, rate_limits, passkey_challenges, passkey_wallets, funding_intents, prepared_txs, payroll_legs, payroll_runs, bank_accounts, webhook_deliveries, webhook_endpoints, events, payouts, quotes, agents, api_keys, identities, memberships, organizations, users, sep10_challenges cascade");
 }

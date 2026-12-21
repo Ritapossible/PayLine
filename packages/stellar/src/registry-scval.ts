@@ -36,6 +36,8 @@ export interface PayrollLeg {
   grossUsdc: bigint;
   expectedNairaBps: number;
   expectedBankRef: Buffer;
+  /** The payee's USDC wallet as previewed; the contract stops the run if it changed since. */
+  expectedUsdcWallet: string;
   ngnOut: bigint;
   quoteId: string;
 }
@@ -44,6 +46,7 @@ export function payrollLeg(l: PayrollLeg): xdr.ScVal {
   return xdr.ScVal.scvMap([
     entry("expected_bank_ref", xdr.ScVal.scvBytes(l.expectedBankRef)),
     entry("expected_naira_bps", u32(l.expectedNairaBps)),
+    entry("expected_usdc_wallet", address(l.expectedUsdcWallet)),
     entry("gross_usdc", i128(l.grossUsdc)),
     entry("ngn_out", i128(l.ngnOut)),
     entry("payee_id", u32(l.payeeId)),
@@ -160,6 +163,13 @@ export const RegistryError = {
   OracleStale: 25,
   ReferenceOffOracle: 26,
   RateOffOracle: 27,
+  OracleFromFuture: 28,
+  MissingDeposit: 29,
+  BankProofMissing: 30,
+  BankProofAlreadySet: 31,
+  BankProofWrongRegistry: 32,
+  PayeeNotRemoved: 33,
+  InvalidDate: 34,
 } as const;
 
 /** The rate guard's refusals: the payment itself was fine, the price check was not. */
@@ -168,6 +178,7 @@ export const ORACLE_ERRORS: readonly number[] = [
   RegistryError.OracleStale,
   RegistryError.ReferenceOffOracle,
   RegistryError.RateOffOracle,
+  RegistryError.OracleFromFuture,
 ];
 
 /** Reads the contract error code out of a failed simulation message ("Error(Contract, #12)"). */

@@ -43,9 +43,11 @@ export interface Price {
 }
 
 /**
- * Prices a fixed naira payout. Every step is integer math and rounds against
- * the anchor, never against the payee: the USDC needed is rounded up, so the
- * bank account always gets the full naira amount quoted.
+ * Prices a fixed naira payout. Every step is integer math and rounds in the
+ * anchor's favour, never against the payee: the offered rate is rounded down
+ * and the USDC needed (and the fee on it) rounded up, so the bank account
+ * always gets the full naira amount quoted and the payer pays at most a unit
+ * more than the exact price.
  */
 export function priceNairaPayout(input: PriceInput): Price {
   const { amountKobo, referenceRate } = input;

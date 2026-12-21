@@ -1,4 +1,4 @@
-import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyRequest, type FastifyServerOptions } from "fastify";
 import formbody from "@fastify/formbody";
 import multipart from "@fastify/multipart";
 import { BankRailError } from "@payline/bank-rail";
@@ -13,6 +13,7 @@ import type { ReferenceRate } from "@payline/shared";
 import { Sep10Error, type Sep10 } from "@payline/stellar";
 import { assetIds, priceBody, quoteBody, ratio, unboundQuoteBody } from "./sep38.js";
 import { registerSepRoutes } from "./sep.js";
+import { DAILY_NAME_CHECKS, RateLimited, RateLimiter, ipKey, spendNameCheck } from "./limits.js";
 import type { CustomerService } from "../sep/customers.js";
 import type { SepTransactions } from "../sep/transactions.js";
 
@@ -32,6 +33,20 @@ export interface ServerOptions {
   readonly logger?: boolean;
   /** SEP-6, SEP-12, SEP-24 and SEP-31. Left out, only SEP-10, SEP-38 and Payline's own routes are served. */
   readonly sep?: { readonly customers: CustomerService; readonly transactions: SepTransactions };
+  /**
+   * The SEP-10 accounts of Payline's own API (ANCHOR_API_CLIENTS). Only they
+   * may use Payline's private routes (/payouts, /bank-accounts, /payroll) and
+   * the payline_bank_* quote fields. Left out, nobody may.
+   */
+  readonly apiClients?: readonly string[];
+  /** How far to believe X-Forwarded-For (ANCHOR_TRUST_PROXY, as the API's API_TRUST_PROXY). */
+  readonly trustProxy?: boolean | number | readonly string[];
+  /** Per-minute limits; tests pass their own. */
+  readonly limiter?: RateLimiter;
+  /** Bank name checks per SEP-10 account per UTC day (not for API clients). */
+  readonly dailyNameChecks?: number;
+  /** What /health answers (health.ts). Left out, /health only says the HTTP side is up. */
+  readonly health?: () => Promise<{ readonly status: number; readonly body: unknown }>;
 }
 
 /** Errors that are the caller's fault, mapped to a status and a stable code. */
@@ -60,8 +75,71 @@ const QUOTE_STATUS: Record<QuoteError["code"], number> = {
 
 const CONTEXTS = ["sep6", "sep31"];
 
+/**
+ * Fastify's own `trustProxy: <number>` trusts nothing, so a hop count becomes a
+ * function: the socket peer and the next hops - 1 addresses are proxies, and the
+ * address before them is the caller (as services/api does).
+ */
+export function fastifyTrustProxy(trust: boolean | number | readonly string[] = false): NonNullable<FastifyServerOptions["trustProxy"]> {
+  if (typeof trust === "number") return (_address: string, hop: number) => hop < trust;
+  return typeof trust === "object" ? [...trust] : trust;
+}
+
+/** The path without its query string: SEP-6 queries carry names and account numbers, SEP-24 links a form token. */
+export const pathOnly = (url: string): string => url.split("?")[0] ?? url;
+
+/** The SEP routes a browser wallet calls from another origin. Payline's private routes are not among them. */
+export function isSepRoute(url: string): boolean {
+  const path = pathOnly(url);
+  if (path === "/.well-known/stellar.toml" || path === "/auth") return true;
+  if (path.startsWith("/sep24/form/")) return false; // the hosted form is a page, not an API
+  return ["/sep6/", "/sep24/", "/sep31/", "/sep38/", "/kyc/"].some((prefix) => path.startsWith(prefix));
+}
+
 export function buildServer(o: ServerOptions): FastifyInstance {
-  const app = Fastify({ logger: o.logger ?? false, bodyLimit: 16 * 1024 });
+  // Requests are logged by path only: no query strings, no headers.
+  const logger: FastifyServerOptions["logger"] = o.logger
+    ? { serializers: { req: (request: FastifyRequest) => ({ method: request.method, url: pathOnly(request.url), remoteAddress: request.ip }) } }
+    : false;
+  const app = Fastify({ logger, bodyLimit: 16 * 1024, trustProxy: fastifyTrustProxy(o.trustProxy) });
+  const apiClients = new Set(o.apiClients ?? []);
+  const limiter = o.limiter ?? new RateLimiter();
+  /** Whether the request carries a valid SEP-10 token of one of Payline's API clients. */
+  const isApiClientRequest = async (request: FastifyRequest): Promise<boolean> => {
+    if (!apiClients.size || !request.headers.authorization) return false;
+    try {
+      return apiClients.has(await o.sep10.verify(request.headers.authorization));
+    } catch {
+      return false;
+    }
+  };
+
+  // Every route but the health check and stellar.toml counts against the caller's per-minute limit.
+  app.addHook("onRequest", async (request, reply) => {
+    if (isSepRoute(request.url)) {
+      // SEP-1/10/6/12/24/31/38 are called by browser wallets on other origins. Tokens travel in the
+      // Authorization header, never cookies, so allowing any origin exposes nothing.
+      void reply.header("access-control-allow-origin", "*");
+    }
+    const path = pathOnly(request.url);
+    if (request.method === "OPTIONS" || path === "/health" || path === "/.well-known/stellar.toml") return;
+    // Payline's API calls from one address for everyone it serves; it has its own per-account limits.
+    if (await isApiClientRequest(request)) return;
+    limiter.hit("general_ip", ipKey(request.ip));
+  });
+  app.route({
+    method: "OPTIONS",
+    url: "*",
+    handler: (request, reply) => {
+      if (!isSepRoute(request.url)) return reply.status(404).send({ error: "not found", code: "not_found" });
+      return reply
+        .status(204)
+        .header("access-control-allow-methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+        .header("access-control-allow-headers", "Authorization, Content-Type")
+        .header("access-control-max-age", "600")
+        .send();
+    },
+  });
   const ids = assetIds(o.usdcIssuer);
   // SEP-12, SEP-24 and SEP-31 clients may send form or multipart bodies. Files are not accepted.
   void app.register(formbody, { bodyLimit: 16 * 1024 });
@@ -69,6 +147,7 @@ export function buildServer(o: ServerOptions): FastifyInstance {
 
   app.setErrorHandler((error, _request, reply) => {
     if (error instanceof HttpError) return reply.status(error.status).send({ error: error.message, code: error.code });
+    if (error instanceof RateLimited) return reply.status(429).header("retry-after", String(error.retryAfterSeconds)).send({ error: error.message, code: "rate_limited" });
     // SEP-12 and SEP-31 name this response: 403 with type authentication_required.
     if (error instanceof Sep10Error) return reply.status(403).send({ type: "authentication_required", error: error.message, code: "unauthorized" });
     if (error instanceof QuoteError) return reply.status(QUOTE_STATUS[error.code]).send({ error: error.message, code: error.code });
@@ -88,6 +167,28 @@ export function buildServer(o: ServerOptions): FastifyInstance {
 
   const authed = (request: FastifyRequest) => o.sep10.verify(request.headers.authorization);
 
+  /** Payline's private routes: only the API's own SEP-10 accounts. */
+  const apiClient = async (request: FastifyRequest): Promise<string> => {
+    const account = await authed(request);
+    if (!apiClients.has(account)) throw new HttpError(403, "forbidden", "this route is for Payline's API only");
+    return account;
+  };
+
+  /**
+   * Before any call that asks the bank for an account name: per-IP and
+   * per-account limits, and a daily cap per account (not for API clients).
+   */
+  const beforeBankCall = async (request: FastifyRequest, account: string): Promise<void> => {
+    if (apiClients.has(account)) {
+      // The API is one address serving everyone; only its account limit applies.
+      limiter.hit("bank_api_client", account);
+      return;
+    }
+    limiter.hit("bank_ip", ipKey(request.ip));
+    limiter.hit("bank_account", account);
+    await spendNameCheck(o.db, account, o.dailyNameChecks ?? DAILY_NAME_CHECKS);
+  };
+
   // SEP-10: a bad account or challenge at /auth is the client's request error (400).
   // A missing or bad token on the protected endpoints is 403 authentication_required.
   const asBadRequest = (error: unknown): never => {
@@ -103,7 +204,11 @@ export function buildServer(o: ServerOptions): FastifyInstance {
   };
   const challengeStepAsync = <T>(work: () => Promise<T>): Promise<T> => work().catch(asBadRequest);
 
-  app.get("/health", () => ({ ok: true }));
+  app.get("/health", async (_request, reply) => {
+    if (!o.health) return { ok: true };
+    const report = await o.health();
+    return reply.status(report.status).header("cache-control", "no-store").send(report.body);
+  });
 
   app.get("/.well-known/stellar.toml", (_request, reply) =>
     reply
@@ -270,6 +375,9 @@ export function buildServer(o: ServerOptions): FastifyInstance {
       if (b.payline_bank_code === undefined || b.payline_account_number === undefined) {
         throw new HttpError(400, "invalid_request", "send both payline_bank_code and payline_account_number, or neither");
       }
+      // Payline's extension: the quote names the account holder, so it is for Payline's API only.
+      if (!apiClients.has(account)) throw new HttpError(403, "forbidden", "payline_bank_code and payline_account_number are for Payline's API only; use SEP-12 for the bank account");
+      await beforeBankCall(request, account);
       const fixed = "buyKobo" in amount ? { amountKobo: amount.buyKobo } : { sellUsdc: amount.sellUsdc };
       const quote = await o.quotes.createQuote({ ...fixed, bankCode: b.payline_bank_code, accountNumber: b.payline_account_number, account });
       return reply.status(201).send(quoteBody(quote, ids));
@@ -292,6 +400,7 @@ export function buildServer(o: ServerOptions): FastifyInstance {
       transactions: o.sep.transactions,
       quotes: o.quotes,
       authed,
+      beforeBankCall,
       referenceRate: o.referenceRate,
       usdcIssuer: o.usdcIssuer,
       anchorAccount: o.anchorAccount,
@@ -314,7 +423,7 @@ export function buildServer(o: ServerOptions): FastifyInstance {
       },
     },
     async (request, reply) => {
-      const account = await authed(request);
+      const account = await apiClient(request);
       const b = request.body;
       const payout = await o.quotes.createPayout({
         quoteId: b.quote_id,
@@ -328,7 +437,7 @@ export function buildServer(o: ServerOptions): FastifyInstance {
   );
 
   app.get<{ Params: { id: string } }>("/payouts/:id", async (request) => {
-    const account = await authed(request);
+    const account = await apiClient(request);
     const payout = await ownPayout(request.params.id, account);
     return payoutBody(payout, await ownQuote(payout.quoteId, account));
   });
@@ -348,7 +457,7 @@ export function buildServer(o: ServerOptions): FastifyInstance {
       },
     },
     async (request) => {
-      const account = await authed(request);
+      const account = await apiClient(request);
       const owned = await ownPayout(request.params.id, account);
       const { payer, transaction } = request.body;
       if (transaction !== undefined) {
@@ -371,7 +480,7 @@ export function buildServer(o: ServerOptions): FastifyInstance {
   );
 
   app.delete<{ Params: { id: string } }>("/payouts/:id/payer", async (request) => {
-    const account = await authed(request);
+    const account = await apiClient(request);
     const owned = await ownPayout(request.params.id, account);
     await disarmPayout(o.db, owned.id);
     const now = await ownPayout(owned.id, account);
@@ -392,13 +501,14 @@ export function buildServer(o: ServerOptions): FastifyInstance {
       },
     },
     async (request) => {
-      const account = await authed(request);
+      const account = await apiClient(request);
+      await beforeBankCall(request, account);
       return bankAccountBody(await o.quotes.registerBankAccount({ bankCode: request.body.bank_code, accountNumber: request.body.account_number, account }));
     },
   );
 
   app.get<{ Params: { ref: string } }>("/bank-accounts/:ref", async (request) => {
-    const account = await authed(request);
+    const account = await apiClient(request);
     const found = await o.quotes.bankAccount(bankRefParam(request.params.ref), account);
     if (!found) throw new HttpError(404, "unknown_bank_account", "bank account not found");
     return bankAccountBody(found);
@@ -417,7 +527,7 @@ export function buildServer(o: ServerOptions): FastifyInstance {
       },
     },
     async (request, reply) => {
-      const account = await authed(request);
+      const account = await apiClient(request);
       if (request.body.sell_asset !== ids.usdc) throw new HttpError(400, "unsupported_pair", `this anchor sells ${ids.ngn} for ${ids.usdc}`);
       const quote = await o.quotes.createPayrollQuote({ sellUsdc: parseUsdc(request.body.sell_amount), bankRef: bankRefParam(request.body.bank_ref), account });
       return reply.status(201).send(payrollQuoteBody(quote, ids));
@@ -451,7 +561,7 @@ export function buildServer(o: ServerOptions): FastifyInstance {
       },
     },
     async (request) => {
-      const account = await authed(request);
+      const account = await apiClient(request);
       const b = request.body;
       const legs = await registerPayrollLegs(o.db, {
         runId: BigInt(b.run_id),
@@ -464,7 +574,7 @@ export function buildServer(o: ServerOptions): FastifyInstance {
   );
 
   app.get<{ Params: { runId: string } }>("/payroll/runs/:runId", async (request) => {
-    const account = await authed(request);
+    const account = await apiClient(request);
     if (!/^[0-9]{1,20}$/.test(request.params.runId)) throw new HttpError(400, "invalid_request", "run id must be digits");
     return { run_id: request.params.runId, legs: (await legsOfRun(o.db, account, BigInt(request.params.runId))).map(legBody) };
   });

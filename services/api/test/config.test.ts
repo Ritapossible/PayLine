@@ -27,6 +27,40 @@ describe("API config for a deployment", () => {
     expect(() => readConfig({ ...base(), PORT: "not-a-port" })).toThrow(ConfigError);
   });
 
+  it("on a host, requires API_BASE_URL and ANCHOR_URL instead of defaulting to localhost", () => {
+    const hosted = { ...base(), API_BASE_URL: "https://api.payline.test", ANCHOR_URL: "https://anchor.payline.test" };
+    for (const flag of [{ NODE_ENV: "production" }, { RAILWAY_ENVIRONMENT: "production" }]) {
+      expect(readConfig({ ...hosted, ...flag }).anchorUrl).toBe("https://anchor.payline.test");
+      expect(() => readConfig({ ...hosted, ...flag, API_BASE_URL: "" })).toThrow(/API_BASE_URL is not set/);
+      expect(() => readConfig({ ...hosted, ...flag, ANCHOR_URL: " " })).toThrow(/ANCHOR_URL is not set/);
+    }
+    // Locally the defaults still apply.
+    expect(readConfig(base())).toMatchObject({ baseUrl: "http://localhost:8788", anchorUrl: "http://localhost:8787" });
+  });
+
+  it("reads the database timeouts, with defaults", () => {
+    expect(readConfig(base())).toMatchObject({ dbConnectTimeoutMs: 10_000, dbStatementTimeoutMs: 30_000 });
+    expect(readConfig({ ...base(), DATABASE_STATEMENT_TIMEOUT_MS: "5000", DATABASE_CONNECT_TIMEOUT_MS: "2000" })).toMatchObject({
+      dbConnectTimeoutMs: 2_000,
+      dbStatementTimeoutMs: 5_000,
+    });
+    expect(() => readConfig({ ...base(), DATABASE_STATEMENT_TIMEOUT_MS: "0" })).toThrow(ConfigError);
+    expect(() => readConfig({ ...base(), DATABASE_CONNECT_TIMEOUT_MS: "soon" })).toThrow(ConfigError);
+  });
+
+  it("caps unpaid x402 requests at 300 a minute across callers unless told otherwise", () => {
+    expect(readConfig(base()).keylessQuotesPerMinute).toBe(300);
+    expect(readConfig({ ...base(), API_KEYLESS_QUOTES_PER_MINUTE: "50" }).keylessQuotesPerMinute).toBe(50);
+    expect(() => readConfig({ ...base(), API_KEYLESS_QUOTES_PER_MINUTE: "0" })).toThrow(ConfigError);
+    expect(() => readConfig({ ...base(), API_KEYLESS_QUOTES_PER_MINUTE: "lots" })).toThrow(ConfigError);
+  });
+
+  it("exits a worker stuck in one pass for 600 seconds unless told otherwise", () => {
+    expect(readConfig(base()).workerStaleMs).toBe(600_000);
+    expect(readConfig({ ...base(), API_WORKER_STALE_SECONDS: "120" }).workerStaleMs).toBe(120_000);
+    expect(() => readConfig({ ...base(), API_WORKER_STALE_SECONDS: "5" })).toThrow(ConfigError);
+  });
+
   it("refuses anything but testnet", () => {
     expect(() => readConfig({ ...base(), STELLAR_NETWORK: "public" })).toThrow(/testnet only/);
   });

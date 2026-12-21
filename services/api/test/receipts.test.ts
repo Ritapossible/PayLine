@@ -212,6 +212,48 @@ describe.skipIf(!url)("receipts with on-chain proof", () => {
     expect(r.json<{ code: string }>().code).toBe("private_proofs_unavailable");
   });
 
+  it("serves any payout's receipt publicly by id, only once the receipt is on-chain", async () => {
+    const { id, chainId, matching } = await paidPayout();
+    const pub = (pid: string) => h.app.inject({ method: "GET", url: `/v1/public/receipts/${pid}` });
+    // No receipt yet (unfunded): the same 404 as an unknown id, so an unpaid payout reveals nothing.
+    expect((await pub(id)).statusCode).toBe(404);
+    expect((await pub("po_unknown")).json()).toMatchObject({ code: "not_found" });
+    settle();
+    await read(id); // the dashboard (or the worker) records the anchor's state
+    h.receipts.receipts.set(chainId, matching);
+    const r = await pub(id);
+    expect(r.statusCode).toBe(200);
+    // The same shape as the signed-in receipt, with the bank account masked.
+    const strip = (b: ReceiptBody) => ({ ...b, on_chain: { ...b.on_chain, checked_at: null } });
+    expect(strip(r.json<ReceiptBody>())).toEqual(strip((await read(id)).json<ReceiptBody>()));
+    expect(r.json<ReceiptBody>()).toMatchObject({
+      payout_id: id,
+      status: "paid",
+      bank: { account_number: "******6789", account_name: "ADA OKAFOR" },
+      on_chain: { state: "verified", mismatches: [] },
+    });
+  });
+
+  it("reuses a public receipt for 30 seconds per id, but not an RPC outage", async () => {
+    const { id, chainId, matching } = await paidPayout();
+    settle();
+    await read(id);
+    const pub = () => h.app.inject({ method: "GET", url: `/v1/public/receipts/${id}` });
+    // The RPC is down: answered, not kept.
+    h.receipts.failing = true;
+    expect((await pub()).json<ReceiptBody>().on_chain.state).toBe("unavailable");
+    h.receipts.failing = false;
+    h.receipts.receipts.set(chainId, matching);
+    const reads = h.receipts.reads;
+    const first = await pub();
+    expect(first.json<ReceiptBody>().on_chain.state).toBe("verified");
+    expect(h.receipts.reads).toBe(reads + 1);
+    // Many opens of the same link: no new contract read, the same answer.
+    h.receipts.receipts.set(chainId, { ...matching, feeUsdc: 0n });
+    for (let i = 0; i < 5; i++) expect((await pub()).body).toBe(first.body);
+    expect(h.receipts.reads).toBe(reads + 1);
+  });
+
   it("still answers when the RPC is down", async () => {
     const { id } = await paidPayout();
     settle();
@@ -250,6 +292,8 @@ describe.skipIf(!url)("receipts with on-chain proof", () => {
       refundTx: null,
       ledger: 901,
     });
+    // The public read asks the anchor at most every few seconds per payout: let that time pass.
+    await h.db.query("update payouts set synced_at = now() - interval '1 minute' where id = $1", [payout.id]);
     const r = await h.app.inject({ method: "GET", url: `/v1/x402/payouts/${payout.id}/receipt` });
     expect(r.json<ReceiptBody>()).toMatchObject({ status: "paid", on_chain: { state: "verified", mismatches: [] } });
   });

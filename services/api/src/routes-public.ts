@@ -32,7 +32,7 @@ export function registerPublicRoutes(app: FastifyInstance, o: PublicRoutesOption
       },
     },
     async (request) => {
-      o.limiter.hit("resolve", request.ip);
+      await o.limiter.hitIp("resolve", request.ip);
       const r = await o.banks.resolve(request.body.bank_code, request.body.account_number);
       // The number is masked: the caller already has it, and responses get logged.
       return { bank_code: r.bankCode, bank_name: r.bankName, account_number: maskAccount(r.accountNumber), account_name: r.accountName };
@@ -43,7 +43,7 @@ export function registerPublicRoutes(app: FastifyInstance, o: PublicRoutesOption
     "/v1/public/price",
     { schema: { querystring: { type: "object", required: ["amount_ngn"], additionalProperties: false, properties: { amount_ngn: AMOUNT_NGN } } } },
     async (request) => {
-      o.limiter.hit("price", request.ip);
+      await o.limiter.hitIp("price", request.ip);
       const p = await o.payouts.indicativePrice(parseNgn(request.query.amount_ngn));
       return {
         amount_ngn: ngn(p.amountKobo),

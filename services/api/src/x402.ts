@@ -1,6 +1,6 @@
 // x402 for agents: an agent with no Payline account pays a Nigerian bank
-// account over HTTP. The first call answers 402 with a firm quote (and the
-// bank's account name) and x402 payment requirements for exactly the payout's
+// account over HTTP. The first call answers 402 with a firm quote (with the
+// account holder's name masked) and x402 payment requirements for exactly the payout's
 // total in USDC. The agent signs a USDC transfer and retries; we verify, check
 // the limits, tell the anchor which wallet will pay, then the facilitator
 // settles it on Stellar and the anchor takes it from there.
@@ -20,6 +20,7 @@ import type { PaymentPayload, PaymentRequired, PaymentRequirements, SettleRespon
 import { NGN_DECIMALS, formatUnits, newId } from "@payline/shared";
 import { withTransaction, type Db } from "./db.js";
 import { ApiError } from "./errors.js";
+import { maskName } from "./bodies.js";
 import type { Payout, PayoutService, Quote } from "./payouts.js";
 
 export const X402_NETWORK = "stellar:testnet";
@@ -32,7 +33,7 @@ const DAY_MS = 24 * 60 * 60_000;
 export interface AgentLimits {
   /** Largest single payout, in kobo. */
   readonly perPaymentKobo: bigint;
-  /** Most per rolling 24 hours, in kobo, for each paying wallet, each refund wallet and each bank account. */
+  /** Most per rolling 24 hours, in kobo, for each paying wallet and each bank account. */
   readonly perDayKobo: bigint;
 }
 
@@ -62,7 +63,15 @@ export interface X402ServiceOptions {
   readonly accountRefSecret: string;
   /** Public URL of the endpoint, shown in the 402. */
   readonly resourceUrl: string;
+  /**
+   * Resolves once the resource server knows the facilitator (its supported
+   * kinds). Until then every call answers 503 x402_unavailable, so the API can
+   * start and serve everything else while the facilitator is unreachable.
+   */
+  readonly ready?: () => Promise<void>;
   readonly now?: () => Date;
+  /** Where facilitator failures are logged; their text is never sent to the caller. */
+  readonly log?: (message: string) => void;
 }
 
 const naira = (kobo: bigint) => `₦${formatUnits(kobo, NGN_DECIMALS, NGN_DECIMALS)}`;
@@ -102,6 +111,13 @@ export class X402Service {
    * against the limits, settles once, and answers with the payout.
    */
   async handle(request: X402Request, paymentHeader: string | undefined): Promise<X402Outcome> {
+    if (this.#o.ready) {
+      try {
+        await this.#o.ready();
+      } catch {
+        throw new ApiError("x402_unavailable", "x402 payments are unavailable just now: the payment facilitator cannot be reached; try again shortly");
+      }
+    }
     if (!StrKey.isValidEd25519PublicKey(request.refundTo)) throw new ApiError("invalid_request", "refund_to must be a G... Stellar address (your agent's wallet)");
     const { limits } = this.#o;
     if (request.amountKobo > limits.perPaymentKobo) {
@@ -123,8 +139,9 @@ export class X402Service {
         throw new ApiError("quote_expired", "this payout's quote has expired; use a new reference");
       }
     } else {
-      // Checked before any quote exists, so an agent over its limit costs nothing. The payer is checked again once known.
-      await this.#checkDaily(request.amountKobo, { agent: request.refundTo, accountRef });
+      // Checked before any quote exists, so a bank account over its limit costs nothing. The paying wallet is
+      // checked once a payment names it: refund_to is chosen by the caller, so it is no identity to count against.
+      await this.#checkDaily(request.amountKobo, { accountRef });
       quote = await this.#o.payouts.createQuote(organizationId, {
         amountKobo: request.amountKobo,
         bankCode: request.bankCode,
@@ -168,7 +185,8 @@ export class X402Service {
     } catch (error) {
       // No answer: the transfer may or may not be on Stellar. Keep counting it, and let the anchor's watcher decide.
       await this.#o.db.query("update payouts set x402_state = 'unknown' where id = $1", [payout.id]);
-      throw new ApiError("upstream_error", `the facilitator did not confirm the payment (${(error as Error).message}); poll the payout before paying again`);
+      (this.#o.log ?? console.error)(`x402 payout ${payout.id}: settlement unconfirmed: ${error instanceof Error ? error.message : String(error)}`);
+      throw new ApiError("upstream_error", "the facilitator did not confirm the payment; poll the payout before paying again");
     }
     if (!settlement.success) {
       // Nothing moved, so the payout may be paid again, by this wallet or another. If the anchor cannot be
@@ -200,7 +218,7 @@ export class X402Service {
       requirements,
       {
         url: this.#o.resourceUrl,
-        description: `Pay ${naira(quote.amountKobo)} to ${quote.bank.accountName} at ${quote.bank.name} (Live Stellar Testnet settlement · sandbox bank payout)`,
+        description: `Pay ${naira(quote.amountKobo)} to ${maskName(quote.bank.accountName)} at ${quote.bank.name} (Live Stellar Testnet settlement · sandbox bank payout)`,
         mimeType: "application/json",
         serviceName: "Payline",
       },
@@ -219,32 +237,38 @@ export class X402Service {
       throw new ApiError("quote_expired", "this payout's quote has expired; use a new reference");
     }
     return withTransaction(this.#o.db, async (client) => {
-      const keys = [`x402:payer:${payer}`, `x402:agent:${request.refundTo}`, `x402:account:${accountRef.toString("hex")}`].sort();
+      const keys = [`x402:payer:${payer}`, `x402:account:${accountRef.toString("hex")}`].sort();
       for (const key of keys) await client.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [key]);
-      await this.#checkDaily(request.amountKobo, { payer, agent: request.refundTo, accountRef }, client);
+      await this.#checkDaily(request.amountKobo, { payer, accountRef }, client);
+      // Armed: the worker follows it at the usual pace from now on.
       const marked = await client.query(
-        "update payouts set x402_state = 'settling', x402_payer = $2, x402_at = now() where id = $1 and x402_state is null",
+        "update payouts set x402_state = 'settling', x402_payer = $2, x402_at = now(), next_sync_at = now() where id = $1 and x402_state is null",
         [payout.id, payer],
       );
       return marked.rowCount === 1;
     });
   }
 
-  async #checkDaily(amountKobo: bigint, who: { payer?: string; agent: string; accountRef: Buffer }, q: Pick<Db, "query"> = this.#o.db): Promise<void> {
+  /**
+   * The 24-hour totals for the paying wallet (verified by the facilitator, so
+   * it is the agent's real identity) and the bank account. The refund wallet
+   * is not counted: any caller can name any wallet there, so counting it would
+   * let one agent use up another's allowance.
+   */
+  async #checkDaily(amountKobo: bigint, who: { payer?: string; accountRef: Buffer }, q: Pick<Db, "query"> = this.#o.db): Promise<void> {
     const since = new Date(this.#now().getTime() - DAY_MS);
-    const { rows } = await q.query<{ payer: string; agent: string; account: string }>(
+    const { rows } = await q.query<{ payer: string; account: string }>(
       `select
          coalesce(sum(p.amount_kobo) filter (where p.x402_payer = $2), 0)::text as payer,
-         coalesce(sum(p.amount_kobo) filter (where p.created_by_agent = $3), 0)::text as agent,
-         coalesce(sum(p.amount_kobo) filter (where q.account_ref = $4), 0)::text as account
+         coalesce(sum(p.amount_kobo) filter (where q.account_ref = $3), 0)::text as account
        from payouts p join quotes q on q.id = p.quote_id
        where p.x402_state is not null and p.x402_at > $1`,
-      [since, who.payer ?? null, who.agent, who.accountRef],
+      [since, who.payer ?? null, who.accountRef],
     );
     const used = rows[0];
     const cap = this.#o.limits.perDayKobo;
     const over = (spent: string | undefined) => BigInt(spent ?? "0") + amountKobo > cap;
-    if (over(used?.payer) || over(used?.agent)) {
+    if (over(used?.payer)) {
       throw new ApiError("over_daily_limit", `this wallet has reached the agent limit of ${naira(cap)} per 24 hours on testnet`);
     }
     if (over(used?.account)) throw new ApiError("over_daily_limit", `this bank account has reached the agent limit of ${naira(cap)} per 24 hours on testnet`);

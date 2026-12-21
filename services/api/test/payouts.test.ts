@@ -1,8 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Keypair } from "@stellar/stellar-sdk";
-import { anchorReference } from "../src/payouts.js";
+import type { AnchorPayout } from "../src/anchor.js";
+import { anchorReference, moveAllowed } from "../src/payouts.js";
 import { csvField } from "../src/routes-payouts.js";
 import { CONTRACT_ID, bearer, harness, truncate, url, type Harness } from "./helpers.js";
+import { ABANDONED_AFTER_MS } from "../src/idempotency.js";
 
 interface QuoteBody {
   id: string;
@@ -107,6 +109,75 @@ describe.skipIf(!url)("banks, quotes and payouts", () => {
       expect(q.id).toMatch(/^qt_[0-9A-Z]{26}$/);
       const read = await h.app.inject({ method: "GET", url: `/v1/quotes/${q.id}`, headers: bearer(user) });
       expect(read.json<QuoteBody>().id).toBe(q.id);
+    });
+
+    it("honours Idempotency-Key on quotes: one quote per key, a different body refused", async () => {
+      const withKey = (key: string, payload: Record<string, string> = {}, token = key_) =>
+        h.app.inject({
+          method: "POST",
+          url: "/v1/quotes",
+          headers: { ...bearer(token), "idempotency-key": key },
+          payload: { amount_ngn: "50000", bank_code: "058", account_number: "0123456789", ...payload },
+        });
+      const key_ = key;
+      const first = await withKey("quote-1");
+      expect(first.statusCode).toBe(201);
+      const again = await withKey("quote-1");
+      expect(again.statusCode).toBe(201);
+      expect(again.headers["idempotent-replayed"]).toBe("true");
+      expect(again.json<QuoteBody>().id).toBe(first.json<QuoteBody>().id);
+      expect(h.anchor.calls.filter((c) => c === "POST /sep38/quote")).toHaveLength(1);
+      // The same key with another body is refused; keys are per organization.
+      const other = await withKey("quote-1", { amount_ngn: "20000" });
+      expect(other.statusCode).toBe(409);
+      expect(other.json()).toMatchObject({ code: "idempotency_conflict" });
+      const stranger = await h.privyToken("did:privy:idem02");
+      expect((await withKey("quote-1", {}, stranger)).headers["idempotent-replayed"]).toBeUndefined();
+      // A request that failed keeps nothing: the same key works once the problem is fixed.
+      const failed = await withKey("quote-2", { account_number: "0000000000" });
+      expect(failed.statusCode).toBe(422);
+      expect((await withKey("quote-2")).statusCode).toBe(201);
+      // A repeat while the first is still running is refused rather than run twice.
+      await h.db.query("insert into idempotency_keys (organization_id, key, route, request_hash) select organization_id, 'quote-3', 'POST /v1/quotes', $1 from api_keys limit 1", [
+        Buffer.alloc(32),
+      ]);
+      expect((await withKey("quote-3")).json()).toMatchObject({ code: "idempotency_conflict" });
+      expect((await withKey("x".repeat(256))).statusCode).toBe(400);
+    });
+
+    it("lets a repeat take over an Idempotency-Key whose first request died without an answer", async () => {
+      const withKey = (k: string) =>
+        h.app.inject({
+          method: "POST",
+          url: "/v1/quotes",
+          headers: { ...bearer(key), "idempotency-key": k },
+          payload: { amount_ngn: "50000", bank_code: "058", account_number: "0123456789" },
+        });
+      expect((await withKey("died-1")).statusCode).toBe(201);
+      // As if the process had stopped mid-request: the row is claimed, with no answer.
+      const orphan = (ageMs: number) =>
+        h.db.query("update idempotency_keys set status_code = null, response = null, created_at = $2 where key = $1", ["died-1", new Date(Date.now() - ageMs)]);
+      const quotes = () => h.anchor.calls.filter((c) => c === "POST /sep38/quote").length;
+
+      // Still within the window: it may be running, so a repeat is refused.
+      await orphan(ABANDONED_AFTER_MS - 30_000);
+      const running = await withKey("died-1");
+      expect(running.statusCode).toBe(409);
+      expect(running.json<{ message: string }>().message).toMatch(/still running/);
+
+      // Past it: the repeat runs in its place, once, and its answer is kept.
+      await orphan(ABANDONED_AFTER_MS + 30_000);
+      const before = quotes();
+      const both = await Promise.all([withKey("died-1"), withKey("died-1")]);
+      // One runs; the other is refused while it runs, or replays its answer if it came second.
+      expect(quotes()).toBe(before + 1);
+      const ran = both.filter((r) => r.statusCode === 201 && r.headers["idempotent-replayed"] === undefined);
+      expect(ran).toHaveLength(1);
+      const id = ran[0]?.json<QuoteBody>().id;
+      for (const r of both) expect(r.statusCode === 409 || r.json<QuoteBody>().id === id).toBe(true);
+      const replay = await withKey("died-1");
+      expect(replay.headers["idempotent-replayed"]).toBe("true");
+      expect(replay.json<QuoteBody>().id).toBe(id);
     });
 
     it("keeps quotes to their organization", async () => {
@@ -244,6 +315,96 @@ describe.skipIf(!url)("banks, quotes and payouts", () => {
       expect(events.rows.map((e) => e.type)).toEqual(["payout.settled", "payout.paid"]);
     });
 
+    it("ignores a stale anchor read applied after a newer one: no step back, no second webhook", async () => {
+      const p = (await payout({ quote_id: (await newQuote()).id, reference: "race-1" })).json<PayoutBody>();
+      const stored = await h.payouts.stored(p.id);
+      if (!stored) throw new Error("no payout");
+      const read = (o: Partial<AnchorPayout>): AnchorPayout => ({
+        id: stored.anchorPayoutId,
+        status: "awaiting_funds",
+        quoteId: "q",
+        reference: "r",
+        depositAddress: stored.depositAddress,
+        fundsDeadline: stored.fundsDeadline,
+        totalUsdc: stored.totalUsdc,
+        refundTo: null,
+        depositTx: null,
+        receiptTx: null,
+        refundTx: null,
+        bankStatus: null,
+        bankTransferId: null,
+        bankReference: null,
+        failure: null,
+        updatedAt: null,
+        ...o,
+      });
+      // A GET read the anchor while it was paying the bank; the worker then read it as paid, and wrote first.
+      const older = read({ status: "paying_bank", depositTx: "d".repeat(64), receiptTx: "r".repeat(64), bankTransferId: "T-1" });
+      const newer = read({ status: "paid", depositTx: "d".repeat(64), receiptTx: "r".repeat(64), bankTransferId: "T-1", bankReference: "API-TRANSFER-9" });
+      expect((await h.payouts.apply(p.id, newer)).status).toBe("paid");
+      const after = await h.payouts.apply(p.id, older);
+      expect(after).toMatchObject({ status: "paid", bankReference: "API-TRANSFER-9", receiptTx: "r".repeat(64) });
+      // And again from the top: an old read without the receipt must not clear it or send payout.settled twice.
+      expect((await h.payouts.apply(p.id, read({ status: "awaiting_funds" }))).status).toBe("paid");
+      expect((await h.payouts.apply(p.id, newer)).status).toBe("paid");
+      const events = await h.db.query<{ type: string }>("select type from events where payout_id = $1 order by seq", [p.id]);
+      expect(events.rows.map((e) => e.type)).toEqual(["payout.settled", "payout.paid"]);
+
+      // Between non-final statuses too: settled read after paying_bank is ignored, and a lost receipt stays.
+      const q = (await payout({ quote_id: (await newQuote()).id, reference: "race-2" })).json<PayoutBody>();
+      const s2 = await h.payouts.stored(q.id);
+      const r2 = (o: Partial<AnchorPayout>) => ({ ...read(o), id: s2?.anchorPayoutId ?? "" });
+      await h.payouts.apply(q.id, r2({ status: "paying_bank", receiptTx: "s".repeat(64) }));
+      expect(await h.payouts.apply(q.id, r2({ status: "settled", receiptTx: null }))).toMatchObject({ status: "paying_bank", receiptTx: "s".repeat(64) });
+      const settledEvents = await h.db.query("select 1 from events where payout_id = $1 and type = 'payout.settled'", [q.id]);
+      expect(settledEvents.rowCount).toBe(1);
+    });
+
+    it("ignores a read older than the last one applied, by the anchor's updated_at: no step back into needs_support", async () => {
+      const p = (await payout({ quote_id: (await newQuote()).id, reference: "support-1" })).json<PayoutBody>();
+      const stored = await h.payouts.stored(p.id);
+      if (!stored) throw new Error("no payout");
+      const read = (status: AnchorPayout["status"], at: string, o: Partial<AnchorPayout> = {}): AnchorPayout => ({
+        id: stored.anchorPayoutId,
+        status,
+        quoteId: "q",
+        reference: "r",
+        depositAddress: stored.depositAddress,
+        fundsDeadline: stored.fundsDeadline,
+        totalUsdc: stored.totalUsdc,
+        refundTo: null,
+        depositTx: "d".repeat(64),
+        receiptTx: "r".repeat(64),
+        refundTx: null,
+        bankStatus: null,
+        bankTransferId: null,
+        bankReference: null,
+        failure: null,
+        updatedAt: new Date(at),
+        ...o,
+      });
+      // The payout stopped for a person; the operator sent it back to the bank step.
+      expect((await h.payouts.apply(p.id, read("needs_support", "2026-12-21T10:00:00Z", { failure: "bank refused 5 times" }))).status).toBe("needs_support");
+      expect((await h.payouts.apply(p.id, read("paying_bank", "2026-12-21T10:05:00Z"))).status).toBe("paying_bank");
+      // A slow GET that read it before the retry lands last: its status could follow ours, but it is older.
+      const late = await h.payouts.apply(p.id, read("needs_support", "2026-12-21T10:00:00Z", { failure: "bank refused 5 times" }));
+      expect(late).toMatchObject({ status: "paying_bank", failure: null });
+      // A newer read still applies, and a read without updated_at falls back to the status order.
+      expect((await h.payouts.apply(p.id, read("needs_support", "2026-12-21T10:09:00Z", { failure: "bank refused again" }))).status).toBe("needs_support");
+      expect((await h.payouts.apply(p.id, read("paying_bank", "2026-12-21T10:01:00Z", { updatedAt: null }))).status).toBe("paying_bank");
+      const { rows } = await h.db.query<{ anchor_updated_at: Date }>("select anchor_updated_at from payouts where id = $1", [p.id]);
+      expect(rows[0]?.anchor_updated_at.toISOString()).toBe("2026-12-21T10:09:00.000Z");
+    });
+
+    it("maps an anchor refusal on a payout read to the API's own error, not a 500", async () => {
+      const p = (await payout({ quote_id: (await newQuote()).id, reference: "gone-1" })).json<PayoutBody>();
+      h.anchor.failWith = { status: 404, code: "not_found" };
+      const res = await h.app.inject({ method: "GET", url: `/v1/payouts/${p.id}`, headers: bearer(key) });
+      h.anchor.failWith = null;
+      expect(res.statusCode).toBe(502);
+      expect(res.json()).toMatchObject({ code: "upstream_error" });
+    });
+
     it("answers with the last known state while the anchor is down", async () => {
       const p = (await payout({ quote_id: (await newQuote()).id, reference: "down-1" })).json<PayoutBody>();
       h.anchor.failWith = { status: 503, code: "internal" };
@@ -330,5 +491,26 @@ describe("helpers", () => {
     expect(csvField('a,"b"')).toBe('"a,""b"""');
     expect(csvField("=1+1")).toBe("'=1+1");
     expect(csvField("@SUM(A1)")).toBe("'@SUM(A1)");
+    // A negative gap (the payee got more than the CBN rate) stays a number.
+    expect(csvField(-5)).toBe("-5");
+    expect(csvField("-5")).toBe("'-5");
+  });
+
+  it("never moves a payout back, and never out of a final status", () => {
+    expect(moveAllowed("awaiting_funds", "funded")).toBe(true);
+    expect(moveAllowed("settled", "settled")).toBe(true);
+    expect(moveAllowed("paying_bank", "refunding")).toBe(true);
+    expect(moveAllowed("settled", "paid")).toBe(true);
+    expect(moveAllowed("paying_bank", "settled")).toBe(false);
+    expect(moveAllowed("refunding", "paying_bank")).toBe(false);
+    expect(moveAllowed("paid", "paying_bank")).toBe(false);
+    expect(moveAllowed("paid", "refunded")).toBe(false);
+    expect(moveAllowed("expired", "funded")).toBe(false);
+    expect(moveAllowed("paid", "paid")).toBe(true);
+    // The anchor's operator can send a payout on from needs_support, never back to waiting for funds.
+    expect(moveAllowed("paying_bank", "needs_support")).toBe(true);
+    expect(moveAllowed("needs_support", "paying_bank")).toBe(true);
+    expect(moveAllowed("needs_support", "refunding")).toBe(true);
+    expect(moveAllowed("needs_support", "awaiting_funds")).toBe(false);
   });
 });

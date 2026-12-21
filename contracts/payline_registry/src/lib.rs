@@ -10,12 +10,16 @@
 //! - Private receipts (`commit_receipt`, `verify_receipt_proof`) only read
 //!   receipts: they add a Poseidon Merkle tree of paid receipts beside them
 //!   and a Groth16 verifier. See `zk.rs` and `PRIVATE_RECEIPTS.md`.
-//! - Every naira rate is checked against two SEP-40 oracles before its
-//!   receipt is written (`oracle.rs`, `docs/ORACLE.md`).
+//! - Every naira rate is checked against the oracle cross rate of two SEP-40
+//!   feeds before its receipt is written (`oracle.rs`, `docs/ORACLE.md`).
 //! - The contract keeps what the anchor owes on unconfirmed naira legs, so
 //!   anyone can compare it with the anchor's USDC (`reserves`).
+//! - The settler is trusted for what it records (see SECURITY.md, "Trust
+//!   model"). An admin can, once, require a final zkTLS bank proof before a
+//!   receipt is marked paid (`set_bank_proof`). It is off by default.
 #![no_std]
 
+mod bank_proof;
 mod math;
 mod oracle;
 mod poseidon;
@@ -37,8 +41,15 @@ pub use types::{
 };
 pub use zk::TREE_DEPTH;
 
-/// Measured on testnet: 66 legs fit in one call (event budget). 50 leaves headroom.
+/// Most legs one `run_payroll` call takes. `test_budget.rs` runs the real
+/// call with this many legs under the network's per-transaction limits and
+/// shows the headroom; the event budget (one USDC transfer event per leg) is
+/// the tightest. The API's chunk size must not exceed it.
 pub const MAX_LEGS: u32 = 50;
+
+/// Earliest and latest `reference_date` accepted (YYYYMMDD).
+const MIN_DATE: u32 = 20_000_101;
+const MAX_DATE: u32 = 21_001_231;
 
 #[contracttype]
 #[derive(Clone)]
@@ -63,6 +74,11 @@ enum DataKey {
     CommittedPayout(u64),
     /// What the anchor owes on receipts still `Settled`.
     Owed,
+    /// The Stellar transaction that delivered a single payout's USDC. One
+    /// transaction may fund several payouts, so it is not unique.
+    PayoutDeposit(u64),
+    /// The bank-proof contract, once an admin requires bank proofs.
+    BankProof,
 }
 
 /// Running totals over every receipt with an unconfirmed naira leg.
@@ -128,6 +144,17 @@ fn bump(env: &Env, key: &DataKey) {
     env.storage().persistent().extend_ttl(key, max / 2, max);
 }
 
+/// Reads a persistent entry and, when it exists, renews it once below half
+/// its life, so entries that are read but never rewritten (payees, receipts,
+/// tree nodes, roots) don't lapse while they are still in use.
+fn read<V: soroban_sdk::TryFromVal<Env, soroban_sdk::Val>>(env: &Env, key: &DataKey) -> Option<V> {
+    let value = env.storage().persistent().get(key);
+    if value.is_some() {
+        bump(env, key);
+    }
+    value
+}
+
 /// About 30 days of 5-second ledgers. The instance TTL also keeps the
 /// contract's code alive, and rent scales with code size, so extending a
 /// 50 KB contract to the network maximum costs more than one transaction may
@@ -143,10 +170,7 @@ fn bump_instance(env: &Env) {
 }
 
 fn load_payee(env: &Env, payee_id: u32) -> Result<Payee, Error> {
-    env.storage()
-        .persistent()
-        .get(&DataKey::Payee(payee_id))
-        .ok_or(Error::PayeeNotFound)
+    read(env, &DataKey::Payee(payee_id)).ok_or(Error::PayeeNotFound)
 }
 
 fn save_payee(env: &Env, payee: &Payee) {
@@ -156,10 +180,7 @@ fn save_payee(env: &Env, payee: &Payee) {
 }
 
 fn load_destination(env: &Env, payee_id: u32) -> Result<Destination, Error> {
-    env.storage()
-        .persistent()
-        .get(&DataKey::Destination(payee_id))
-        .ok_or(Error::PayeeNotAccepted)
+    read(env, &DataKey::Destination(payee_id)).ok_or(Error::PayeeNotAccepted)
 }
 
 fn save_destination(env: &Env, payee_id: u32, destination: &Destination) {
@@ -196,10 +217,12 @@ fn tree_size(env: &Env) -> u32 {
 
 /// The node at (level, index), or the empty subtree's hash where nothing was written.
 fn tree_node(env: &Env, level: u32, index: u32) -> U256 {
-    env.storage()
-        .persistent()
-        .get(&DataKey::TreeNode(level, index))
+    read(env, &DataKey::TreeNode(level, index))
         .unwrap_or_else(|| poseidon::u256(env, &zk::ZEROS[level as usize]))
+}
+
+fn load_receipt(env: &Env, source: &ReceiptSource) -> Result<Receipt, Error> {
+    read(env, &receipt_key(source)).ok_or(Error::ReceiptNotFound)
 }
 
 fn set_node(env: &Env, level: u32, index: u32, value: &U256) {
@@ -239,6 +262,19 @@ fn tree_insert(env: &Env, p: &poseidon::Poseidon, leaf: &U256) -> Result<(u32, U
     env.storage().persistent().set(&root_key, &(index + 1));
     bump(env, &root_key);
     Ok((index, current))
+}
+
+/// A CBN publication date as YYYYMMDD, within a sane range.
+fn check_date(date: u32) -> Result<(), Error> {
+    let month = date / 100 % 100;
+    let day = date % 100;
+    if !(MIN_DATE..=MAX_DATE).contains(&date)
+        || !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+    {
+        return Err(Error::InvalidDate);
+    }
+    Ok(())
 }
 
 fn check_destination(destination: &Destination) -> Result<(), Error> {
@@ -387,10 +423,29 @@ impl PaylineRegistry {
     }
 
     /// Admin stops future pay to a payee. It cannot redirect anything.
+    ///
+    /// An invite not yet accepted is withdrawn: it is marked accepted (with no
+    /// destination) and inactive, so the owner can't accept it any more. Like
+    /// any removed payee, it can be invited back with `reinvite_payee`.
     pub fn remove_payee(env: Env, payee_id: u32) -> Result<(), Error> {
         config(&env).admin.require_auth();
         let mut payee = load_payee(&env, payee_id)?;
+        payee.accepted = true;
         payee.active = false;
+        save_payee(&env, &payee);
+        Ok(())
+    }
+
+    /// Admin invites a removed payee back. The payee stays inactive and
+    /// unpaid until its owner accepts again with `accept_invite`, choosing the
+    /// destination themselves; the admin can't set or keep one for them.
+    pub fn reinvite_payee(env: Env, payee_id: u32) -> Result<(), Error> {
+        config(&env).admin.require_auth();
+        let mut payee = load_payee(&env, payee_id)?;
+        if !payee.accepted || payee.active {
+            return Err(Error::PayeeNotRemoved);
+        }
+        payee.accepted = false;
         save_payee(&env, &payee);
         Ok(())
     }
@@ -422,6 +477,7 @@ impl PaylineRegistry {
             return Err(Error::TooManyLegs);
         }
         math::check_rate(reference_rate)?;
+        check_date(reference_date)?;
         let run_key = DataKey::Run(run_id, chunk);
         if env.storage().persistent().has(&run_key) {
             return Err(Error::RunExists);
@@ -449,6 +505,7 @@ impl PaylineRegistry {
             let destination = load_destination(&env, leg.payee_id)?;
             if destination.naira_bps != leg.expected_naira_bps
                 || destination.bank_ref != leg.expected_bank_ref
+                || destination.usdc_wallet != leg.expected_usdc_wallet
             {
                 return Err(Error::DestinationChanged);
             }
@@ -566,6 +623,12 @@ impl PaylineRegistry {
     // ---------------------------------------------------------- single payouts
 
     /// Writes the receipt for a single payout once its USDC has settled.
+    ///
+    /// `deposit_tx` is kept (`payout_deposit`), so anyone can check the
+    /// receipt against the Stellar transaction it names. One transaction may
+    /// fund several payouts (a batch of payments to several deposit
+    /// addresses), so the same hash may back more than one payout. The contract can't read that transaction itself: the settler is
+    /// trusted to name the right one (SECURITY.md, "Trust model").
     pub fn record_payout(env: Env, record: PayoutRecord) -> Result<(), Error> {
         let cfg = config(&env);
         cfg.settler.require_auth();
@@ -578,6 +641,7 @@ impl PaylineRegistry {
             return Err(Error::InvalidAmount);
         }
         math::check_rate(record.reference_rate)?;
+        check_date(record.reference_date)?;
         if record.quote_id.is_empty() {
             return Err(Error::MissingQuote);
         }
@@ -585,6 +649,9 @@ impl PaylineRegistry {
         let key = receipt_key(&source);
         if env.storage().persistent().has(&key) {
             return Err(Error::PayoutExists);
+        }
+        if record.deposit_tx.to_array() == [0u8; 32] {
+            return Err(Error::MissingDeposit);
         }
         let executed_rate = math::executed_rate(record.usdc_paid, record.ngn_out)?;
         let gap_bps = math::gap_bps(record.reference_rate, executed_rate)?;
@@ -616,6 +683,11 @@ impl PaylineRegistry {
             },
         );
         bump(&env, &key);
+        let deposit_key = DataKey::PayoutDeposit(record.payout_id);
+        env.storage()
+            .persistent()
+            .set(&deposit_key, &record.deposit_tx);
+        bump(&env, &deposit_key);
         PayoutRecorded {
             payout_id: record.payout_id,
             ngn_out: record.ngn_out,
@@ -628,6 +700,10 @@ impl PaylineRegistry {
     // ------------------------------------------------------------ bank outcome
 
     /// Adds the bank's transfer reference. Only once, only from `Settled`.
+    ///
+    /// When an admin has set a bank-proof contract (`set_bank_proof`), the
+    /// receipt must also have a stored zkTLS proof of a final, successful bank
+    /// transfer whose transfer id is `bank_reference`.
     pub fn mark_bank_paid(
         env: Env,
         source: ReceiptSource,
@@ -638,13 +714,16 @@ impl PaylineRegistry {
             return Err(Error::InvalidAmount);
         }
         let key = receipt_key(&source);
-        let mut receipt: Receipt = env
-            .storage()
-            .persistent()
-            .get(&key)
-            .ok_or(Error::ReceiptNotFound)?;
+        let mut receipt = load_receipt(&env, &source)?;
         if receipt.status != ReceiptStatus::Settled {
             return Err(Error::ReceiptFinal);
+        }
+        let proofs: Option<Address> = env.storage().instance().get(&DataKey::BankProof);
+        if let Some(proofs) = proofs {
+            let proved = bank_proof::BankProofClient::new(&env, &proofs).final_transfer_id(&source);
+            if proved != Some(bank_reference.clone()) {
+                return Err(Error::BankProofMissing);
+            }
         }
         settle_owed(&env, &receipt)?;
         receipt.status = ReceiptStatus::Paid;
@@ -662,11 +741,7 @@ impl PaylineRegistry {
     ) -> Result<(), Error> {
         config(&env).settler.require_auth();
         let key = receipt_key(&source);
-        let mut receipt: Receipt = env
-            .storage()
-            .persistent()
-            .get(&key)
-            .ok_or(Error::ReceiptNotFound)?;
+        let mut receipt = load_receipt(&env, &source)?;
         if receipt.status != ReceiptStatus::Settled {
             return Err(Error::ReceiptFinal);
         }
@@ -676,6 +751,38 @@ impl PaylineRegistry {
         env.storage().persistent().set(&key, &receipt);
         bump(&env, &key);
         Ok(())
+    }
+
+    /// Requires a final zkTLS bank proof before any receipt is marked paid.
+    /// Admin only, and only once: it can never be changed or turned off, and
+    /// it can't move money or touch a destination. `proofs` must be a
+    /// `payline_bank_proof` contract bound to this registry, which is why it
+    /// is set after both are deployed. Off by default, so sandbox flows
+    /// without Reclaim keep working.
+    pub fn set_bank_proof(env: Env, proofs: Address) -> Result<(), Error> {
+        config(&env).admin.require_auth();
+        bump_instance(&env);
+        if env.storage().instance().has(&DataKey::BankProof) {
+            return Err(Error::BankProofAlreadySet);
+        }
+        let bound = bank_proof::BankProofClient::new(&env, &proofs)
+            .config()
+            .registry;
+        if bound != env.current_contract_address() {
+            return Err(Error::BankProofWrongRegistry);
+        }
+        env.storage().instance().set(&DataKey::BankProof, &proofs);
+        Ok(())
+    }
+
+    /// The bank-proof contract `mark_bank_paid` requires, if an admin set one.
+    pub fn bank_proof(env: Env) -> Option<Address> {
+        env.storage().instance().get(&DataKey::BankProof)
+    }
+
+    /// The Stellar transaction the settler named for a single payout's USDC.
+    pub fn payout_deposit(env: Env, payout_id: u64) -> Option<BytesN<32>> {
+        read(&env, &DataKey::PayoutDeposit(payout_id))
     }
 
     // ------------------------------------------------------- private receipts
@@ -688,12 +795,12 @@ impl PaylineRegistry {
     /// caller's values. Payroll receipts are committed by the payee's owner,
     /// single payouts by the settler. Once per receipt, only when `Paid`
     /// (a paid receipt never changes again). Returns the leaf index.
+    ///
+    /// For single payouts the settler picks `holder` (there is no payee
+    /// account on chain to ask), so those private proofs are custodial: see
+    /// PRIVATE_RECEIPTS.md and SECURITY.md.
     pub fn commit_receipt(env: Env, source: ReceiptSource, holder: U256) -> Result<u32, Error> {
-        let receipt: Receipt = env
-            .storage()
-            .persistent()
-            .get(&receipt_key(&source))
-            .ok_or(Error::ReceiptNotFound)?;
+        let receipt = load_receipt(&env, &source)?;
         match &source {
             ReceiptSource::Payroll(_, payee_id) => {
                 load_payee(&env, *payee_id)?.owner.require_auth()
@@ -724,11 +831,7 @@ impl PaylineRegistry {
     /// had, or a bound outside the circuit's range. Malformed curve points
     /// abort the call. Reads only; any account can call it.
     pub fn verify_receipt_proof(env: Env, proof: ReceiptProof, claim: ReceiptClaim) -> bool {
-        if !env
-            .storage()
-            .persistent()
-            .has(&DataKey::KnownRoot(claim.root.clone()))
-        {
+        if read::<u32>(&env, &DataKey::KnownRoot(claim.root.clone())).is_none() {
             return false;
         }
         zk::verify(&env, &proof, &claim).unwrap_or(false)
@@ -776,8 +879,11 @@ impl PaylineRegistry {
         oracle::rate(&env, &config(&env).rate_guard)
     }
 
-    /// Proof of reserves: the anchor's USDC against what it owes on naira legs
-    /// the bank has not confirmed. Every number is read from the chain.
+    /// Proof of reserves, in a weak sense: the anchor account's whole USDC
+    /// balance against what it received for naira legs not yet marked paid or
+    /// refunded. Every number is read from the chain, but `covered` does not
+    /// show the USDC is set aside for those legs, and "paid" is the settler's
+    /// word unless bank proofs are required (`set_bank_proof`).
     pub fn reserves(env: Env) -> Reserves {
         let cfg = config(&env);
         let o = owed(&env);
@@ -801,10 +907,7 @@ impl PaylineRegistry {
     }
 
     pub fn receipt(env: Env, source: ReceiptSource) -> Result<Receipt, Error> {
-        env.storage()
-            .persistent()
-            .get(&receipt_key(&source))
-            .ok_or(Error::ReceiptNotFound)
+        load_receipt(&env, &source)
     }
 
     /// Number of legs settled in a run chunk, or none if it has not run.
@@ -815,6 +918,8 @@ impl PaylineRegistry {
 
 #[cfg(test)]
 mod test;
+#[cfg(test)]
+mod test_budget;
 #[cfg(test)]
 mod test_oracle;
 #[cfg(test)]

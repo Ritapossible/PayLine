@@ -30,6 +30,7 @@
     "smoke:private-receipt": "pnpm -F @payline/api smoke:private-receipt",
     "smoke:funding": "pnpm -F @payline/api smoke:funding",
     "seed:demo": "pnpm -F @payline/api seed:demo",
+    "demo": "tsx scripts/agent-pays-bank.ts",
     "demo:agent": "tsx scripts/agent-pays-bank.ts",
     "mcp": "pnpm -F @payline/mcp start",
     "mcp:stdio": "pnpm --silent -F @payline/mcp stdio"

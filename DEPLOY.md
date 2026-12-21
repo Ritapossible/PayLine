@@ -24,17 +24,60 @@ The API and the anchor share one Postgres 16 database. Each keeps its tables in
 its own schema (the anchor in `public`, the API in its own) and runs its own
 migrations at start, one process at a time behind an advisory lock.
 
+The API's `GET /health` checks Postgres (`503` with `database: "down"` when it
+does not answer within 2 seconds) and, on the copy that runs the worker, reports
+when each worker loop last finished a pass (`worker.loops`). Every copy serves
+HTTP; one at a time holds the worker lock on a Postgres connection of its own.
+The others poll for it every few seconds, so they stop at once on `SIGTERM`. If
+the lock's connection drops (each loop checks it before every pass), the
+worker exits so the host restarts it, because another copy may already have
+taken over. A loop stuck in one pass for `API_WORKER_STALE_SECONDS` makes the
+process exit the same way.
+
 ## Order and wiring
+
+> **Before hosting this version: redeploy the contracts.** The 21 Dec 2026
+> changes alter `payline_registry`'s interface: each `run_payroll` leg now
+> carries `expected_usdc_wallet`, one deposit may fund several payouts, and the
+> registry has an optional bank-proof gate. A registry deployed before that
+> refuses every payroll run this version builds. The API and the anchor check
+> at start and refuse to run against an older registry ("this
+> PAYLINE_CONTRACT_ID is an older payline_registry; redeploy with pnpm
+> deploy:registry"). Do this once, from your machine, before the services go up:
+>
+> 1. Build the contracts: `stellar contract build` in `contracts/` and in
+>    `contracts/treasury_account/`.
+> 2. `pnpm deploy:registry`: a new registry with the naira rate feed (deployed
+>    once, reused after). It writes `PAYLINE_CONTRACT_ID` and
+>    `RATE_FEED_CONTRACT_ID` to `.env` and `deploy/testnet.json`.
+> 3. `pnpm deploy:bank-proof`: a proof contract bound to the new registry
+>    (`BANK_PROOF_CONTRACT_ID`).
+> 4. `pnpm deploy:treasury-kit`: the passkey wallet parts (`TREASURY_KIT_*`).
+> 5. Put the new IDs in the host's variables: `PAYLINE_CONTRACT_ID` on the API and
+>    the anchor, `RATE_FEED_CONTRACT_ID` (with `RATE_FEED_SECRET`) and
+>    `BANK_PROOF_CONTRACT_ID` on the anchor, and the `TREASURY_KIT_*` IDs on the
+>    API. Never edit `deploy/testnet.json` by hand: the scripts keep it.
+> 6. Run the smokes again against the new IDs: `pnpm smoke:registry`,
+>    `pnpm smoke:treasury-account`, then `pnpm smoke:payroll` and
+>    `pnpm smoke:funding` once the API and the anchor are up.
+> 7. The web app takes its contract IDs for /judge from `deploy/testnet.json`
+>    when it is built (`apps/web/src/lib/judge/evidence.ts`, checked by its
+>    test): copy the new values there, commit both, and redeploy the site.
 
 1. **Postgres.** One Postgres 16 database.
 2. **anchor.** Give it a public https URL, then set `ANCHOR_BASE_URL` to exactly
    that URL. Its host is the anchor's SEP-10 home domain. At start the anchor
    reads the contract and refuses to start unless `ANCHOR_SECRET`,
    `SETTLER_SECRET` and `USDC_ISSUER` are the ones the contract was built with.
+   Set `ANCHOR_API_CLIENTS` to the public key (G...) of the API's
+   `API_ANCHOR_CLIENT_SECRET`: only that account may use the anchor's private
+   routes (`/payouts`, `/bank-accounts`, `/payroll`), and the anchor refuses to
+   start without it.
 3. **api.** Set `ANCHOR_URL` to the same URL as the anchor's `ANCHOR_BASE_URL`
    (the API signs in to the anchor with SEP-10, and the home domain has to
-   match). At start the API reads the anchor's `stellar.toml`; if the anchor is
-   not up yet the API exits and the host's restart brings it back. Set
+   match). The API reads the anchor's `stellar.toml` at its first anchor call,
+   so it starts while the anchor is down (anchor calls answer `503
+   anchor_unavailable` meanwhile). Set
    `API_BASE_URL` to the API's own public https URL: its host is the sign-in
    home domain and the base of every link the API returns.
 4. **mcp.** Set `PAYLINE_API_URL` to the API's public URL.
@@ -69,7 +112,7 @@ These are the steps in Railway's dashboard. One project, four services:
    `ANCHOR_URL=https://${{anchor.RAILWAY_PUBLIC_DOMAIN}}` and
    `API_BASE_URL=https://${{api.RAILWAY_PUBLIC_DOMAIN}}` (on the API),
    `PAYLINE_API_URL=https://${{api.RAILWAY_PUBLIC_DOMAIN}}` (on the MCP server).
-4. Behind Railway's proxy set `API_TRUST_PROXY=1` and `MCP_TRUST_PROXY=1`. One
+4. Behind Railway's proxy set `API_TRUST_PROXY=1`, `ANCHOR_TRUST_PROXY=1` and `MCP_TRUST_PROXY=1`. One
    trusted hop means the rate limits count the address Railway's proxy saw, and
    a forged `X-Forwarded-For` changes nothing. A hop count is only right for a
    service that can be reached solely through that proxy. Anything else in the
@@ -152,27 +195,30 @@ step on `/demo`, goes on the web host as a server-only variable (no
 | `SEP10_SIGNING_SECRET` | yes | yes | Signs SEP-10 challenges only |
 | `SEP10_JWT_SECRET` | yes | yes | Signs SEP-10 tokens (32+ bytes) |
 | `BANK_REF_SECRET` | yes | yes | Keys the on-chain bank references (32+ bytes). Never change it once payouts exist |
-| `ANCHOR_BASE_URL` | yes on a host | no | The anchor's public https URL (default `http://localhost:8787`). `stellar.toml`, the SEP-10 issuer and the SEP-24 form links are built from it, so wallets reach the anchor only if it is right |
+| `ANCHOR_BASE_URL` | yes on a host | no | The anchor's public https URL (default `http://localhost:8787`, refused on a host: when `NODE_ENV` is `production` or `RAILWAY_ENVIRONMENT` is set). `stellar.toml`, the SEP-10 issuer and the SEP-24 form links are built from it, so wallets reach the anchor only if it is right |
+| `ANCHOR_API_CLIENTS` | yes | no | Comma-separated public keys (G...) of the API's `API_ANCHOR_CLIENT_SECRET`. Only these SEP-10 accounts may use `/payouts`, `/bank-accounts`, `/payroll` and the `payline_bank_*` quote fields. Locally, with one shared `.env`, it may be left empty: the public key of `API_ANCHOR_CLIENT_SECRET` is used |
+| `ANCHOR_API_CLIENT_PER_MINUTE` | no | no | Requests per minute that make the anchor ask the bank (quotes, bank-account checks), per API client account (default 3000). The API's own SEP-10 requests skip the per-address limits, since it serves every caller from one address; keep this above the API's `API_KEYLESS_QUOTES_PER_MINUTE` |
+| `ANCHOR_TRUST_PROXY` | yes on a host | no | `1` behind Railway's proxy, so the per-address rate limits count the address the proxy saw. Also takes `false` (default), a list of proxy addresses, or `true` |
 | `PORT` | set by the host | no | The port to listen on; `ANCHOR_PORT` wins if both are set |
 | `ANCHOR_PORT` | no | no | Local port (default 8787) |
 | `ANCHOR_SPREAD_BPS` | no | no | Spread below the CBN rate (default 100) |
 | `QUOTE_TTL_SECONDS` | no | no | How long a quote lasts (default 300) |
 | `ANCHOR_POLL_MS` | no | no | How often the worker reads Horizon (default 5000) |
+| `ANCHOR_WORKER_STALE_SECONDS` | no | no | Once no worker stage has finished without an error for this long (default 600), the worker's process logs it and exits with code 1, so the host's restart policy (on failure) starts it again; `/health` on that process answers 503 meanwhile, for monitoring. A failing health check does not restart a running Railway service, so the exit is what recovers a stuck worker. Standby copies answer 200 and never exit for this |
+| `ANCHOR_RETENTION_DAYS` | no | no | Quotes, SEP-38 quotes and SEP transactions that never became a payout are deleted this many days after they expired (default 30; `0` keeps them) |
 | `NOMBA_CLIENT_ID` | no | yes | Nomba sandbox; set all three or none |
 | `NOMBA_CLIENT_SECRET` | no | yes | Nomba sandbox |
 | `NOMBA_ACCOUNT_ID` | no | no | Nomba sandbox |
-| `SANDBOX_ASSUME_PAID_AFTER_SECONDS` | no | no | Sandbox only. Leave `0` when the Nomba keys are set |
+| `SANDBOX_ASSUME_PAID_AFTER_SECONDS` | no | no | Sandbox only. Refused when the Nomba keys are set, and on a public https `ANCHOR_BASE_URL` unless `ANCHOR_ALLOW_SANDBOX_ASSUME_PAID=true` |
+| `ANCHOR_ALLOW_SANDBOX_ASSUME_PAID` | with the above on a host | no | `true` confirms that a public demo anchor may treat accepted sandbox transfers as paid |
 | `RATE_FEED_SECRET` | yes, for naira payouts | yes | Publishes the naira's market price to Payline's SEP-40 feed. Its own key (refused if it is the anchor, settler or SEP-10 key): it holds XLM only and can do nothing but publish. Without it the feed goes stale within an hour and the contract refuses every naira leg (`docs/ORACLE.md`) |
 | `RATE_FEED_CONTRACT_ID` | with `RATE_FEED_SECRET` | no | The `payline_rate_feed` contract from `pnpm deploy:registry`; must be the naira feed the registry reads, or the anchor refuses to start |
 | `RATE_FEED_INTERVAL_MS` | no | no | How often the naira price is published (default 600000, ten minutes) |
 | `RECLAIM_ORG_SECRET` | no | yes | zkTLS bank proofs, off when empty: a Reclaim Builder organisation token (`rorg_…`). Set it with `BANK_PROOF_CONTRACT_ID` or not at all. Anchor server only; the host needs outbound access to `wss://attestor.reclaimprotocol.org` (`docs/BANK_PROOF.md`) |
 | `BANK_PROOF_CONTRACT_ID` | with `RECLAIM_ORG_SECRET` | no | The `payline_bank_proof` contract from `pnpm deploy:bank-proof`; the anchor refuses to start if it reads another registry or proves another endpoint |
 | `PROOF_SECRET` | no | yes | Private receipts, off when empty: the anchor commits each paid payout to the contract's private-receipt tree under a holder derived from it (32+ bytes, not `BANK_REF_SECRET`). Set it only on a contract deployed with `commit_receipt`, and never change it once receipts are committed (`PRIVATE_RECEIPTS.md`) |
-| `PASSKEY_RELAYER_SECRET` | no | yes | The passkey wallet relayer: a testnet account that holds XLM only, deploys each person's passkey wallet and pays the fee for what that wallet approves. It is never a signer on any wallet. Empty turns `/v1/passkey-wallet` off |
-| `TREASURY_KIT_WEBAUTHN_VERIFIER` | with the relayer | no | The passkey verifier contract from `pnpm deploy:treasury-kit` |
-| `TREASURY_KIT_THRESHOLD_POLICY` | with the relayer | no | The threshold policy contract from `pnpm deploy:treasury-kit` |
-| `TREASURY_KIT_SPENDING_POLICY` | with the relayer | no | The spending-limit policy contract from `pnpm deploy:treasury-kit` |
-| `TREASURY_KIT_ACCOUNT_WASM_HASH` | with the relayer | no | The wallet code hash (64 hex) from `pnpm deploy:treasury-kit` |
+
+`ANCHOR_SECRET`, `SETTLER_SECRET` and `SEP10_SIGNING_SECRET` must be three different keys; the anchor refuses to start otherwise. The passkey relayer and treasury-kit variables (`PASSKEY_RELAYER_SECRET`, `TREASURY_KIT_*`) belong to the API only.
 
 ### api
 
@@ -188,15 +234,21 @@ step on `/demo`, goes on the web host as a server-only variable (no
 | `API_ANCHOR_CLIENT_SECRET` | yes | yes | The API's key for signing in to the anchor; holds no money |
 | `API_ACCOUNT_REF_SECRET` | yes | yes | Keys the bank-account hash behind the agent limits (32+ bytes) |
 | `API_WEBHOOK_SECRET` | yes | yes | Webhook signing secrets are derived from it (32+ bytes) |
-| `API_BASE_URL` | yes on a host | no | The API's public https URL |
-| `ANCHOR_URL` | yes on a host | no | Exactly the anchor's `ANCHOR_BASE_URL` |
+| `API_BASE_URL` | yes on a host | no | The API's public https URL. Required (no localhost default) when `NODE_ENV=production` or `RAILWAY_ENVIRONMENT` is set |
+| `ANCHOR_URL` | yes on a host | no | Exactly the anchor's `ANCHOR_BASE_URL`. Required like `API_BASE_URL`. The API reads the anchor's `stellar.toml` at its first anchor call, not at start, so it starts and serves while the anchor is down (anchor calls answer `503 anchor_unavailable` meanwhile) |
+| `NODE_ENV` | set by the image | no | `production` marks a hosted deployment: localhost defaults are refused |
+| `RAILWAY_ENVIRONMENT` | set by Railway | no | Also marks a hosted deployment |
+| `API_WORKER_STALE_SECONDS` | no | no | When one of the worker's loops (payout sync, payroll sync, funding sync, webhook delivery) has been in the same pass for this long (default 600), the process logs it and exits with code 1 for the host to restart it. A loop whose passes fail is not stuck and is left alone |
+| `API_KEYLESS_QUOTES_PER_MINUTE` | no | no | Unpaid `POST /v1/x402/payouts` calls per minute across every caller together (default 300): each asks the anchor for a firm quote. Keep it below the anchor's `ANCHOR_API_CLIENT_PER_MINUTE`, so keyless traffic cannot use up what signed-in payouts and payroll share. Over it the API answers `429 rate_limited` |
+| `DATABASE_CONNECT_TIMEOUT_MS` | no | no | How long to wait for a Postgres connection before failing the request (default 10000) |
+| `DATABASE_STATEMENT_TIMEOUT_MS` | no | no | Postgres `statement_timeout` for every statement (default 30000; migrations are exempt) |
 | `PORT` | set by the host | no | The port to listen on; `API_PORT` wins if both are set |
 | `API_PORT` | no | no | Local port (default 8788) |
 | `API_CORS_ORIGINS` | no | no | The web app's origins, comma separated |
 | `API_TRUST_PROXY` | yes on a host | no | `1` behind Railway's proxy. Also takes `false`, a list of proxy addresses, or `true` |
-| `API_SYNC_MS` | no | no | How often the worker reads open payouts (default 3000) |
+| `API_SYNC_MS` | no | no | The pause between passes of each worker loop: payout sync, payroll sync, funding sync and webhook delivery run as separate loops on the one copy that holds the worker lock (default 3000) |
 | `API_WEBHOOK_ALLOW_PRIVATE` | no | no | Always `false` on a host |
-| `FACILITATOR_URL` | no | no | The x402 facilitator |
+| `FACILITATOR_URL` | no | no | The x402 facilitator. Reached at the first x402 call, not at start; until it answers, `POST /v1/x402/payouts` answers `503 x402_unavailable` and everything else works |
 | `AGENT_CAP_PER_PAYMENT_NGN` | no | no | Largest single agent payout in naira |
 | `AGENT_CAP_PER_DAY_NGN` | no | no | Agent naira per 24 hours, per wallet and per bank account |
 | `PRIVY_APP_ID` | no | no | Payline's own Privy app id (public); empty turns Privy sign-in off |
@@ -204,6 +256,12 @@ step on `/demo`, goes on the web host as a server-only variable (no
 | `CCTP_IRIS_URL` | no | no | Circle's attestation API (default `https://iris-api-sandbox.circle.com`; the mainnet URL is refused) |
 | `CCTP_MAX_FEE_USDC` | no | no | Highest fee Circle may take from a burn (default `0.0005`) |
 | `CCTP_MIN_FINALITY` | no | no | `2000` Standard (default) or `1000` Fast |
+| `PASSKEY_RELAYER_SECRET` | no | yes | The passkey wallet relayer: a testnet account that holds XLM only, deploys each person's passkey wallet and pays the fee for what that wallet approves. It is never a signer on any wallet. Empty turns `/v1/passkey-wallet` off |
+| `TREASURY_KIT_WEBAUTHN_VERIFIER` | with the relayer | no | The passkey verifier contract from `pnpm deploy:treasury-kit` |
+| `TREASURY_KIT_THRESHOLD_POLICY` | with the relayer | no | The threshold policy contract from `pnpm deploy:treasury-kit` |
+| `TREASURY_KIT_SPENDING_POLICY` | with the relayer | no | The spending-limit policy contract from `pnpm deploy:treasury-kit` |
+| `TREASURY_KIT_ACCOUNT_WASM_HASH` | with the relayer | no | The wallet code hash (64 hex) from `pnpm deploy:treasury-kit` |
+| `PASSKEY_RELAYER_DAILY_XLM_PER_USER` | no | no | Most XLM the passkey relayer spends on network fees for one person's calls per rolling 24 hours (default 10). Further calls answer `429 relayer_budget_exceeded` |
 | `PROOF_SECRET` | no | yes | Exactly the anchor's `PROOF_SECRET`. Turns on `GET /v1/receipts/{id}/private-proof`, which builds a Groth16 proof from `packages/zk/artifacts` (answers 503 when empty) |
 
 ### mcp
@@ -230,10 +288,21 @@ The MCP server holds no key and no database.
 | `LIVE_DEMO_ACCOUNT_NUMBER` | for the live demo | no | That sandbox account's 10-digit number; shown to visitors masked |
 | `LIVE_DEMO_MIN_NGN`, `LIVE_DEMO_MAX_NGN` | no | no | Naira a visitor may pick; default `1000` and `2000`, at most `50000` |
 | `LIVE_DEMO_MAX_USDC` | no | no | The most the demo wallet signs for one payout; default `5` |
+| `LIVE_DEMO_DAILY_CAP` | no | no | Live payouts a day for each running instance; default `50` |
+| `LIVE_DEMO_TOKEN_SECRET` | no | **yes** | 32+ characters that sign the live demo's ten-minute send token. Empty: a key derived one-way from `LIVE_DEMO_PAYER_SECRET` is used |
 | `LIVE_DEMO_DISABLED` | no | no | `1` switches the live step off without removing the key |
 
 The two `NEXT_PUBLIC_` variables are read when the site is built, so redeploy
-after changing them. The `LIVE_DEMO_*` variables and `PAYLINE_API_URL` are read
+after changing them. A production build without `NEXT_PUBLIC_PAYLINE_API_URL`
+turns live sign-in off and offers the sample dashboard only, rather than point
+visitors' browsers at `localhost`.
+
+The site sends a Content-Security-Policy built from the same two variables:
+`connect-src` allows only this site and the API's origin, and Privy's hosts are
+allowed only when `NEXT_PUBLIC_PRIVY_APP_ID` is set. Sign-in and the dashboard
+get a per-request nonce from `apps/web/src/middleware.ts` (they render per
+request); every other page gets a fixed policy from `next.config.ts`. If the
+dashboard can't reach the API after a domain change, rebuild with the new URL. The `LIVE_DEMO_*` variables and `PAYLINE_API_URL` are read
 on every request.
 
 ## Treasury funding over CCTP (testnet)
@@ -338,9 +407,22 @@ To turn it on:
    `PAYLINE_API_URL` if it differs from `NEXT_PUBLIC_PAYLINE_API_URL`. Redeploy.
 4. Add a rate rule at the edge for `POST /api/demo/live/payouts` (Vercel:
    Firewall → Rules → Rate limit, for example 5 requests per 10 minutes per IP).
-   The route also limits itself to 3 tries per visitor every 10 minutes and 30
-   an hour, but it counts in memory, so each running instance counts on its own.
+   This is the limit that holds across instances. The route also limits itself
+   to 3 tries per visitor every 10 minutes, 30 an hour and
+   `LIVE_DEMO_DAILY_CAP` a day, but it counts in memory, so each running
+   instance counts on its own. For one count shared by every instance, put
+   the counters in Vercel KV (Upstash Redis) instead; the demo wallet's
+   balance is the hard ceiling either way, so fund it with only what the demo
+   may spend.
 5. Open `/demo`, send ₦1,500 and check that every step turns green.
+
+How the send route tells a visitor from a script: it answers only a request
+whose `Origin` is this site (a browser always sends one on a POST; `curl`
+sends none), carrying the ten-minute token that `GET /api/demo/live` issues.
+Both can be copied by a determined script, so they raise the bar rather than
+close the door: the edge rate rule and the wallet balance are what bound the
+spend. Visitors are counted by Vercel's `x-real-ip` (or the right-most
+`x-forwarded-for` hop elsewhere), never by the client-supplied first hop.
 
 Limits to know:
 

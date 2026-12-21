@@ -194,6 +194,12 @@ describe("NombaRail with credentials", () => {
     expect(error.code).toBe("unauthorized");
   });
 
+  it("gives the same credentials for a proved transfer to carry as secret headers", async () => {
+    const { fetch } = fakeFetch([token("2030-01-01T00:00:00Z")]);
+    expect(await new NombaRail({ fetch, credentials }).authHeaders()).toEqual({ Authorization: "Bearer jwt-1", accountId: credentials.accountId });
+    expect(await new NombaRail({ fetch: fakeFetch([]).fetch }).authHeaders()).toEqual({});
+  });
+
   it("checks a transfer's final state by reference", async () => {
     const { fetch, seen } = fakeFetch([
       token("2030-01-01T00:00:00Z"),
@@ -224,5 +230,14 @@ describe("money and status helpers", () => {
     expect(mapStatus("CANCELLED")).toBe("failed");
     expect(mapStatus("PENDING_BILLING")).toBe("pending");
     expect(mapStatus("SOMETHING_NEW")).toBe("pending");
+  });
+});
+
+describe("BankRailError.transferRefused", () => {
+  it("lets only a plain refusal be refunded; a duplicate or a lost answer must be looked up", () => {
+    for (const code of ["invalid_request", "rejected", "insufficient_balance", "unauthorized"] as const) expect(new BankRailError(code, "x").transferRefused).toBe(true);
+    for (const code of ["duplicate_reference", "outcome_unknown", "unexpected_response", "provider_unavailable"] as const) {
+      expect(new BankRailError(code, "x").transferRefused).toBe(false);
+    }
   });
 });

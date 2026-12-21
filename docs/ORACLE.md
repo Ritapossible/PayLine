@@ -37,12 +37,15 @@ On every naira leg of `run_payroll`, and on every `record_payout`:
 | Both feeds answer | â€” | `OracleUnavailable` (#24) |
 | The naira price is fresh | 3,600 s (six missed ten-minute publishes) | `OracleStale` (#25) |
 | The USDC price is fresh | 1,800 s (six missed Reflector rounds) | `OracleStale` (#25) |
-| The CBN reference rate is near the market | 500 bps either way | `ReferenceOffOracle` (#26) |
-| The executed rate, spread included, is near the market | 500 bps either way | `RateOffOracle` (#27) |
+| No price is dated more than 300 s after the ledger | 300 s of clock skew | `OracleFromFuture` (#28) |
+| The CBN reference rate is near the market | 500 bps either way (the 21 Dec deployment and new ones) | `ReferenceOffOracle` (#26) |
+| The executed rate, spread included, is near the market | 500 bps either way on the 21 Dec deployment; 700 bps for new deployments | `RateOffOracle` (#27) |
 
 The oracle is read once per call, on the first naira leg; each leg's executed rate is then checked against it. Every naira receipt stores the oracle rate it was checked against (`oracle_rate`), next to the executed rate, the CBN rate and the gap. USDC-only legs never touch the oracle, so a stale feed pauses naira payouts but never USDC pay.
 
-The limits are set once in the constructor (`RateGuard`) and cannot be changed: the registry has no upgrade function and no setter. The constructor refuses a guard that reads the same feed and asset twice, a zero age, or a band over 10,000 bps.
+The limits are set once in the constructor (`RateGuard`) and cannot be changed: the registry has no upgrade function and no setter. The constructor refuses a guard that reads the same feed and asset twice, a zero age, or a band over 2,000 bps (20%). `pnpm deploy:registry` uses 500 bps for the reference drift and 700 bps for the executed gap (the drift plus the anchor's 1% spread, with room to spare); `GUARD_MAX_REFERENCE_DRIFT_BPS` and `GUARD_MAX_EXECUTED_GAP_BPS` override them for a deployment. The drift is not tighter because the CBN's official rate and CoinGecko's market naira price are often more than 2% apart, and a tighter band would refuse ordinary payroll. The registry deployed on 21 Dec 2026 has 500 bps on both, until it is redeployed.
+
+A price dated a little after the ledger (up to 300 s, for clock differences) counts as fresh. One dated further ahead is refused (`OracleFromFuture`); before, a future timestamp counted as zero age, so a feed that wrote one would stay "fresh" long past its `max_age`. PayLine's own feed refuses future timestamps when they are published; Reflector is a third party, so the registry checks too.
 
 ### Where else it is checked
 
@@ -61,9 +64,9 @@ The feed contract keeps the last 48 prices per asset, refuses a price of zero or
 
 ### What this does and does not prove
 
-- **It does** stop a quote, or a CBN reference, that is more than 5% from an independent market price from ever reaching a receipt, and it puts the market price on every receipt.
-- **The naira feed is published by Payline.** CoinGecko is independent of the CBN rate and of our quote engine, but the key that writes it is ours, so a compromised server could publish a matching bad price and a bad quote together. The two guards it still has: the USDC leg comes from Reflector, which we do not control, and every published price stays on chain for anyone to compare with CoinGecko's history. On mainnet the naira feed should be an independent oracle (Reflector's FX feed if it adds NGN, or a multi-publisher feed), which the registry can read without code changes.
-- **5% is wide** on purpose for testnet, where the sandbox spread is 1% and the CBN rate lags the market by a day or more. A licensed partner would narrow it.
+- **It does** stop a quote that is more than the executed band (7% on new deployments, 5% on the 21 Dec one), or a CBN reference more than the drift band, from a market price from ever reaching a receipt, and it puts the market price on every receipt.
+- **The naira feed is published by Payline, so the guard checks PayLine against PayLine.** CoinGecko is independent of the CBN rate and of our quote engine, but the key that writes it is ours and runs in the anchor process, so a compromised anchor host could publish a matching bad price and a bad quote together, and payees could be shorted by up to the executed band on every leg. The two guards it still has: the USDC leg comes from Reflector, which we do not control, and every published price stays on chain for anyone to compare with CoinGecko's history. On mainnet the naira feed should be an independent oracle (Reflector's FX feed if it adds NGN, or a multi-publisher feed), which the registry can read without code changes. **An independent naira feed is required before mainnet**; until then, run the publisher with its own key on its own host, apart from the anchor.
+- **The bands are still wide.** 7% (executed) and 5% (reference) leave room for the sandbox's 1% spread, the CBN's official rate sitting apart from the market price, and the CBN rate lagging the market by a day or more. A licensed partner with its own market feed would narrow them.
 
 ## Proof of reserves
 
@@ -98,9 +101,10 @@ On 21 Dec, after the live runs, it read one open receipt owing 1.0849726 USDC (â
 
 ### What this does and does not prove
 
-- **It does** prove, with no trust in Payline, that the USDC the anchor holds covers the USDC value of every naira leg it has taken in and not yet paid or refunded.
-- **It does not** prove the naira side: that the anchor's bank partner holds naira to pay with, or that a leg marked paid reached the bank. That needs a zkTLS proof from the partner's own API (see [ROADMAP.md](../ROADMAP.md)), which waits for a partner whose sandbox reports a final status.
-- The anchor's USDC also includes its own fees and float, so `covered` is a floor, not an exact match.
+- **It does** show, from chain data alone, that the anchor account's *whole* USDC balance is at least the USDC it took in for naira legs not yet marked paid or refunded.
+- **It does not** show that this USDC is set aside for those legs: `held_usdc` is the anchor's entire balance, which also holds its fees, float and anything else. So `covered` is a weak floor, not segregated reserves, despite the name.
+- **"Paid" is the settler's word by default.** A leg stops being owed when the settler key calls `mark_bank_paid` or `mark_refunded`; a compromised settler could mark legs paid and shrink `owed_usdc`. If the registry admin has called `set_bank_proof`, `mark_bank_paid` needs a final zkTLS bank proof first ([BANK_PROOF.md](BANK_PROOF.md)); that is off by default, and Nomba's sandbox never reports a final status.
+- **It does not** prove the naira side: that the anchor's bank partner holds naira to pay with, or which account a leg was paid to.
 
 ## Running it yourself
 
@@ -111,4 +115,4 @@ pnpm deploy:registry        # deploys the feed (once), publishes a price, deploy
 pnpm smoke:anchor           # a payout checked against the oracle, then reserves follow it
 ```
 
-Tests: `contracts/payline_registry/src/test_oracle.rs` (the guard, stale and failing feeds, both bands either way, reserves through payment, refund and a shortfall), `contracts/payline_rate_feed/src/test.rs`, `services/anchor/test/oracle.test.ts`, `services/api/test/reserves.test.ts` and `apps/web/src/lib/judge/reserves.test.ts`.
+Tests: `contracts/payline_registry/src/test_oracle.rs` (the guard, stale, future-dated and failing feeds, both bands either way, the 2,000 bps ceiling, reserves through payment, refund and a shortfall), `contracts/payline_rate_feed/src/test.rs`, `services/anchor/test/oracle.test.ts`, `services/api/test/reserves.test.ts` and `apps/web/src/lib/judge/reserves.test.ts`.

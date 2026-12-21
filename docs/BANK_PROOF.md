@@ -14,7 +14,15 @@ For one receipt (`Payout(id)` or `Payroll(run, payee)`), `payline_bank_proof` st
 - that the request carried the reference derived from the receipt: `pl-po-<payout>` or `pl-pr-<run>-<payee>`
 - the attestor that signed it, and when it saw the response
 
-The account number, account name and bank code are secret parameters: the attestor sees them inside TLS, but they are not in the claim and never go on chain. The receipt already binds the account through its `bank_ref` hash.
+`is_final(source)` says whether the stored proof shows the transfer settled (`SUCCESS`) or only accepted (any other status, such as `PENDING_BILLING`). `final_transfer_id(source)` returns Nomba's transfer id only for a final proof.
+
+## What is not proved
+
+- **Who received the naira.** The account number, account name and bank code are secret parameters of the zkTLS request. The attestor checks that the request matched the template with *some* values, but those values are not in the claim and never reach the chain, and Nomba's answer (as far as the regex reads it) does not echo the destination. Nothing ties the request to the receipt's `bank_ref`, which is an HMAC that only PayLine (holding `BANK_REF_SECRET`) can compute. So an anchor could send the right amount with the right reference to a different account and still get a valid proof. Closing this needs a bank partner whose signed answer includes the destination (or a commitment to it) that PayLine also writes to the receipt; with Nomba's current response and Reclaim's secret parameters, there is no field the contract can compare. The registry's `bank_ref` records which account the *payee owner* chose, not which account was paid.
+- **`provider_hash`.** It is part of what the attestor signed (it goes into the claim context), so it can't be swapped after signing. But it is Reclaim's hash over the provider parameters *including the secret ones*, so the contract can't recompute or check it; it is stored as signed, not verified.
+- **Settlement, with Nomba's sandbox.** See "Honest limits" below: a `PENDING_BILLING` proof shows the bank accepted the transfer, not that it arrived.
+
+When Nomba sandbox credentials are set (`NOMBA_CLIENT_ID`, `NOMBA_CLIENT_SECRET`, `NOMBA_ACCOUNT_ID`), the proved request carries the access token and account id as zk-fetch secret headers: they reach Nomba inside TLS but are redacted from the claim. The transfer then lands in the same Nomba account the anchor later reads its status from.
 
 ## How it works
 
@@ -26,10 +34,15 @@ The account number, account name and bank code are secret parameters: the attest
    - checks that the claimed amount equals the receipt's `ngn_out`
    - rebuilds the request parameters byte for byte from the receipt (endpoint, body template, reference, amount, headers and regex) and the context from the reference and the extracted fields
    - hashes them into Reclaim's claim identifier, rebuilds the signed message (EIP-191) and recovers the secp256k1 signer
-   - accepts the claim only if the signer is in its fixed attestor list, the timestamp is not in the future, and no proof exists yet for that receipt
+   - refuses a receipt that was refunded, and a claim whose status says the transfer failed or was reversed (`REFUND`, `REVERSED_BY_VENDOR`, `CANCELLED`, `PAYMENT_FAILED`)
+   - accepts the claim only if the signer is in its fixed attestor list, the timestamp is not more than five minutes in the future, and either no proof exists yet for that receipt or the stored one is still pending and the new claim shows the *same* transfer reaching `SUCCESS`, observed later. A final proof is never replaced.
    - stores the proof (`proof(source)`) and emits `bank_proved`
 
 Because the contract rebuilds the request itself, a claim for another endpoint, amount, reference or response cannot pass, and a valid claim for one receipt cannot be reused for another.
+
+## Requiring a proof before "paid"
+
+By default the registry's settler marks a receipt paid on its own word (`mark_bank_paid`). The registry admin can, once, call `set_bank_proof(<this contract>)` on the registry. From then on `mark_bank_paid` needs a stored **final** proof whose transfer id equals the bank reference being recorded; refunds (`mark_refunded`) need none, because the attestor never signs a refusal. It can't be turned off or pointed elsewhere, and the registry checks that this contract reads its receipts. Leave it off with Nomba's sandbox, which never reports `SUCCESS` in the transfer answer: with it on, receipts would stay `Settled`. Upgrading a pending proof to a final one also needs a claim with `SUCCESS` from the same request template; a status-query template would be a new contract version.
 
 ## Why the transfer and the proof are one request
 
@@ -54,8 +67,8 @@ Read it yourself on `/judge` ("zkTLS bank proof"), or simulate `proof(Payout(100
 
 ## Honest limits
 
-- **Accepted, not settled.** The proof shows the bank accepted the transfer (`PENDING_BILLING`), not that the money arrived. Nomba's sandbox never reports a final status, and the status endpoint needs credentials we do not have. With a partner that reports settlement, the same contract design proves the final status.
-- **The account is not on chain.** The proof does not show which account the anchor used, only that the request matched the receipt's amount and reference. An anchor could, in principle, send the right amount and reference to another account. Revealing a salted hash of the account in the claim would close this; it needs a change to the request template.
+- **Accepted, not settled.** The proof shows the bank accepted the transfer (`PENDING_BILLING`), not that the money arrived. Nomba's public sandbox never reports a final status; with sandbox credentials set, the anchor reads the final status from Nomba's status endpoint, but that answer is not proved. With a partner that reports settlement, the same contract design proves the final status.
+- **The account is not proved.** See "What is not proved" above: the proof does not show which account the anchor used, only that the request matched the receipt's amount and reference.
 - **One attestor.** The contract trusts Reclaim's attestor key `0x2448…9072`. A dishonest attestor could sign a false claim. The list is fixed at deploy time; a new key or a change to zk-fetch's request format (for example its `User-Agent: reclaim/0.0.1` header) means deploying a new contract.
 - **Not TEE mode.** zk-fetch's TEE path needs a direct TLS connection to Reclaim's enclave. We use the attestor path, which works behind proxies.
 - **Quota.** Reclaim's Builder plan includes 25 verifications a month, then $2 each. When the quota runs out the anchor keeps paying, without proofs.

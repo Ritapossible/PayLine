@@ -111,7 +111,7 @@ export function createServer(o: ToolsOptions): McpServer {
     {
       title: "Create a naira payout (pay with x402)",
       description: [
-        "Creates a payout and returns its x402 payment requirements: a firm quote with the account name, and exactly how much USDC to send.",
+        "Creates a payout and returns its x402 payment requirements: a firm quote with the account name masked (first letters only; check the full name with quote_naira_payout first), and exactly how much USDC to send.",
         "This tool never pays: money moves only when your own wallet signs the requirement (scheme exact, network stellar:testnet) and you call this tool again with the same arguments plus payment_signature (the base64 PAYMENT-SIGNATURE value).",
         "You can also pay the returned resource URL directly with any x402 client. `reference` is your idempotency key: the same reference always means the same payout, and a payment is never settled twice.",
         "Limits on testnet: ₦50,000 per payout, ₦100,000 per 24 hours.",
@@ -140,7 +140,7 @@ export function createServer(o: ToolsOptions): McpServer {
             payment_required: { x402Version: b["x402Version"], resource: b["resource"], accepts: b["accepts"] },
             payment_required_header: answer.header,
             how_to_pay: [
-              "1. Check quote.bank.account_name. Stop if it is not who you mean to pay.",
+              "1. Check that quote.bank.account_name (masked, first letters only) matches the full name from quote_naira_payout. Stop if it is not who you mean to pay.",
               "2. Sign accepts[0] with your own Stellar wallet using an x402 client for the exact scheme on stellar:testnet (for example @x402/stellar).",
               "3. Call create_payout again with the same arguments and payment_signature set to the encoded payment.",
               "4. Read get_payout until status is paid, then get_receipt.",
