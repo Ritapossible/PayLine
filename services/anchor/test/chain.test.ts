@@ -34,6 +34,14 @@ class FakeServer {
   landOnSend: Landed = "SUCCESS";
   /** The source account's current sequence number, as RPC reports it. */
   sequence = "0";
+  /** When RPC's latest ledger closed (ms). */
+  latestClose = Number.MAX_SAFE_INTEGER;
+  getLatestLedger() {
+    return Promise.resolve({ sequence: 100 });
+  }
+  getLedgers() {
+    return Promise.resolve({ ledgers: [{ sequence: 100, ledgerCloseTime: String(Math.floor(this.latestClose / 1000)) }] });
+  }
   sendThrows: Error | undefined;
 
   getAccount(id: string) {
@@ -168,6 +176,18 @@ describe.skipIf(!url)("Chain.once", () => {
     expect(built).toBe(0);
     const { rows } = await db.query("select tx_hash, status from chain_ops where subject = 'po_b2a'");
     expect(rows).toEqual([{ tx_hash: hash, status: "prepared" }]);
+  });
+
+  it("does not trust an RPC node that has not caught up past the transaction's expiry", async () => {
+    await stored("po_b2lag", "50");
+    now = T0 + 60_000 + 16_000;
+    server.sequence = "0"; // a lagging node still shows the old sequence
+    server.latestClose = T0 + 30_000; // and its newest ledger is from before the transaction expired
+    await expect(chain().once("po_b2lag", "refund", prepare)).rejects.toThrow(/has not reached the ledger/);
+    expect(built).toBe(0);
+    server.latestClose = now;
+    await chain().once("po_b2lag", "refund", prepare); // caught up: the sequence proves it never ran
+    expect(built).toBe(1);
   });
 
   it("finds an expired transaction RPC forgot in the full history instead of paying again", async () => {

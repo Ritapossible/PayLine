@@ -337,6 +337,13 @@ export class Chain {
    */
   async #fate(op: StoredOp): Promise<"success" | "failed" | "dead"> {
     const tx = TransactionBuilder.fromXDR(op.envelope_xdr, this.#o.networkPassphrase) as Transaction;
+    const expiredAt = op.max_time.getTime() + DROP_GRACE_MS;
+    // A lagging RPC node could miss both the transaction and the sequence it used: trust its
+    // account state only once it has closed a ledger after the transaction expired.
+    const latest = await network("getLatestLedger", () => this.#o.server.getLatestLedger());
+    if ((await this.ledgerCloseTime(latest.sequence)).getTime() <= expiredAt) {
+      throw new ChainBusy(`${op.tx_hash}: RPC has not reached the ledger where it expired yet`);
+    }
     const account = await network("getAccount", () => this.#o.server.getAccount(tx.source));
     if (BigInt(account.sequenceNumber()) < BigInt(tx.sequence)) return "dead";
 
@@ -345,7 +352,6 @@ export class Chain {
     const found = await unsure("history lookup", () => history.lookup(op.tx_hash));
     if (found !== "missing") return found;
     const { latestClosedAt, elderClosedAt } = await unsure("history coverage", () => history.coverage());
-    const expiredAt = op.max_time.getTime() + DROP_GRACE_MS;
     if (latestClosedAt.getTime() <= expiredAt) throw new ChainBusy(`${op.tx_hash}: the history has not reached the ledger where it expired yet`);
     if (elderClosedAt.getTime() >= new Date(op.created_at).getTime() - 5 * 60_000) {
       throw new ChainBusy(`${op.tx_hash}: the history does not reach back to when it was built; a person must check it before anything is rebuilt`);
