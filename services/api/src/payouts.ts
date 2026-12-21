@@ -10,7 +10,7 @@ import { checkKeyLimits, keyLimitLock, keyLimits } from "./keys.js";
 
 export type PayoutStatus = AnchorPayoutStatus;
 export const PAYOUT_STATUSES: readonly PayoutStatus[] = ["awaiting_funds", "funded", "settled", "paying_bank", "paid", "expired", "refunding", "refunded", "needs_support"];
-const FINAL = new Set<PayoutStatus>(["paid", "expired", "refunded", "needs_support"]);
+const FINAL = new Set<PayoutStatus>(["paid", "expired", "refunded"]);
 
 /**
  * How far along a payout is. A status read from the anchor is applied only if
@@ -27,12 +27,15 @@ const RANK: Record<PayoutStatus, number> = {
   paid: 9,
   expired: 9,
   refunded: 9,
-  needs_support: 9,
+  // Not final: the anchor's operator can send a payout on from here (support:retry).
+  needs_support: 8,
 };
 
 /** True when `next` may replace `current`. */
 export function moveAllowed(current: PayoutStatus, next: PayoutStatus): boolean {
   if (FINAL.has(current)) return next === current;
+  // An operator can retry a payout that needed support, or refund it; it never goes back to waiting for funds.
+  if (current === "needs_support") return next !== "awaiting_funds";
   return RANK[next] >= RANK[current];
 }
 
@@ -59,7 +62,8 @@ const SYNC_AFTER_MS: Record<PayoutStatus, number | null> = {
   paid: null,
   expired: null,
   refunded: null,
-  needs_support: null,
+  // Read now and then: the anchor's operator may have sent it on.
+  needs_support: 300_000,
 };
 
 const REFERENCE = /^[A-Za-z0-9_.:-]{1,64}$/;

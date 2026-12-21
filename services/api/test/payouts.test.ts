@@ -434,5 +434,10 @@ describe("helpers", () => {
     expect(moveAllowed("paid", "refunded")).toBe(false);
     expect(moveAllowed("expired", "funded")).toBe(false);
     expect(moveAllowed("paid", "paid")).toBe(true);
+    // The anchor's operator can send a payout on from needs_support, never back to waiting for funds.
+    expect(moveAllowed("paying_bank", "needs_support")).toBe(true);
+    expect(moveAllowed("needs_support", "paying_bank")).toBe(true);
+    expect(moveAllowed("needs_support", "refunding")).toBe(true);
+    expect(moveAllowed("needs_support", "awaiting_funds")).toBe(false);
   });
 });

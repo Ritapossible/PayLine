@@ -51,7 +51,7 @@ One naira payment to one bank account, created from a quote.
 | `expired` | Funds did not arrive before `funds_deadline`; nothing moved |
 | `refunding` | The bank refused; the USDC is on its way back to `refund_to` |
 | `refunded` | The bank payout failed; USDC went back to `refund_to` |
-| `needs_support` | Something unexpected happened; do not pay again |
+| `needs_support` | Something unexpected happened; do not pay again. Not final: once PayLine's operator has looked into it, the payout moves on (to `paid` or `refunded`), and that change is sent by webhook too |
 
 ```json
 {
@@ -216,7 +216,7 @@ Each delivery is a POST with this body:
 { "id": "evt_...", "type": "payout.paid", "created_at": "2026-12-16T10:01:40Z", "sequence": 42, "network": "stellar:testnet", "data": { "payout": { "id": "po_...", "status": "paid", "...": "..." } } }
 ```
 
-`data.payout` is the payout as it was when the event happened. `payroll_run.settled` is sent once per run, when every leg of a run that landed on Stellar has reached a final status (`paid`, `refunded`, `needs_support`, `failed` or `expired`); it carries `data.payroll_run`, the run as `GET /v1/payroll-runs/{id}` shows it then. A run that never landed (unsigned, expired or failed on-chain) sends none. Headers: `Payline-Signature: t=<unix>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">` with the endpoint secret, `Payline-Event-Id` for de-duplication and `Payline-Event-Type`. Reject signatures older than 5 minutes, and compare in constant time.
+`data.payout` is the payout as it was when the event happened. `payroll_run.settled` is sent once per run, when every leg of a run that landed on Stellar has reached a final status (`paid`, `refunded`, `failed` or `expired`; a leg in `needs_support` waits for PayLine's operator to retry or refund it); it carries `data.payroll_run`, the run as `GET /v1/payroll-runs/{id}` shows it then. A run that never landed (unsigned, expired or failed on-chain) sends none. Headers: `Payline-Signature: t=<unix>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">` with the endpoint secret, `Payline-Event-Id` for de-duplication and `Payline-Event-Type`. Reject signatures older than 5 minutes, and compare in constant time.
 
 Any 2xx within 10 seconds acknowledges. Anything else is retried with exponential backoff (30 seconds, doubling, at most an hour apart) for 24 hours, then marked `failed`. Events for one payout reach an endpoint in order: a later event waits until the earlier one is delivered or has failed for good.
 
