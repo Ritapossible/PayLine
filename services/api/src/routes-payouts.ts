@@ -8,10 +8,13 @@ import { ChainUnavailable, payoutIdOf, type ReceiptReader } from "./chain-receip
 import { ApiError } from "./errors.js";
 import { PAYOUT_STATUSES, type Actor, type PayoutService, type PayoutStatus } from "./payouts.js";
 import { claimQuery, privateReceiptProof, type PrivateProofOptions } from "./private-receipts.js";
+import type { Db } from "./db.js";
+import { idempotent } from "./idempotency.js";
 import { receiptWithProof } from "./receipts.js";
 import type { RateLimiter } from "./rate-limit.js";
 
 export interface PayoutRoutesOptions {
+  readonly db: Db;
   readonly auth: Authenticator;
   readonly banks: Banks;
   readonly payouts: PayoutService;
@@ -90,8 +93,10 @@ export function registerPayoutRoutes(app: FastifyInstance, o: PayoutRoutesOption
       await o.limiter.hitIp("name_ip", request.ip);
       await o.limiter.hit("quote", who.organizationId);
       const b = request.body;
-      const quote = await o.payouts.createQuote(who.organizationId, { amountKobo: parseNgn(b.amount_ngn), bankCode: b.bank_code, accountNumber: b.account_number });
-      return reply.status(201).send(quoteBody(quote));
+      return idempotent(o.db, request, reply, who.organizationId, async () => {
+        const quote = await o.payouts.createQuote(who.organizationId, { amountKobo: parseNgn(b.amount_ngn), bankCode: b.bank_code, accountNumber: b.account_number });
+        return { status: 201, body: quoteBody(quote) };
+      });
     },
   );
 

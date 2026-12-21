@@ -1042,7 +1042,7 @@ export interface components {
         };
         Error: {
             /** @enum {string} */
-            code: "invalid_request" | "unauthorized" | "invalid_key" | "forbidden" | "not_found" | "quote_expired" | "identity_in_use" | "identity_conflict" | "quote_used" | "reference_used" | "account_not_found" | "invalid_amount" | "over_payment_limit" | "over_daily_limit" | "over_key_limit" | "over_wallet_limit" | "payer_busy" | "too_many_keys" | "too_many_endpoints" | "too_many_funding_intents" | "burn_already_linked" | "invalid_claim" | "receipt_not_paid" | "receipt_not_committed" | "claim_not_provable" | "private_proofs_unavailable" | "rate_check_failed" | "rate_limited" | "relayer_budget_exceeded" | "upstream_error" | "bank_unavailable" | "anchor_unavailable" | "sign_in_unavailable" | "chain_unavailable" | "destination_changed" | "transaction_expired" | "transaction_mismatch" | "payee_not_ready" | "treasury_short" | "bank_account_unknown" | "x402_unavailable" | "internal";
+            code: "invalid_request" | "unauthorized" | "invalid_key" | "forbidden" | "not_found" | "quote_expired" | "identity_in_use" | "identity_conflict" | "idempotency_conflict" | "quote_used" | "reference_used" | "account_not_found" | "invalid_amount" | "over_payment_limit" | "over_daily_limit" | "over_key_limit" | "over_wallet_limit" | "payer_busy" | "too_many_keys" | "too_many_endpoints" | "too_many_funding_intents" | "burn_already_linked" | "invalid_claim" | "receipt_not_paid" | "receipt_not_committed" | "claim_not_provable" | "private_proofs_unavailable" | "rate_check_failed" | "rate_limited" | "relayer_budget_exceeded" | "upstream_error" | "bank_unavailable" | "anchor_unavailable" | "sign_in_unavailable" | "chain_unavailable" | "destination_changed" | "transaction_expired" | "transaction_mismatch" | "payee_not_ready" | "treasury_short" | "bank_account_unknown" | "x402_unavailable" | "internal";
             message: string;
             network?: components["schemas"]["Network"];
         };
@@ -1693,6 +1693,8 @@ export interface components {
     };
     parameters: {
         Id: string;
+        /** @description Optional. The first request with a key runs and its answer is kept for 24 hours; a repeat with the same key, route and body gets the same answer (header `idempotent-replayed: true`) without running again. The same key with another body, or while the first is still running, answers 409 `idempotency_conflict`. A request that failed keeps nothing. */
+        IdempotencyKey: string;
     };
     requestBodies: never;
     headers: never;
@@ -2056,7 +2058,10 @@ export interface operations {
     createQuote: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Optional. The first request with a key runs and its answer is kept for 24 hours; a repeat with the same key, route and body gets the same answer (header `idempotent-replayed: true`) without running again. The same key with another body, or while the first is still running, answers 409 `idempotency_conflict`. A request that failed keeps nothing. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -2327,7 +2332,10 @@ export interface operations {
     invitePayee: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Optional. The first request with a key runs and its answer is kept for 24 hours; a repeat with the same key, route and body gets the same answer (header `idempotent-replayed: true`) without running again. The same key with another body, or while the first is still running, answers 409 `idempotency_conflict`. A request that failed keeps nothing. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -2380,7 +2388,10 @@ export interface operations {
     acceptInvite: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Optional. The first request with a key runs and its answer is kept for 24 hours; a repeat with the same key, route and body gets the same answer (header `idempotent-replayed: true`) without running again. The same key with another body, or while the first is still running, answers 409 `idempotency_conflict`. A request that failed keeps nothing. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
             path: {
                 id: components["parameters"]["Id"];
             };
@@ -2428,7 +2439,10 @@ export interface operations {
     registerBankAccount: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Optional. The first request with a key runs and its answer is kept for 24 hours; a repeat with the same key, route and body gets the same answer (header `idempotent-replayed: true`) without running again. The same key with another body, or while the first is still running, answers 409 `idempotency_conflict`. A request that failed keeps nothing. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -2484,7 +2498,10 @@ export interface operations {
     previewPayrollRun: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Optional. The first request with a key runs and its answer is kept for 24 hours; a repeat with the same key, route and body gets the same answer (header `idempotent-replayed: true`) without running again. The same key with another body, or while the first is still running, answers 409 `idempotency_conflict`. A request that failed keeps nothing. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
             path?: never;
             cookie?: never;
         };

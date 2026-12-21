@@ -366,6 +366,8 @@ paths:
       operationId: createQuote
       summary: A firm price for paying a naira amount to a bank account
       description: Moves no money. Holds for 5 minutes. Compare `bank.account_name` with who you mean to pay.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -601,6 +603,8 @@ paths:
       operationId: invitePayee
       summary: Prepare an invite for the admin to sign
       description: The payee earns nothing until its owner accepts with a destination. The new payee's id is on the transaction once it lands.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -646,6 +650,7 @@ paths:
       summary: Prepare the owner's acceptance, with a destination
       description: Only the payee's owner, signed in with the owner's Stellar account, gets this; only the owner's signature makes it valid on-chain.
       parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
         - $ref: "#/components/parameters/Id"
       requestBody:
         required: true
@@ -689,6 +694,8 @@ paths:
       operationId: registerBankAccount
       summary: Register a bank account for a destination
       description: The anchor checks the name with the bank and returns the account's on-chain `bank_ref`. Only the masked number is kept.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -734,6 +741,8 @@ paths:
         Reads each payee's destination, splits each gross amount, adds the fee on top, gets a firm anchor
         quote for each naira share, and prepares one `run_payroll` transaction per 50 payees. Sign them all
         and send them in order before `max_time` (just before the first quote expires).
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -1443,6 +1452,16 @@ components:
       in: path
       required: true
       schema: { type: string }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      schema: { type: string, minLength: 1, maxLength: 255 }
+      description: >-
+        Optional. The first request with a key runs and its answer is kept for 24 hours; a repeat
+        with the same key, route and body gets the same answer (header `idempotent-replayed: true`)
+        without running again. The same key with another body, or while the first is still running,
+        answers 409 `idempotency_conflict`. A request that failed keeps nothing.
 
   responses:
     Error:
@@ -1552,6 +1571,7 @@ components:
             - quote_expired
             - identity_in_use
             - identity_conflict
+            - idempotency_conflict
             - quote_used
             - reference_used
             - account_not_found

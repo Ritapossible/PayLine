@@ -8,6 +8,7 @@ export const ERROR_STATUS = {
   quote_expired: 410,
   identity_in_use: 409,
   identity_conflict: 409,
+  idempotency_conflict: 409,
   quote_used: 409,
   reference_used: 409,
   account_not_found: 422,

@@ -110,6 +110,40 @@ describe.skipIf(!url)("banks, quotes and payouts", () => {
       expect(read.json<QuoteBody>().id).toBe(q.id);
     });
 
+    it("honours Idempotency-Key on quotes: one quote per key, a different body refused", async () => {
+      const withKey = (key: string, payload: Record<string, string> = {}, token = key_) =>
+        h.app.inject({
+          method: "POST",
+          url: "/v1/quotes",
+          headers: { ...bearer(token), "idempotency-key": key },
+          payload: { amount_ngn: "50000", bank_code: "058", account_number: "0123456789", ...payload },
+        });
+      const key_ = key;
+      const first = await withKey("quote-1");
+      expect(first.statusCode).toBe(201);
+      const again = await withKey("quote-1");
+      expect(again.statusCode).toBe(201);
+      expect(again.headers["idempotent-replayed"]).toBe("true");
+      expect(again.json<QuoteBody>().id).toBe(first.json<QuoteBody>().id);
+      expect(h.anchor.calls.filter((c) => c === "POST /sep38/quote")).toHaveLength(1);
+      // The same key with another body is refused; keys are per organization.
+      const other = await withKey("quote-1", { amount_ngn: "20000" });
+      expect(other.statusCode).toBe(409);
+      expect(other.json()).toMatchObject({ code: "idempotency_conflict" });
+      const stranger = await h.privyToken("did:privy:idem02");
+      expect((await withKey("quote-1", {}, stranger)).headers["idempotent-replayed"]).toBeUndefined();
+      // A request that failed keeps nothing: the same key works once the problem is fixed.
+      const failed = await withKey("quote-2", { account_number: "0000000000" });
+      expect(failed.statusCode).toBe(422);
+      expect((await withKey("quote-2")).statusCode).toBe(201);
+      // A repeat while the first is still running is refused rather than run twice.
+      await h.db.query("insert into idempotency_keys (organization_id, key, route, request_hash) select organization_id, 'quote-3', 'POST /v1/quotes', $1 from api_keys limit 1", [
+        Buffer.alloc(32),
+      ]);
+      expect((await withKey("quote-3")).json()).toMatchObject({ code: "idempotency_conflict" });
+      expect((await withKey("x".repeat(256))).statusCode).toBe(400);
+    });
+
     it("keeps quotes to their organization", async () => {
       const q = await newQuote();
       const stranger = await h.privyToken("did:privy:stranger02");

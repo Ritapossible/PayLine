@@ -34,7 +34,7 @@ export interface ServerOptions {
   /** Browser origins allowed to call the API (the dashboard). */
   readonly corsOrigins: readonly string[];
   /** Banks, quotes and payouts; left out in tests that only cover accounts. */
-  readonly payouts?: Omit<PayoutRoutesOptions, "auth" | "limiter">;
+  readonly payouts?: Omit<PayoutRoutesOptions, "db" | "auth" | "limiter">;
   /** The x402 endpoint for agents; needs `payouts`. */
   readonly x402?: X402Service;
   /** Payees, bank accounts and payroll runs; their routes are left out when absent. */
@@ -131,7 +131,7 @@ export function buildServer(o: ServerOptions): FastifyInstance {
       reply
         .header("access-control-allow-origin", origin)
         .header("vary", "Origin")
-        .header("access-control-expose-headers", "payment-required, payment-response");
+        .header("access-control-expose-headers", "payment-required, payment-response, idempotent-replayed");
       if (request.method === "OPTIONS") {
         return reply
           .header("access-control-allow-methods", "GET, POST, PUT, PATCH, DELETE")
@@ -292,11 +292,11 @@ export function buildServer(o: ServerOptions): FastifyInstance {
   );
 
   if (o.payouts) {
-    registerPayoutRoutes(app, { ...o.payouts, auth: o.auth, limiter });
+    registerPayoutRoutes(app, { ...o.payouts, db: o.db, auth: o.auth, limiter });
     registerPublicRoutes(app, { banks: o.payouts.banks, payouts: o.payouts.payouts, limiter });
   }
   if (o.reserves) registerReservesRoutes(app, { ...o.reserves, limiter });
-  if (o.payroll) registerPayrollRoutes(app, { auth: o.auth, payroll: o.payroll, limiter, ...(o.payouts ? { contractId: o.payouts.contractId } : {}) });
+  if (o.payroll) registerPayrollRoutes(app, { db: o.db, auth: o.auth, payroll: o.payroll, limiter, ...(o.payouts ? { contractId: o.payouts.contractId } : {}) });
   if (o.passkeyWallets && o.payroll) registerPasskeyRoutes(app, { auth: o.auth, wallets: o.passkeyWallets, payroll: o.payroll, limiter });
   if (o.webhooks) registerWebhookRoutes(app, { auth: o.auth, webhooks: o.webhooks });
   if (o.funding) registerFundingRoutes(app, { auth: o.auth, funding: o.funding });

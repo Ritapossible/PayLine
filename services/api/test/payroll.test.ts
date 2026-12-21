@@ -279,6 +279,23 @@ describe.skipIf(!url)("payroll: payees, bank accounts, runs", () => {
     expect(h.anchor.legs).toEqual([]);
   });
 
+  it("honours Idempotency-Key on payroll previews and invites", async () => {
+    const ada = await onboard(owner, ownerToken, 6000);
+    h.registry.balances.set(h.registry.treasury.publicKey(), 1_000n * USDC);
+    const preview = () =>
+      h.app.inject({ method: "POST", url: "/v1/payroll-runs", headers: { ...bearer(employer), "idempotency-key": "run-dec" }, payload: { lines: [{ payee_id: ada.id, gross_usdc: "100" }] } });
+    const first = await preview();
+    const again = await preview();
+    expect(again.headers["idempotent-replayed"]).toBe("true");
+    expect(again.json<RunBody>().id).toBe(first.json<RunBody>().id);
+    expect((await h.db.query("select 1 from payroll_runs")).rowCount).toBe(1);
+    const invite = () =>
+      h.app.inject({ method: "POST", url: "/v1/payees", headers: { ...bearer(employer), "idempotency-key": "invite-1" }, payload: { owner: Keypair.random().publicKey(), kind: "human" } });
+    expect((await invite()).statusCode).toBe(201);
+    // Another owner under the same key is a different request.
+    expect((await invite()).json()).toMatchObject({ code: "idempotency_conflict" });
+  });
+
   it("closes a run nobody signed without announcing it as settled", async () => {
     const ada = await onboard(owner, ownerToken, 6000);
     const run = (await call<RunBody>("POST", "/v1/payroll-runs", employer, { lines: [{ payee_id: ada.id, gross_usdc: "100" }] })).body;

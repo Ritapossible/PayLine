@@ -7,9 +7,12 @@ import { NGN_DECIMALS, USDC_DECIMALS, describeGap, formatUnits, parseUsdc } from
 import type { Authenticator } from "./auth.js";
 import { ApiError } from "./errors.js";
 import { payslipId, type BankAccount, type PayeeView, type PayrollRun, type PayrollService, type Payslip, type PayslipProof, type PreparedTx } from "./payroll.js";
+import type { Db } from "./db.js";
+import { idempotent } from "./idempotency.js";
 import type { RateLimiter } from "./rate-limit.js";
 
 export interface PayrollRoutesOptions {
+  readonly db: Db;
   readonly auth: Authenticator;
   readonly payroll: PayrollService;
   readonly limiter: RateLimiter;
@@ -237,8 +240,11 @@ export function registerPayrollRoutes(app: FastifyInstance, o: PayrollRoutesOpti
     },
     async (request, reply) => {
       const b = request.body;
-      const t = await o.payroll.prepareInvite(await session(request.headers.authorization), { owner: b.owner, kind: b.kind, agent: b.agent ?? null });
-      return reply.status(201).send(tx(t));
+      const who = await session(request.headers.authorization);
+      return idempotent(o.db, request, reply, who.organizationId, async () => ({
+        status: 201,
+        body: tx(await o.payroll.prepareInvite(who, { owner: b.owner, kind: b.kind, agent: b.agent ?? null })),
+      }));
     },
   );
 
@@ -255,12 +261,13 @@ export function registerPayrollRoutes(app: FastifyInstance, o: PayrollRoutesOpti
         const b = request.body;
         const who = await session(request.headers.authorization);
         await o.limiter.hit("prepare", who.userId);
-        const t = await o.payroll.prepareDestination(who, payeeId(request.params.id), mode, {
-          nairaBps: b.naira_bps,
-          usdcWallet: b.usdc_wallet,
-          bankRef: b.bank_ref ?? null,
+        const prepare = async () => ({
+          status: 201,
+          body: tx(await o.payroll.prepareDestination(who, payeeId(request.params.id), mode, { nairaBps: b.naira_bps, usdcWallet: b.usdc_wallet, bankRef: b.bank_ref ?? null })),
         });
-        return reply.status(201).send(tx(t));
+        if (method === "POST") return idempotent(o.db, request, reply, who.organizationId, prepare);
+        const done = await prepare();
+        return reply.status(done.status).send(done.body);
       },
     });
   }
@@ -281,8 +288,10 @@ export function registerPayrollRoutes(app: FastifyInstance, o: PayrollRoutesOpti
       const who = await session(request.headers.authorization);
       await o.limiter.hitIp("name_ip", request.ip);
       await o.limiter.hit("lookup", who.organizationId);
-      const b = await o.payroll.registerBankAccount({ bankCode: request.body.bank_code, accountNumber: request.body.account_number });
-      return reply.status(201).send(bankAccountBody(b));
+      return idempotent(o.db, request, reply, who.organizationId, async () => ({
+        status: 201,
+        body: bankAccountBody(await o.payroll.registerBankAccount({ bankCode: request.body.bank_code, accountNumber: request.body.account_number })),
+      }));
     },
   );
 
@@ -315,12 +324,15 @@ export function registerPayrollRoutes(app: FastifyInstance, o: PayrollRoutesOpti
     },
     async (request, reply) => {
       const who = await session(request.headers.authorization);
-      await o.limiter.hit("payroll_preview", who.organizationId);
-      const run = await o.payroll.preview(
-        who,
-        request.body.lines.map((l) => ({ payeeId: l.payee_id, grossUsdc: parseUsdc(l.gross_usdc) })),
-      );
-      return reply.status(201).send(runBody(run, passphrase));
+      return idempotent(o.db, request, reply, who.organizationId, async () => {
+        // Counted only when the preview runs: a replayed answer asks nothing of the anchor.
+        await o.limiter.hit("payroll_preview", who.organizationId);
+        const run = await o.payroll.preview(
+          who,
+          request.body.lines.map((l) => ({ payeeId: l.payee_id, grossUsdc: parseUsdc(l.gross_usdc) })),
+        );
+        return { status: 201, body: runBody(run, passphrase) };
+      });
     },
   );
 
