@@ -36,11 +36,22 @@ const WASM_DIR = resolve(ROOT, "contracts/target/wasm32v1-none/release");
 const FEE_BPS = 50; // 0.5%, shown on every receipt as its own line
 /** The naira feed is published every 10 minutes (RATE_FEED_INTERVAL_MS on the anchor). */
 const FEED_RESOLUTION = 600;
+/** A band in bps from the environment, or the default; the contract refuses more than 2,000. */
+function bandBps(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (raw === undefined || raw === "") return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1 || value > 2_000) throw new Error(`${name} must be a whole number of bps from 1 to 2000`);
+  return value;
+}
 const GUARD_LIMITS = {
-  /** The CBN reference rate may differ from the market by 5% either way. */
-  maxReferenceDriftBps: 500,
-  /** A quote's executed rate (spread included) may differ from the market by 5% either way. */
-  maxExecutedGapBps: 500,
+  /** The CBN reference rate may differ from the market by 2% either way (GUARD_MAX_REFERENCE_DRIFT_BPS). */
+  maxReferenceDriftBps: bandBps("GUARD_MAX_REFERENCE_DRIFT_BPS", 200),
+  /**
+   * A quote's executed rate (the anchor's 1% spread included) may differ from the market by 3% either way
+   * (GUARD_MAX_EXECUTED_GAP_BPS). Keep it at least the reference drift plus the anchor's spread.
+   */
+  maxExecutedGapBps: bandBps("GUARD_MAX_EXECUTED_GAP_BPS", 300),
   /** One hour: six missed naira prices. */
   ngnMaxAge: 3_600,
   /** Thirty minutes: six missed Reflector rounds. */
