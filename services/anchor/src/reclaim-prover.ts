@@ -46,7 +46,12 @@ export function reclaimProver(options: ReclaimProverOptions): TransferProver {
     const call = client.zkFetch(
       request.url,
       { method: request.method, body: request.body, headers: { ...request.headers }, context: { ...request.context }, useTee: false },
-      { paramValues: { ...request.secret.paramValues }, responseMatches: request.secret.responseMatches.map((m) => ({ ...m })) },
+      {
+        // Secret headers reach the bank inside TLS but are redacted from the attestor and the claim.
+        ...(request.secret.headers ? { headers: { ...request.secret.headers } } : {}),
+        paramValues: { ...request.secret.paramValues },
+        responseMatches: request.secret.responseMatches.map((m) => ({ ...m })),
+      },
     );
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<never>((_, reject) => {

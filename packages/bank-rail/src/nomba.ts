@@ -159,6 +159,16 @@ export class NombaRail implements BankRail {
     };
   }
 
+  /**
+   * The headers that authenticate a request to Nomba (a fresh access token
+   * and the account id), or none without credentials. A proved transfer
+   * (ProvingRail) sends them as zkTLS secret headers.
+   */
+  async authHeaders(signal?: AbortSignal): Promise<Readonly<Record<string, string>>> {
+    if (!this.#credentials) return {};
+    return { Authorization: `Bearer ${(await this.#accessToken(signal)).value}`, accountId: this.#credentials.accountId };
+  }
+
   /** A call whose non-success answer is an error. */
   async #call(method: "GET" | "POST", path: string, payload: unknown, signal?: AbortSignal): Promise<Envelope> {
     const { body, httpStatus } = await this.#request(method, path, payload, signal);
@@ -172,12 +182,8 @@ export class NombaRail implements BankRail {
     payload: unknown,
     signal?: AbortSignal,
   ): Promise<{ body: Envelope; httpStatus: number }> {
-    const headers: Record<string, string> = { Accept: "application/json" };
+    const headers: Record<string, string> = { Accept: "application/json", ...(await this.authHeaders(signal)) };
     if (payload !== undefined) headers["Content-Type"] = "application/json";
-    if (this.#credentials) {
-      headers["Authorization"] = `Bearer ${(await this.#accessToken(signal)).value}`;
-      headers["accountId"] = this.#credentials.accountId;
-    }
     return this.#send(method, path, headers, payload, signal);
   }
 

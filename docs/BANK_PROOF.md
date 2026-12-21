@@ -14,7 +14,9 @@ For one receipt (`Payout(id)` or `Payroll(run, payee)`), `payline_bank_proof` st
 - that the request carried the reference derived from the receipt: `pl-po-<payout>` or `pl-pr-<run>-<payee>`
 - the attestor that signed it, and when it saw the response
 
-The account number, account name and bank code are secret parameters: the attestor sees them inside TLS, but they are not in the claim and never go on chain. The receipt already binds the account through its `bank_ref` hash.
+The account number, account name and bank code are secret parameters: they are not in the claim and never go on chain. The receipt names the account only through its `bank_ref` HMAC, and the proof does not check the account (see "Honest limits").
+
+When Nomba sandbox credentials are set (`NOMBA_CLIENT_ID`, `NOMBA_CLIENT_SECRET`, `NOMBA_ACCOUNT_ID`), the proved request carries the access token and account id as zk-fetch secret headers: they reach Nomba inside TLS but are redacted from the claim. The transfer then lands in the same Nomba account the anchor later reads its status from.
 
 ## How it works
 
@@ -54,7 +56,7 @@ Read it yourself on `/judge` ("zkTLS bank proof"), or simulate `proof(Payout(100
 
 ## Honest limits
 
-- **Accepted, not settled.** The proof shows the bank accepted the transfer (`PENDING_BILLING`), not that the money arrived. Nomba's sandbox never reports a final status, and the status endpoint needs credentials we do not have. With a partner that reports settlement, the same contract design proves the final status.
+- **Accepted, not settled.** The proof shows the bank accepted the transfer (`PENDING_BILLING`), not that the money arrived. Nomba's public sandbox never reports a final status; with sandbox credentials set, the anchor reads the final status from Nomba's status endpoint, but that answer is not proved. With a partner that reports settlement, the same contract design proves the final status.
 - **The account is not on chain.** The proof does not show which account the anchor used, only that the request matched the receipt's amount and reference. An anchor could, in principle, send the right amount and reference to another account. Revealing a salted hash of the account in the claim would close this; it needs a change to the request template.
 - **One attestor.** The contract trusts Reclaim's attestor key `0x2448…9072`. A dishonest attestor could sign a false claim. The list is fixed at deploy time; a new key or a change to zk-fetch's request format (for example its `User-Agent: reclaim/0.0.1` header) means deploying a new contract.
 - **Not TEE mode.** zk-fetch's TEE path needs a direct TLS connection to Reclaim's enclave. We use the attestor path, which works behind proxies.

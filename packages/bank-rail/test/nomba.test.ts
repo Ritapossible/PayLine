@@ -194,6 +194,12 @@ describe("NombaRail with credentials", () => {
     expect(error.code).toBe("unauthorized");
   });
 
+  it("gives the same credentials for a proved transfer to carry as secret headers", async () => {
+    const { fetch } = fakeFetch([token("2030-01-01T00:00:00Z")]);
+    expect(await new NombaRail({ fetch, credentials }).authHeaders()).toEqual({ Authorization: "Bearer jwt-1", accountId: credentials.accountId });
+    expect(await new NombaRail({ fetch: fakeFetch([]).fetch }).authHeaders()).toEqual({});
+  });
+
   it("checks a transfer's final state by reference", async () => {
     const { fetch, seen } = fakeFetch([
       token("2030-01-01T00:00:00Z"),
