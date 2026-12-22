@@ -41,6 +41,7 @@ export const ERROR_STATUS = {
   anchor_busy: 503,
   sign_in_unavailable: 503,
   chain_unavailable: 503,
+  network_fee_too_high: 503,
   private_proofs_unavailable: 503,
   rate_check_failed: 503,
   x402_unavailable: 503,

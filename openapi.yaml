@@ -1692,6 +1692,7 @@ components:
             - anchor_busy
             - sign_in_unavailable
             - chain_unavailable
+            - network_fee_too_high
             - destination_changed
             - transaction_expired
             - transaction_mismatch

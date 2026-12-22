@@ -13,7 +13,7 @@ import { feeFor, newId, splitGross } from "@payline/shared";
 import { RegistryError, addressAuth, destination as destinationScVal, optionAddress, payeeKind, payrollLeg, scv } from "@payline/stellar";
 import type { Session } from "./accounts.js";
 import { AnchorError, type AnchorClient, type AnchorLegStatus, type AnchorPayrollLeg, type AnchorPayrollQuote } from "./anchor.js";
-import { ChainUnavailable, type ChainReceipt, type ReceiptReader } from "./chain-receipts.js";
+import { ChainUnavailable, NetworkFeeTooHigh, type ChainReceipt, type ReceiptReader } from "./chain-receipts.js";
 import { big, withTransaction, type Db, type Queryable } from "./db.js";
 import { ApiError } from "./errors.js";
 import { recordEvent } from "./events.js";
@@ -245,6 +245,8 @@ export function newRunId(): bigint {
 /** What the API tells a caller when the network is unreachable. */
 function chainError(error: unknown): unknown {
   if (error instanceof ChainUnavailable) return new ApiError("chain_unavailable", "Stellar testnet RPC is unavailable; try again");
+  if (error instanceof NetworkFeeTooHigh)
+    return new ApiError("network_fee_too_high", `Stellar testnet's storage fees are above what one transaction may pay right now (${error.feeStroops / 10_000_000n} XLM needed). Nothing was sent; try again later.`);
   return error;
 }
 

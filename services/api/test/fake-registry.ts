@@ -5,7 +5,7 @@ import { createHash, createPublicKey, randomBytes, verify } from "node:crypto";
 import { Account, Address, Asset, BASE_FEE, Contract, Keypair, Networks, Operation, StrKey, TransactionBuilder, scValToNative, xdr, type Transaction } from "@stellar/stellar-sdk";
 import { RegistryError, authDigest, entrySignaturePayload, ruleIdsFor, type TreasuryRules } from "@payline/stellar";
 import { executedRate, feeFor, gapBps, splitGross } from "@payline/shared";
-import { ChainUnavailable } from "../src/chain-receipts.js";
+import { ChainUnavailable, NetworkFeeTooHigh } from "../src/chain-receipts.js";
 import {
   ContractRefused,
   onlyAccountAuth,
@@ -138,6 +138,7 @@ export class FakeRegistry implements Registry, WalletChain {
   }
 
   reset(): void {
+    this.feeTooHigh = null;
     this.payees.clear();
     this.destinations.clear();
     this.balances.clear();
@@ -163,8 +164,12 @@ export class FakeRegistry implements Registry, WalletChain {
 
   readonly prepared: PrepareInput[] = [];
 
+  /** Set to make every prepare fail as if testnet's fees were above one transaction's limit. */
+  feeTooHigh: bigint | null = null;
+
   async prepare(input: PrepareInput): Promise<PreparedTransaction> {
     if (this.failing) throw new ChainUnavailable("rpc down");
+    if (this.feeTooHigh !== null) throw new NetworkFeeTooHigh(this.feeTooHigh);
     this.prepared.push(input);
     const call = new Contract(input.contractId ?? CONTRACT_ID).call(input.method, ...input.args);
     // Simulation: run the call against current state without keeping the changes.

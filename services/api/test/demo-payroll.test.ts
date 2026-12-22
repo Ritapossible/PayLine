@@ -81,6 +81,19 @@ describe.skipIf(!url)("demo payroll: one public button, a treasury key that can 
     expect(h.registry.balances.get(h.registry.treasury.publicKey())).toBe(100n * USDC - 4n * USDC - 200_000n);
   });
 
+  it("says so plainly when testnet's fees are above what one transaction may pay, and sends nothing", async () => {
+    await seed(2);
+    h.registry.feeTooHigh = 11_390_881_699n;
+    const run = await post<DemoRun>();
+    expect(run.status).toBe(503);
+    expect(run.body.code).toBe("network_fee_too_high");
+    expect(run.body.message).toContain("1139 XLM");
+    expect(h.registry.balances.get(h.registry.treasury.publicKey())).toBe(100n * USDC);
+    // A refused attempt does not use up the spacing.
+    h.registry.feeTooHigh = null;
+    expect((await post<DemoRun>()).status).toBe(201);
+  });
+
   it("spaces runs out and caps them per day, for every caller together", async () => {
     await seed(1);
     expect((await post()).status).toBe(201);

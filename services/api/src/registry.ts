@@ -4,7 +4,7 @@
 // nothing here can move money or change a destination on its own.
 import { Account, BASE_FEE, Contract, FeeBumpTransaction, Networks, Operation, StrKey, TransactionBuilder, rpc, scValToNative, type Keypair, type Transaction, xdr } from "@stellar/stellar-sdk";
 import { RegistryError, authEntryAddress, deployTreasuryAccount, parseTreasuryConfig, registryErrorCode, scv, withAuthSignature, type TreasuryRules } from "@payline/stellar";
-import { ChainUnavailable } from "./chain-receipts.js";
+import { ChainUnavailable, MAX_TX_FEE, NetworkFeeTooHigh } from "./chain-receipts.js";
 
 /** The all-zero account the Stellar SDK uses for read-only simulations. It never signs. */
 const NULL_ACCOUNT = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
@@ -335,6 +335,9 @@ export class RpcRegistry implements Registry, WalletChain {
     const raw = build(call);
     const simulation = await this.#simulate(raw);
     if (rpc.Api.isSimulationError(simulation)) throw new ContractRefused(simulation.error, registryErrorCode(simulation.error));
+    // Storage rent on testnet can rise past what one transaction may pay.
+    const total = BigInt(FEE) + BigInt(simulation.minResourceFee);
+    if (total > MAX_TX_FEE) throw new NetworkFeeTooHigh(total);
     if (!byContract) {
       const prepared = rpc.assembleTransaction(raw, simulation).build();
       return { xdr: prepared.toXDR(), hash: Buffer.from(prepared.hash()).toString("hex"), maxTime: input.maxTime };
