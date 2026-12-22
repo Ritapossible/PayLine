@@ -42,7 +42,7 @@ export default function Home() {
             <div>
               <Eyebrow>For people, businesses and AI agents paying Nigeria</Eyebrow>
               <h1 className="mt-5 text-[2.7rem] font-semibold leading-[1.02] tracking-[-0.035em] sm:text-6xl lg:text-[4.4rem]">
-                USDC in. Naira out. Every rate on the record.
+                USDC in. <span className="text-gradient">Naira out.</span> Every rate on the record.
               </h1>
               <p className="mt-6 max-w-xl text-lg leading-relaxed text-muted">
                 Pay any Nigerian bank account from USDC on Stellar, from a dashboard, an API or an AI agent. Whoever owns a payee decides where the money goes, and every payout prints its rate against the CBN official rate.
@@ -62,7 +62,7 @@ export default function Home() {
         </section>
 
         <div className="px-5 pb-16">
-          <HeroPhoto photo="team" position="center 35%">
+          <HeroPhoto photo="team" position="30% center">
             <PhotoFact label="Paid to bank" value="₦250,000.00" detail="Receipt written on Stellar, then the bank was paid" />
           </HeroPhoto>
         </div>

@@ -3,30 +3,25 @@
 import type { ReactNode } from "react";
 
 /**
- * Each photo loads from apps/web/public/photos/<key>.jpg when that file was
- * there at build time (next.config.ts lists them), and otherwise from
- * Unsplash, so a missing local file never costs a 404. Photos from Unsplash, free to use under the Unsplash License
- * (https://unsplash.com/license). Served from Unsplash's own image CDN, as
- * Unsplash asks. Credits are listed in apps/web/PHOTOS.md.
+ * Photos made for PayLine (generated, see apps/web/PHOTOS.md) are served
+ * from apps/web/public/photos/<key>.jpg. Photos from Unsplash, free to use
+ * under the Unsplash License (https://unsplash.com/license), load from
+ * public/photos when that file was there at build time (next.config.ts lists
+ * them), and otherwise from Unsplash's own image CDN, as Unsplash asks.
+ * Credits are listed in apps/web/PHOTOS.md.
  */
 export const PHOTOS = {
   team: {
-    src: "photo-1739303987830-ca19742b19bc",
-    alt: "Two colleagues in Lagos working side by side on laptops",
-    by: "Ninthgrid",
-    profile: "https://unsplash.com/@ninthgrid_",
+    alt: "A business owner in a small Lagos office checking a payout on her laptop, a printed payslip and tea beside her",
+    by: "Generated for PayLine",
   },
   phone: {
-    src: "photo-1739269552505-9263189ce9eb",
-    alt: "A woman in Lagos smiling at her phone on a couch",
-    by: "Ninthgrid",
-    profile: "https://unsplash.com/@ninthgrid_",
+    alt: "A young man in Ibadan reading a bank alert on his phone, his mother beside him on the couch",
+    by: "Generated for PayLine",
   },
   payroll: {
-    src: "photo-1739289696461-9459f95797ba",
-    alt: "Two colleagues in Lagos looking at a laptop together",
-    by: "Ninthgrid",
-    profile: "https://unsplash.com/@ninthgrid_",
+    alt: "A bakery manager in Lagos handing a printed payslip to a baker at closing time",
+    by: "Generated for PayLine",
   },
   market: {
     src: "photo-1785094165709-54fef69c2c4d",
@@ -60,7 +55,7 @@ export function HeroPhoto({ photo, children, position = "center" }: { photo: Pho
   return (
     <figure className="mx-auto max-w-6xl">
       <div className="relative aspect-[4/3] overflow-hidden rounded-[2rem] bg-canvas-deep sm:aspect-[21/9]">
-        {LOCAL.has(photo) ? (
+        {!("src" in p) || LOCAL.has(photo) ? (
           <img src={`/photos/${photo}.jpg`} alt={p.alt} decoding="async" className="absolute inset-0 size-full object-cover" style={{ objectPosition: position }} />
         ) : (
           <img

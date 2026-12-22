@@ -40,7 +40,7 @@ export default function BusinessPage() {
           }
           note="The dashboard opens with a sample company if you don't have a wallet yet."
           photo={
-            <HeroPhoto photo="payroll" position="center 40%">
+            <HeroPhoto photo="payroll" position="50% center">
               <PhotoFact label="Payroll run" value="3 payees, 1 signature" detail="Every leg and every receipt in one transaction" />
             </HeroPhoto>
           }

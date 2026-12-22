@@ -40,7 +40,7 @@ export default function PersonalPage() {
           }
           note="The demo needs no sign-up and moves no money."
           photo={
-            <HeroPhoto photo="phone" position="center 35%">
+            <HeroPhoto photo="phone" position="55% center">
               <PhotoFact label="Arrived" value="₦82,500.00" detail="To Zenith Bank, from USDC on Stellar" />
             </HeroPhoto>
           }

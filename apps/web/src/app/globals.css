@@ -19,6 +19,8 @@
      Umber is the quiet label colour; sand is umber on dark surfaces. */
   --color-teal: #2ec4c0;
   --color-teal-ink: #137f7c;
+  /* Brand gradient stops (logo and headline, as on X): teal, sky blue, sand. */
+  --color-sky: #5f9cf0;
   --color-sand: #d3bb84;
   --color-umber: #8a6a3d;
 
@@ -144,4 +146,12 @@
   .table-stack td:last-child {
     padding-right: 1.25rem;
   }
+}
+
+/* The brand gradient, used only on the hero's "Naira out." and the logo. */
+@utility text-gradient {
+  background-image: linear-gradient(95deg, var(--color-teal) 0%, var(--color-sky) 48%, var(--color-sand) 100%);
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
 }
