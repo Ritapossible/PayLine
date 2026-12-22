@@ -38,6 +38,7 @@ describe("txOutcome", () => {
 describe("txFailureMessage", () => {
   it("explains the owner-only refusal", () => {
     expect(txFailureMessage(tx("failed", { error_code: "rejected", error: "auth" }))).toMatch(/only accepts a change signed by the account it belongs to/);
+    expect(txFailureMessage(tx("failed", { error_code: "network_fee_too_high", error: "fee" }))).toMatch(/storage fees are unusually high/);
   });
   it("maps known codes and keeps unknown contract errors", () => {
     expect(txFailureMessage(tx("failed", { error_code: "treasury_short" }))).toMatch(/enough USDC/);

@@ -162,7 +162,13 @@ export async function createRuntime(config: ApiConfig, options: RuntimeOptions =
   const registry = new RpcRegistry({
     rpcUrl: config.rpcUrl,
     contractId: config.contractId,
-    ...(config.passkey ? { relayer: config.passkey.relayer, relayerLock: <T>(work: () => Promise<T>) => withAdvisoryLock(db, LOCK_RELAYER, work) } : {}),
+    ...(config.passkey
+      ? {
+          relayer: config.passkey.relayer,
+          relayerLock: <T>(work: () => Promise<T>) => withAdvisoryLock(db, LOCK_RELAYER, work),
+          relayerMaxFeeStroops: config.passkey.maxFeeStroopsPerCall,
+        }
+      : {}),
   });
   const payroll = new PayrollService({
     db,

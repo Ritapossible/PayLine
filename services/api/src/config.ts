@@ -85,6 +85,8 @@ export interface DemoPayrollConfig {
 export interface PasskeyConfig {
   /** Most XLM fees the relayer pays for one person's calls per rolling 24 hours, in stroops. */
   readonly dailyFeeStroopsPerUser: bigint;
+  /** Most XLM fees the relayer pays for any one call, in stroops. */
+  readonly maxFeeStroopsPerCall: bigint;
   /**
    * Deploys passkey wallets and pays the network fee for calls they sign. Holds
    * XLM only: it is no signer on any wallet and cannot approve anything.
@@ -332,11 +334,15 @@ export function readPasskeyConfig(env: NodeJS.ProcessEnv): PasskeyConfig | undef
   };
   const accountWasmHash = required(env, "TREASURY_KIT_ACCOUNT_WASM_HASH").toLowerCase();
   if (!/^[0-9a-f]{64}$/.test(accountWasmHash)) throw new ConfigError("TREASURY_KIT_ACCOUNT_WASM_HASH must be 64 hex characters");
-  const feeRaw = env["PASSKEY_RELAYER_DAILY_XLM_PER_USER"]?.trim() || "10";
-  if (!/^[0-9]{1,6}(\.[0-9]{1,7})?$/.test(feeRaw) || Number(feeRaw) <= 0) throw new ConfigError("PASSKEY_RELAYER_DAILY_XLM_PER_USER must be an XLM amount above zero");
-  const [whole = "0", fraction = ""] = feeRaw.split(".");
+  const xlm = (name: string, fallback: string): bigint => {
+    const raw = env[name]?.trim() || fallback;
+    if (!/^[0-9]{1,6}(\.[0-9]{1,7})?$/.test(raw) || Number(raw) <= 0) throw new ConfigError(`${name} must be an XLM amount above zero`);
+    const [whole = "0", fraction = ""] = raw.split(".");
+    return BigInt(whole) * 10_000_000n + BigInt(fraction.padEnd(7, "0"));
+  };
   return {
-    dailyFeeStroopsPerUser: BigInt(whole) * 10_000_000n + BigInt(fraction.padEnd(7, "0")),
+    dailyFeeStroopsPerUser: xlm("PASSKEY_RELAYER_DAILY_XLM_PER_USER", "10"),
+    maxFeeStroopsPerCall: xlm("PASSKEY_RELAYER_MAX_FEE_XLM", "2"),
     relayer: Keypair.fromSecret(relayer),
     webauthnVerifier: contract("TREASURY_KIT_WEBAUTHN_VERIFIER"),
     thresholdPolicy: contract("TREASURY_KIT_THRESHOLD_POLICY"),

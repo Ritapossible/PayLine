@@ -264,6 +264,7 @@ export async function harness(
     chain: registry,
     config: {
       dailyFeeStroopsPerUser: 100_000_000n,
+      maxFeeStroopsPerCall: 20_000_000n,
       relayer: registry.relayer,
       webauthnVerifier: PASSKEY_KIT.webauthnVerifier,
       thresholdPolicy: PASSKEY_KIT.thresholdPolicy,

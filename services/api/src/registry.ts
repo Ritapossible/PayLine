@@ -12,8 +12,8 @@ const FEE = (BigInt(BASE_FEE) * 10n).toString();
 /** Ledgers close about every 5 seconds; a passkey signature outlives the transaction's time window by this many. */
 const LEDGER_MS = 5_000;
 const AUTH_MARGIN_LEDGERS = 12;
-/** The most the relayer pays in resource fees for one call a contract account signed (stroops; 2 XLM). */
-const MAX_SPONSORED_RESOURCE_FEE = 20_000_000n;
+/** The most the relayer pays in resource fees for one call a contract account signed, unless configured (stroops; 2 XLM). */
+const DEFAULT_MAX_SPONSORED_RESOURCE_FEE = 20_000_000n;
 
 export interface RegistryConfig {
   readonly admin: string;
@@ -51,7 +51,7 @@ export interface PreparedTransaction {
 
 export type SubmitResult =
   | { readonly status: "success"; readonly hash: string; readonly ledger: number; readonly returnValue: unknown }
-  | { readonly status: "failed"; readonly hash: string; readonly error: string; readonly contractError: number | null }
+  | { readonly status: "failed"; readonly hash: string; readonly error: string; readonly contractError: number | null; readonly code?: string }
   | { readonly status: "pending"; readonly hash: string };
 
 /** Simulation refused a call; `code` is the contract's error number when it gave one. */
@@ -243,6 +243,8 @@ export interface RpcRegistryOptions {
    * number. Without it, sends are serialised in this process only.
    */
   readonly relayerLock?: <T>(work: () => Promise<T>) => Promise<T>;
+  /** The most the relayer pays in resource fees for one call a passkey wallet signed, in stroops. Default 2 XLM. */
+  readonly relayerMaxFeeStroops?: bigint;
 }
 
 export class RpcRegistry implements Registry, WalletChain {
@@ -251,6 +253,7 @@ export class RpcRegistry implements Registry, WalletChain {
   readonly #passphrase: string;
   readonly #relayer: Keypair | undefined;
   readonly #relayerLock: (<T>(work: () => Promise<T>) => Promise<T>) | undefined;
+  readonly #relayerMaxFee: bigint;
   /** The relayer sends one transaction at a time, so two never take the same sequence number. */
   #relayerQueue: Promise<unknown> = Promise.resolve();
   #config: Promise<RegistryConfig> | undefined;
@@ -261,6 +264,7 @@ export class RpcRegistry implements Registry, WalletChain {
     this.#passphrase = options.networkPassphrase ?? Networks.TESTNET;
     this.#relayer = options.relayer;
     this.#relayerLock = options.relayerLock;
+    this.#relayerMaxFee = options.relayerMaxFeeStroops ?? DEFAULT_MAX_SPONSORED_RESOURCE_FEE;
   }
 
   #relayerKey(): Keypair {
@@ -381,8 +385,14 @@ export class RpcRegistry implements Registry, WalletChain {
       if (rpc.Api.isSimulationError(simulation)) {
         return { status: "failed", hash, error: `refused before sending: ${simulation.error.split("\n")[0] ?? simulation.error}`, contractError: registryErrorCode(simulation.error) };
       }
-      if (BigInt(simulation.minResourceFee) > MAX_SPONSORED_RESOURCE_FEE) {
-        return { status: "failed", hash, error: `refused before sending: the network fee ${simulation.minResourceFee} stroops is above the relayer's limit`, contractError: null };
+      if (BigInt(simulation.minResourceFee) > this.#relayerMaxFee) {
+        return {
+          status: "failed",
+          hash,
+          error: `refused before sending: the network fee ${simulation.minResourceFee} stroops is above the relayer's limit of ${this.#relayerMaxFee}`,
+          contractError: null,
+          code: "network_fee_too_high",
+        };
       }
       const tx = rpc.assembleTransaction(raw, simulation).build();
       tx.sign(relayer);

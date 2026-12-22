@@ -27,6 +27,8 @@ const KNOWN: Record<string, string> = {
   payee_not_ready: "A payee in this transaction hasn't accepted their invite, or was removed, so the contract refused it.",
   already_paid: "The contract has already recorded this run, so it refused to pay it twice.",
   treasury_short: "The treasury doesn't hold enough USDC for this. Add USDC, then prepare it again.",
+  network_fee_too_high:
+    "Nothing was sent: Stellar testnet's storage fees are unusually high right now, above what PayLine pays for one passkey approval. Your wallet and its settings are unchanged. Try again later.",
   over_wallet_limit: "This would go over your passkey wallet's daily limit, so the wallet refused it.",
   rate_check_failed: "The contract couldn't check the naira rate against its oracle just now, so it refused the transaction. Try again in a few minutes.",
 };

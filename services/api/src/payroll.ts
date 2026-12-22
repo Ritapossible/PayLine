@@ -1240,7 +1240,7 @@ export class PayrollService {
     if (result.status === "failed") {
       await this.#db.query(
         "update prepared_txs set status = 'failed', error = $2, error_code = $3, updated_at = now() where id = $1 and status in ('submitting', 'pending', 'prepared')",
-        [tx.id, result.error.slice(0, 500), failureCode(result.contractError)],
+        [tx.id, result.error.slice(0, 500), result.code ?? failureCode(result.contractError)],
       );
       return;
     }

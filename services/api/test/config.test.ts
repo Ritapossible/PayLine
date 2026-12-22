@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import Fastify from "fastify";
-import { Keypair } from "@stellar/stellar-sdk";
+import { Keypair, StrKey } from "@stellar/stellar-sdk";
 import { describe, expect, it } from "vitest";
-import { ConfigError, parseTrustProxy, readConfig } from "../src/config.js";
+import { ConfigError, parseTrustProxy, readConfig, readPasskeyConfig } from "../src/config.js";
 import { fastifyTrustProxy } from "../src/server.js";
 
 const root = resolve(import.meta.dirname, "../../..");
@@ -138,5 +138,29 @@ describe("deploy guide", () => {
     }
     expect(dockerfile).not.toMatch(/SECRET|DATABASE_URL/);
     expect(readFileSync(resolve(root, ".dockerignore"), "utf8")).toMatch(/^\.env$/m);
+  });
+});
+
+describe("passkey relayer fee limits", () => {
+  const kit = (extra: Record<string, string> = {}) => ({
+    PASSKEY_RELAYER_SECRET: Keypair.random().secret(),
+    TREASURY_KIT_WEBAUTHN_VERIFIER: StrKey.encodeContract(Buffer.alloc(32, 1)),
+    TREASURY_KIT_THRESHOLD_POLICY: StrKey.encodeContract(Buffer.alloc(32, 2)),
+    TREASURY_KIT_SPENDING_POLICY: StrKey.encodeContract(Buffer.alloc(32, 3)),
+    TREASURY_KIT_ACCOUNT_WASM_HASH: "ab".repeat(32),
+    ...extra,
+  });
+
+  it("pays at most 2 XLM per call and 10 XLM per person a day unless told otherwise", () => {
+    expect(readPasskeyConfig(kit())).toMatchObject({ maxFeeStroopsPerCall: 20_000_000n, dailyFeeStroopsPerUser: 100_000_000n });
+  });
+
+  it("reads higher limits for while testnet rent is high, and refuses nonsense", () => {
+    expect(readPasskeyConfig(kit({ PASSKEY_RELAYER_MAX_FEE_XLM: "150", PASSKEY_RELAYER_DAILY_XLM_PER_USER: "400.5" }))).toMatchObject({
+      maxFeeStroopsPerCall: 1_500_000_000n,
+      dailyFeeStroopsPerUser: 4_005_000_000n,
+    });
+    expect(() => readPasskeyConfig(kit({ PASSKEY_RELAYER_MAX_FEE_XLM: "0" }))).toThrow(/PASSKEY_RELAYER_MAX_FEE_XLM/);
+    expect(() => readPasskeyConfig(kit({ PASSKEY_RELAYER_MAX_FEE_XLM: "lots" }))).toThrow(ConfigError);
   });
 });

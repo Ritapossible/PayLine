@@ -352,6 +352,7 @@ step on `/demo`, goes on the web host as a server-only variable (no
 | `TREASURY_KIT_SPENDING_POLICY` | with the relayer | no | The spending-limit policy contract from `pnpm deploy:treasury-kit` |
 | `TREASURY_KIT_ACCOUNT_WASM_HASH` | with the relayer | no | The wallet code hash (64 hex) from `pnpm deploy:treasury-kit` |
 | `PASSKEY_RELAYER_DAILY_XLM_PER_USER` | no | no | Most XLM the passkey relayer spends on network fees for one person's calls per rolling 24 hours (default 10). Further calls answer `429 relayer_budget_exceeded` |
+| `PASSKEY_RELAYER_MAX_FEE_XLM` | no | no | Most XLM the passkey relayer pays for any one call (default 2). A dearer call is not sent and fails with `network_fee_too_high`. While testnet rent is high, a wallet's first settings change after creation renews its code for 30 days and costs about 110 XLM, so the hosted API uses 150 (and a daily budget of 400) |
 | `API_DEMO_PAYROLL_SECRET` | for the hosted demo | **yes** | `S...` secret of the **hosted** registry's treasury (`TREASURY_SECRET` in `.env.hosted`), which turns on `POST /v1/demo/payroll`. The API refuses to start if this key is also the registry's admin, so it can only pay payees whose owners chose their destinations, never invite one. Never the development treasury. Empty: no `/v1/demo` routes |
 | `API_DEMO_PAYROLL_GROSS_USDC` | no | no | Gross USDC each demo payee is paid per run (default 1, at most 100) |
 | `API_DEMO_PAYROLL_MAX_PAYEES` | no | no | Payees per demo run, the first ready ones by id (default 3, 1 to 10) |
