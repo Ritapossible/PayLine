@@ -39,7 +39,7 @@ describe("anchor config for a deployment", () => {
   it("publishes the naira price only with both feed settings and a key of its own", () => {
     expect(readConfig(base()).rateFeed).toBeUndefined();
     const feed = { RATE_FEED_SECRET: Keypair.random().secret(), RATE_FEED_CONTRACT_ID: "CBNM2GO7XL2QZQUQRPIXTKCWBGCJO2O7G45O4EGGU76Q2TFDXFN5HUDP" };
-    expect(readConfig({ ...base(), ...feed }).rateFeed).toMatchObject({ contractId: feed.RATE_FEED_CONTRACT_ID, intervalMs: 600_000 });
+    expect(readConfig({ ...base(), ...feed }).rateFeed).toMatchObject({ contractId: feed.RATE_FEED_CONTRACT_ID, intervalMs: 1_800_000 });
     expect(() => readConfig({ ...base(), RATE_FEED_SECRET: feed.RATE_FEED_SECRET })).toThrow(/both/);
     expect(() => readConfig({ ...base(), ...feed, RATE_FEED_CONTRACT_ID: "nope" })).toThrow(/contract address/);
     const env = base();

@@ -41,9 +41,12 @@ enum DataKey {
     Recovery,
 }
 
-/// About 30 days of 5-second ledgers. Every spend and every owner call
-/// renews the account's instance (its config and code) once below half.
-const INSTANCE_TTL: u32 = 518_400;
+/// About 7 days of 5-second ledgers. Every spend and every owner call
+/// renews the account's instance (its config and code) once below half. A
+/// 30-day renewal cost about 107 XLM on testnet in December 2026, because it
+/// renews the code too; 7 days costs a quarter of that, and a lapsed wallet is
+/// archived and can be restored, never lost.
+const INSTANCE_TTL: u32 = 120_960;
 
 /// How long a recovery waits before it can finish: 48 hours of 5-second
 /// ledgers. The owner passkey can cancel it at any time before then.

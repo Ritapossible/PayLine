@@ -165,12 +165,13 @@ fn read<V: soroban_sdk::TryFromVal<Env, soroban_sdk::Val>>(env: &Env, key: &Data
     value
 }
 
-/// About 30 days of 5-second ledgers. The instance TTL also keeps the
-/// contract's code alive, and rent scales with code size, so extending a
-/// 50 KB contract to the network maximum costs more than one transaction may
-/// pay. Every call that touches the instance renews it once it falls below
-/// half, so an active registry never lapses; an idle one can be restored.
-const INSTANCE_TTL: u32 = 518_400;
+/// About 7 days of 5-second ledgers. The instance TTL also keeps the
+/// contract's code alive, and rent scales with code size and with how far it
+/// is extended: in December 2026 a 30-day renewal of this contract cost testnet
+/// over 100 XLM in one call. Every call that touches the instance renews it
+/// once it falls below half (3.5 days), so an active registry never lapses;
+/// an idle one is archived and can be restored, never lost.
+const INSTANCE_TTL: u32 = ENTRY_TTL;
 
 fn bump_instance(env: &Env) {
     let extend_to = INSTANCE_TTL.min(env.storage().max_ttl());

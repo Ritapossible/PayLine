@@ -39,8 +39,12 @@ import { EnvFile } from "./lib/env-file.js";
 
 const WASM_DIR = resolve(ROOT, "contracts/target/wasm32v1-none/release");
 const FEE_BPS = 50; // 0.5%, shown on every receipt as its own line
-/** The naira feed is published every 10 minutes (RATE_FEED_INTERVAL_MS on the anchor). */
-const FEED_RESOLUTION = 600;
+/**
+ * The naira feed is published every 30 minutes (RATE_FEED_INTERVAL_MS on the anchor). Each publish
+ * pays testnet storage rent, which was over 100 XLM a time in December 2026, and the naira's
+ * market price moves slowly, so every 10 minutes cost more than it bought.
+ */
+const FEED_RESOLUTION = 1_800;
 /** A band in bps from the environment, or the default; the contract refuses more than 2,000. */
 function bandBps(name: string, fallback: number): number {
   const raw = process.env[name];
@@ -61,8 +65,8 @@ const GUARD_LIMITS = {
    * (GUARD_MAX_EXECUTED_GAP_BPS). Keep it at least the reference drift plus the anchor's spread.
    */
   maxExecutedGapBps: bandBps("GUARD_MAX_EXECUTED_GAP_BPS", 700),
-  /** One hour: six missed naira prices. */
-  ngnMaxAge: 3_600,
+  /** Two hours: three missed naira prices (published every 30 minutes). */
+  ngnMaxAge: 7_200,
   /** Thirty minutes: six missed Reflector rounds. */
   usdcMaxAge: 1_800,
 };

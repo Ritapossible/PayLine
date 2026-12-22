@@ -215,7 +215,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AnchorConfig {
     const publisher = secretKey(env, "RATE_FEED_SECRET");
     const shared = [config.anchor, config.settler, config.sep10SigningKey].some((k) => k.publicKey() === publisher.publicKey());
     if (shared) throw new ConfigError("RATE_FEED_SECRET must be its own key, not the anchor, settler or SEP-10 key");
-    withFeed = { ...withProofs, rateFeed: { publisher, contractId: feedId, intervalMs: integer(env, "RATE_FEED_INTERVAL_MS", 600_000, 60_000, 3_600_000) } };
+    withFeed = { ...withProofs, rateFeed: { publisher, contractId: feedId, intervalMs: integer(env, "RATE_FEED_INTERVAL_MS", 1_800_000, 60_000, 3_600_000) } };
   }
   const orgToken = env["RECLAIM_ORG_SECRET"]?.trim();
   const proofContract = env["BANK_PROOF_CONTRACT_ID"]?.trim();

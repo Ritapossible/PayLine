@@ -58,7 +58,7 @@ The API reports both as `rate_check_failed` (`503`).
 
 ### Publishing the naira price
 
-The anchor runs the publisher (`RatePublisher`) when `RATE_FEED_SECRET` and `RATE_FEED_CONTRACT_ID` are set: every `RATE_FEED_INTERVAL_MS` (ten minutes by default) it fetches CoinGecko's `usd-coin` price in NGN and USD, checks both are in a sane range, and publishes US dollars per naira only if CoinGecko's own timestamp is newer than the last one. Failures are logged and retried next round; nothing in the payout path waits on it.
+The anchor runs the publisher (`RatePublisher`) when `RATE_FEED_SECRET` and `RATE_FEED_CONTRACT_ID` are set: every `RATE_FEED_INTERVAL_MS` (thirty minutes by default; the registry deployed by this repo accepts a naira price up to two hours old) it fetches CoinGecko's `usd-coin` price in NGN and USD, checks both are in a sane range, and publishes US dollars per naira only if CoinGecko's own timestamp is newer than the last one. Failures are logged and retried next round; nothing in the payout path waits on it.
 
 The feed contract keeps the last 48 prices per asset, refuses a price of zero or less, and refuses a timestamp in the future or not newer than the last one. Only the publisher key can publish, and that key is refused at start if it is also the anchor, settler or SEP-10 key. It holds XLM only.
 

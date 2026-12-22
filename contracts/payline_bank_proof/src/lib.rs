@@ -45,8 +45,9 @@ use soroban_sdk::{
 use registry::RegistryClient;
 pub use registry::{Receipt, ReceiptSource, ReceiptStatus};
 
-/// About 30 days of 5-second ledgers; renewed by any call once below half.
-const INSTANCE_TTL: u32 = 518_400;
+/// About 7 days of 5-second ledgers; renewed by any call once below half.
+/// Longer renewals renew the code too, which cost testnet over 100 XLM a call in December 2026.
+const INSTANCE_TTL: u32 = 120_960;
 /// A claim may be dated up to five minutes after the ledger, for clock skew.
 const MAX_CLOCK_SKEW: u64 = 300;
 
