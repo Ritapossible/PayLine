@@ -40,7 +40,7 @@ export default function Home() {
         <section className="px-5 pb-16 pt-14 sm:pt-20">
           <div className="mx-auto grid max-w-6xl items-center gap-14 lg:grid-cols-[1.05fr_1fr]">
             <div>
-              <Eyebrow>Built on Stellar · Live on testnet</Eyebrow>
+              <Eyebrow>For people, businesses and AI agents paying Nigeria</Eyebrow>
               <h1 className="mt-5 text-[2.7rem] font-semibold leading-[1.02] tracking-[-0.035em] sm:text-6xl lg:text-[4.4rem]">
                 USDC in. Naira out. Every rate on the record.
               </h1>
