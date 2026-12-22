@@ -139,9 +139,19 @@ fn config(env: &Env) -> Config {
         .expect("constructor sets the config")
 }
 
+/// About 7 days of 5-second ledgers, testnet's minimum life for a new
+/// persistent entry. Rent is charged for every ledger an entry is kept alive,
+/// so renewing receipts to the network maximum (about 180 days) made each
+/// payroll pay half a year of rent up front, which on 22 Dec 2026 came to more
+/// than one transaction may carry. An entry that lapses is archived, not
+/// deleted: it can be restored, and its contents never change.
+const ENTRY_TTL: u32 = 120_960;
+
 fn bump(env: &Env, key: &DataKey) {
-    let max = env.storage().max_ttl();
-    env.storage().persistent().extend_ttl(key, max / 2, max);
+    let extend_to = ENTRY_TTL.min(env.storage().max_ttl());
+    env.storage()
+        .persistent()
+        .extend_ttl(key, extend_to / 2, extend_to);
 }
 
 /// Reads a persistent entry and, when it exists, renews it once below half

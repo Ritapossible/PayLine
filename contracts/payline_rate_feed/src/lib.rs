@@ -87,9 +87,17 @@ fn config(env: &Env) -> FeedConfig {
         .expect("constructor sets the config")
 }
 
+/// About 7 days of 5-second ledgers. Rent is charged for every ledger an
+/// entry is kept alive, so renewing to the network maximum (about 180 days)
+/// costs far more and on 22 Dec 2026 cost more than one transaction may carry.
+/// A lapsed persistent entry is archived, not deleted, and can be restored.
+const ENTRY_TTL: u32 = 120_960;
+
 fn bump_instance(env: &Env) {
-    let max = env.storage().max_ttl();
-    env.storage().instance().extend_ttl(max / 2, max);
+    let extend_to = ENTRY_TTL.min(env.storage().max_ttl());
+    env.storage()
+        .instance()
+        .extend_ttl(extend_to / 2, extend_to);
 }
 
 fn count(env: &Env, asset: &Asset) -> u32 {
@@ -157,19 +165,19 @@ impl RateFeed {
             }
         }
         let n = count(&env, &asset);
-        let max = env.storage().max_ttl();
+        let extend_to = ENTRY_TTL.min(env.storage().max_ttl());
         let slot_key = DataKey::Slot(asset.clone(), n % HISTORY);
         env.storage()
             .persistent()
             .set(&slot_key, &PriceData { price, timestamp });
         env.storage()
             .persistent()
-            .extend_ttl(&slot_key, max / 2, max);
+            .extend_ttl(&slot_key, extend_to / 2, extend_to);
         let count_key = DataKey::Count(asset.clone());
         env.storage().persistent().set(&count_key, &(n + 1));
         env.storage()
             .persistent()
-            .extend_ttl(&count_key, max / 2, max);
+            .extend_ttl(&count_key, extend_to / 2, extend_to);
         bump_instance(&env);
         PricePublished {
             asset,

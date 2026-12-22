@@ -188,12 +188,20 @@ fn config(env: &Env) -> Config {
         .expect("constructor sets the config")
 }
 
+/// About 7 days of 5-second ledgers. Rent is charged for every ledger an
+/// entry is kept alive, so renewing to the network maximum (about 180 days)
+/// costs far more and on 22 Dec 2026 cost more than one transaction may carry.
+/// A lapsed persistent entry is archived, not deleted, and can be restored.
+const ENTRY_TTL: u32 = 120_960;
+
 fn load_proof(env: &Env, source: &ReceiptSource) -> Option<BankProof> {
     let key = DataKey::Proof(source.clone());
     let proof: Option<BankProof> = env.storage().persistent().get(&key);
     if proof.is_some() {
-        let max = env.storage().max_ttl();
-        env.storage().persistent().extend_ttl(&key, max / 2, max);
+        let extend_to = ENTRY_TTL.min(env.storage().max_ttl());
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, extend_to / 2, extend_to);
     }
     proof
 }
@@ -351,8 +359,10 @@ impl BankProofContract {
             ledger: env.ledger().sequence(),
         };
         env.storage().persistent().set(&key, &proof);
-        let max = env.storage().max_ttl();
-        env.storage().persistent().extend_ttl(&key, max / 2, max);
+        let extend_to = ENTRY_TTL.min(env.storage().max_ttl());
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, extend_to / 2, extend_to);
         BankProved {
             source,
             transfer_id: proof.transfer_id.clone(),

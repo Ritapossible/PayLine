@@ -144,6 +144,30 @@ fn payroll_pays_every_leg_and_writes_receipts() {
 }
 
 #[test]
+fn receipts_are_kept_alive_for_days_not_months() {
+    // Rent is paid per ledger kept alive. Renewing to the network maximum made
+    // one payroll cost more than a transaction may carry on 22 Dec 2026.
+    let s = setup();
+    let (ada, _, _) = add_human(&s, 7000, 1);
+    let legs = vec![&s.env, leg(&s, ada, 100 * USDC, 7000, 1, 11_061_750)];
+    s.client.run_payroll(&7, &0, &legs, &CBN, &20_261_215);
+    s.client.receipt(&ReceiptSource::Payroll(7, ada));
+    s.env.as_contract(&s.client.address, || {
+        use soroban_sdk::testutils::storage::Persistent as _;
+        let keys = [
+            DataKey::PayrollReceipt(7, ada),
+            DataKey::Run(7, 0),
+            DataKey::Owed,
+            DataKey::Payee(ada),
+        ];
+        for (i, key) in keys.iter().enumerate() {
+            let ttl = s.env.storage().persistent().get_ttl(key);
+            assert!(ttl > 0 && ttl <= ENTRY_TTL, "entry {i} lives {ttl} ledgers");
+        }
+    });
+}
+
+#[test]
 fn only_the_owner_can_change_a_destination() {
     let s = setup();
     let (ada, owner, wallet) = add_human(&s, 7000, 1);
