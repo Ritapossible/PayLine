@@ -39,6 +39,19 @@ These are accepted for the hackathon and written down so nobody reports them as 
 - **Passkey wallets are for people, not yet for employer treasuries.** Email and Google users can make a passkey wallet with an on-chain daily spending limit ([`docs/TREASURY_ACCOUNT.md`](docs/TREASURY_ACCOUNT.md)). The owner passkey can change that limit, so it guards against API keys and mistakes, not against the owner. A lost passkey that was not synced can't be recovered. Employer treasuries still sign with a Stellar wallet such as Freighter, and API keys cannot move treasury funds: payouts made with a key are funded per payout by deposit.
 - **The passkey relayer pays fees for every wallet.** It holds XLM only and is never a signer, but anyone signed in can make one wallet, and a passkey assertion proves only control of a P-256 key (a script can make one), so a flood of sign-ups could spend its XLM. Wallet creation, prepared transactions and sponsored calls are rate limited per person, and each person's sponsored fees are capped per rolling 24 hours (`PASSKEY_RELAYER_DAILY_XLM_PER_USER`). Many sign-ups still add up: watch the relayer's balance.
 - **The contract has no upgrade path.** Fixes need a new deployment with a new contract id.
+- **Personal data relies on the database being protected.** Names and bank account numbers are kept out of logs, and the anchor purges quotes and SEP transactions that never became a payout (`ANCHOR_RETENTION_DAYS`). But they are not encrypted column by column, and each service connects with one database role that can read all of its tables. Before mainnet: column encryption for bank details and names, and separate roles for reading and writing.
+
+### Low, to fix before mainnet
+
+From the 21 Dec audit, checked against the code on 22 Dec:
+
+- **Sign-in sessions can't be revoked.** A signed-in session is a SEP-10 or Privy token checked by signature until it expires; signing out forgets it in the browser only. API keys can be revoked at once.
+- **x402 passes on the facilitator's error text.** A failed settlement answers 402 with `settlement failed: <reason>`, the facilitator's own wording.
+- **The bank-proof attestor list can't rotate.** `payline_bank_proof` fixes Reclaim's attestor address at deployment; a new attestor key means a new deployment.
+- **A lost passkey can't be recovered** unless the platform synced it (see above).
+- **`payroll_bench` moves any authorizing treasury's USDC.** It is a testnet benchmark, never deployed beside the registry for real money ([`contracts/payroll_bench/README.md`](contracts/payroll_bench/README.md)).
+
+Fixed since the audit: webhooks refuse private, local, NAT64 and 6to4 addresses (`services/api/src/webhooks.ts`); the passkey check compares the assertion's `rpIdHash` with the site (`services/api/src/webauthn.ts`); the anchor refuses `SANDBOX_ASSUME_PAID_AFTER_SECONDS` on a public URL unless `ANCHOR_ALLOW_SANDBOX_ASSUME_PAID=true`; and it refuses to start when the anchor, settler and SEP-10 keys are not three different keys.
 
 ## Trust model: what each key can and cannot do
 

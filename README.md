@@ -172,14 +172,16 @@ Bulk payouts and crypto payroll already exist (Stellar Disbursement Platform, To
 
 These came out of the 21 Dec pre-hosting audit. They are acceptable for a testnet demo and must be closed before mainnet.
 
-1. **One employer per deployment.** Payroll runs only for the employer that holds the registry's treasury key. How an employer's balance is held (per-employer balances or a funded account per employer) is not decided yet.
+1. **One employer per deployment.** Payroll runs only for the employer that holds the registry's treasury key. One treasury per organization comes later.
 2. **A bank proof doesn't name the beneficiary.** The zkTLS proof shows Nomba accepted a transfer of the receipt's amount with the receipt's reference, not which account received the naira ([docs/BANK_PROOF.md](docs/BANK_PROOF.md)).
-3. **The settler is trusted.** It writes single-payout receipts and marks receipts paid or refunded; the contract can't see the bank, so nothing on chain checks those payouts (unless the bank-proof gate is turned on, which covers marking paid only).
-4. **Payline publishes its own naira rate.** The oracle guard compares quotes with a naira feed Payline publishes from CoinGecko, so it checks Payline against Payline ([docs/ORACLE.md](docs/ORACLE.md)). An independent feed is needed.
-5. **The ZK receipt keys come from a one-contribution setup.** Whoever saw that entropy could forge proofs; a launch needs a multi-party ceremony and a redeploy ([PRIVATE_RECEIPTS.md](PRIVATE_RECEIPTS.md)).
-6. **Personal data isn't encrypted per column.** Names and bank account numbers in the API's and anchor's databases rely on the database and disk being protected; they are not encrypted field by field.
+3. **The settler is trusted.** It writes single-payout receipts and marks receipts paid or refunded; the contract can't see the bank, so nothing on chain checks those payouts. Partly closed: each receipt stores the deposit transaction it names, and the admin can require a bank proof before a receipt is marked paid (refunds never need one).
+4. **Payline publishes its own naira rate.** The oracle guard compares quotes with a naira feed Payline publishes from CoinGecko, so it checks Payline against Payline ([docs/ORACLE.md](docs/ORACLE.md)). The bands are tighter since the audit; an independent naira feed is needed before mainnet.
+5. **The ZK receipt keys come from a one-contribution setup.** Whoever saw that entropy could forge proofs; the setup script now runs a multi-party ceremony, but the testnet keys are unchanged, so a launch needs that ceremony and a redeploy ([PRIVATE_RECEIPTS.md](PRIVATE_RECEIPTS.md)).
+6. **Personal data isn't encrypted per column.** Names and bank account numbers in the API's and anchor's databases rely on the database and disk being protected; they are kept out of logs and purged when unused (`ANCHOR_RETENTION_DAYS`), but not encrypted field by field, and each service uses one database role.
 
-The full trust model, key by key, is in [`SECURITY.md`](SECURITY.md).
+Not built: **balance mode** (an API key as a capped on-chain signer on the employer's treasury, [`API.md`](API.md), "Funding modes"). The smart account it needs is built and live on testnet; the API side is not, so API-key payouts are funded per payout by deposit. Also not built: a developer docs page.
+
+The full trust model, key by key, and the smaller items to fix before mainnet are in [`SECURITY.md`](SECURITY.md).
 
 How to report a vulnerability, what is in scope and the risks we already accept are in [`SECURITY.md`](SECURITY.md). Assets, trust boundaries, threats and their mitigations are in [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md), and what has been tested, live and in CI, is in [`docs/TEST_EVIDENCE.md`](docs/TEST_EVIDENCE.md).
 

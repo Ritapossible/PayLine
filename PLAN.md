@@ -94,7 +94,8 @@ No new features after this point. Only the items in this plan and fixes.
 ### Step 6: SDK, docs, deploy, video (27-28 Dec)
 - [x] `@payline/sdk` generated types + client + `verifyWebhook()` (16 Dec, done early): types from `openapi.yaml` with a drift test, payout methods with `PaylineError`, `raw` for every route, Web Crypto `verifyWebhook()` checked against real deliveries; private until we publish
 - [x] README in the judges' order (16 Dec): a quick live check first (an agent pays a bank over x402), a status column on every surface, and what is live, built but not yet run on testnet, and not built, said plainly
-- [ ] Docs page; AGENTS.md
+- [ ] Docs page; AGENTS.md (optional, not built)
+- [ ] Balance mode: not built, and not before 29 Dec (needs the smart account as the employer treasury and an API signing path). Deposit mode stays the only funding mode
 - [x] `/judge` page (21 Dec): one click runs the live checks (`verify_receipt_proof` on testnet, the API refusing an agent over its cap), five refused attacks, every proven transaction linked; drift test against `deploy/testnet.json`. `ROADMAP.md` written
 - [x] Oracle rate guard and proof of reserves (21 Dec): `payline_rate_feed` (SEP-40) for the naira, Reflector for USDC, every naira receipt checked on chain (5% bands, one-hour and half-hour ages), the anchor pre-checks quotes and refunds on a refusal, `reserves()` and `GET /v1/reserves`, a live card on `/judge`. Registry redeployed as `CA6XG37G3RV6QJ64WYXHUSII752MTRTDM2OR4T3FEH5ABZTXULM6LLKL`; every contract smoke rerun on it (`docs/ORACLE.md`)
 - [x] zkTLS bank proof (21 Dec): Nomba transfers go through Reclaim's attestor (zk-fetch, one attempt, refusals refunded), `payline_bank_proof` (`CAX2GBGRDXNQWYV4F5S745KMHKX6THADAIIQHOYMVUEJJIOHPMFTWJ2U` since the redeploy) checks the signed claim against the receipt; live on Payout(1014), a live card on `/judge` (`docs/BANK_PROOF.md`)
