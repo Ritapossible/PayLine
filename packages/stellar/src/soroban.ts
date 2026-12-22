@@ -3,8 +3,11 @@ import {
   Address,
   BASE_FEE,
   Contract,
+  FeeBumpTransaction,
   Keypair,
   Operation,
+  SorobanDataBuilder,
+  Transaction,
   TransactionBuilder,
   rpc,
   scValToNative,
@@ -48,6 +51,31 @@ function report(tx: { toXDR(): string }, data: xdr.SorobanTransactionData): Reso
   };
 }
 
+/** The largest fee a plain Stellar transaction can carry (a uint32 of stroops). */
+export const MAX_TX_FEE = 4_294_967_295n;
+
+/**
+ * A transaction whose rent is above MAX_TX_FEE, sent the only way the network
+ * allows: the inner transaction declares the full resource fee and a fee-bump
+ * envelope (an int64 fee) pays it. The signer pays its own fee bump. The SDK's
+ * builder refuses such a fee, so the declared fee is set on the envelope.
+ */
+function overCap(raw: Transaction, data: xdr.SorobanTransactionData, resourceFee: bigint, signer: Keypair): FeeBumpTransaction {
+  const declared = resourceFee + resourceFee / 10n; // 10% headroom; unused resource fee is refunded
+  const placeholder = new SorobanDataBuilder(data).setResourceFee("0").build();
+  const inner = TransactionBuilder.cloneFrom(raw, { fee: BASE_FEE, sorobanData: placeholder, networkPassphrase: NETWORK_PASSPHRASE }).build();
+  const envelope = inner.toEnvelope() as unknown as { v1: { tx: { fee: number; ext: { sorobanData: { resourceFee: bigint } } } }; toXDR(format: "base64"): string };
+  envelope.v1.tx.ext.sorobanData.resourceFee = declared;
+  envelope.v1.tx.fee = Number(MAX_TX_FEE);
+  const signedInner = new Transaction(envelope.toXDR("base64"), NETWORK_PASSPHRASE);
+  signedInner.sign(signer);
+  // The bump's fee is per operation, counting the inner one and the bump itself.
+  const perOp = (declared + BigInt(BASE_FEE) * 2n + 1n) / 2n;
+  const bump = TransactionBuilder.buildFeeBumpTransaction(signer, perOp.toString(), signedInner, NETWORK_PASSPHRASE);
+  bump.sign(signer);
+  return bump;
+}
+
 /** Simulates, prepares, signs and submits one Soroban operation, then waits for the result. */
 export async function invoke(signer: Keypair, operation: xdr.Operation): Promise<InvokeOutcome> {
   const source = await server.getAccount(signer.publicKey());
@@ -60,11 +88,21 @@ export async function invoke(signer: Keypair, operation: xdr.Operation): Promise
   if (rpc.Api.isSimulationError(simulation)) {
     throw new SimulationFailed(simulation.error);
   }
-  const prepared = rpc.assembleTransaction(raw, simulation).build();
-  prepared.sign(signer);
-  const resources = report(prepared, simulation.transactionData.build());
+  const data = simulation.transactionData.build();
+  const resourceFee = BigInt(simulation.minResourceFee);
+  let toSend: Transaction | FeeBumpTransaction;
+  let resources: InvokeOutcome["resources"];
+  if (resourceFee + BigInt(BASE_FEE) <= MAX_TX_FEE) {
+    const prepared = rpc.assembleTransaction(raw, simulation).build();
+    prepared.sign(signer);
+    resources = report(prepared, data);
+    toSend = prepared;
+  } else {
+    toSend = overCap(raw, data, resourceFee, signer);
+    resources = report(toSend.innerTransaction, data);
+  }
 
-  const sent = await server.sendTransaction(prepared);
+  const sent = await server.sendTransaction(toSend);
   if (sent.status === "ERROR") {
     throw new Error(`submission rejected: ${sent.errorResult?.result.toString() ?? "no error result"}`);
   }

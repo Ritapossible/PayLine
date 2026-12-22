@@ -15,7 +15,7 @@ name: payline
 x-service: &service
   image: ghcr.io/ritapossible/payline:${PAYLINE_TAG:-main}
   build: { context: ../.., dockerfile: Dockerfile }
-  restart: on-failure
+  restart: unless-stopped
   environment:
     NODE_ENV: production
     STELLAR_NETWORK: testnet
