@@ -56,6 +56,34 @@ services:
     depends_on: [api]
     mem_limit: 256m
 
+  # A compressed pg_dump of the payline database once a day, kept for 14 days
+  # in ./backups on the VPS (owner-only, git-ignored). Restore with:
+  #   gunzip -c backups/payline-DATE.sql.gz | docker compose exec -T postgres psql -U payline payline
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    env_file: ./secrets/postgres.env
+    environment: { PGHOST: postgres, PGUSER: postgres }
+    volumes: ["./backups:/backups"]
+    depends_on: { postgres: { condition: service_healthy } }
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        umask 077
+        while true; do
+          f=/backups/payline-$$(date -u +%Y-%m-%dT%H%M).sql.gz
+          # pg_dump compresses its own output, so its exit status is the backup's (no pipe to hide a failure).
+          if PGPASSWORD="$$POSTGRES_PASSWORD" pg_dump --no-owner --compress=6 --file="$$f.part" payline; then
+            mv "$$f.part" "$$f" && echo "backup: wrote $$f"
+          else
+            rm -f "$$f.part"; echo "backup: pg_dump failed" >&2
+          fi
+          find /backups -name 'payline-*.sql.gz' -mtime +14 -delete
+          sleep 86400
+        done
+    mem_limit: 128m
+    logging: { driver: json-file, options: { max-size: 1m, max-file: "3" } }
+
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped

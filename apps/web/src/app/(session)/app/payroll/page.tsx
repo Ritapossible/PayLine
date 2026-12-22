@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
-import { History, Lock, Users, WalletCards } from "lucide-react";
+import { History, Lock, Play, Users, WalletCards } from "lucide-react";
 import { ErrorPanel, formatDate, InlineError, LoadingCard, PayeeName, SectionTitle, SplitBar } from "@/components/app/common";
 import { Button, ButtonLink, Card, EmptyState, Input, PageHeader, StatusBadge, Table } from "@/components/ui";
 import { useData, useSession } from "@/lib/session";
@@ -23,9 +23,24 @@ function NotEmployer() {
           <p className="mt-1 text-muted">
             PayLine runs payroll for the organization that signs in with the registry&apos;s treasury account. If you&apos;re paid through PayLine, your invite and your pay settings are in My pay, and only your own wallet can change them.
           </p>
-          <ButtonLink href="/app/me" variant="secondary" className="mt-4">
-            Open My pay
-          </ButtonLink>
+          <div className="mt-4 flex flex-wrap gap-3">
+            <ButtonLink href="/app/me" variant="secondary">
+              Open My pay
+            </ButtonLink>
+            <ButtonLink href="/demo#demo-payroll" variant="secondary">
+              <Play className="size-4" aria-hidden /> Watch a real payroll run
+            </ButtonLink>
+          </div>
+        </div>
+      </Card>
+      <Card className="flex gap-3 p-6">
+        <Users className="mt-0.5 size-5 shrink-0" aria-hidden />
+        <div className="min-w-0 text-sm">
+          <p className="font-medium">See payroll run without being an employer</p>
+          <p className="mt-1 text-muted">
+            The demo payroll pays a seeded team in one <code>run_payroll</code> call on Stellar testnet: naira to sandbox bank accounts and USDC to wallets, with every
+            receipt written in the same transaction. Anyone can start it, and you get the transaction link and receipts to check.
+          </p>
         </div>
       </Card>
     </div>

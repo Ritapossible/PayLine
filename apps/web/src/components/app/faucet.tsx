@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { ArrowUpRight, Droplets } from "lucide-react";
 import { Card, CopyButton, Mono } from "@/components/ui";
 import { shortAddress } from "@/lib/money";
@@ -38,7 +39,7 @@ export function FaucetCard({ account }: { account: string | null }) {
           <li>
             <span className="font-medium">2. Add USDC to your wallet</span>
             <span className="block text-muted">
-              In Freighter, add the asset USDC issued by <Mono>{shortAddress(TESTNET_USDC_ISSUER, 6)}</Mono>
+              In your wallet (Freighter or Albedo), add the asset USDC issued by <Mono>{shortAddress(TESTNET_USDC_ISSUER, 6)}</Mono>
               <CopyButton value={TESTNET_USDC_ISSUER} label="Copy the USDC issuer" /> so your account can hold it.
             </span>
           </li>
@@ -48,6 +49,16 @@ export function FaucetCard({ account }: { account: string | null }) {
             {contractWallet ? "Get test USDC" : "3. Get test USDC"} <ArrowUpRight className="size-3.5" aria-hidden />
           </a>
           <span className="block text-muted">Circle&apos;s faucet: pick Stellar Testnet and paste your address.</span>
+          {contractWallet && (
+            <span className="mt-1 block text-muted">
+              Your passkey wallet&apos;s address starts with C. If the faucet won&apos;t take it, claim the USDC to any Stellar testnet account (G…) and send it
+              on to this address, or try PayLine with{" "}
+              <Link href="/demo#demo-payroll" className="font-medium text-ink hover:underline">
+                the demo payroll
+              </Link>
+              , which needs no USDC of your own.
+            </span>
+          )}
         </li>
       </ol>
     </Card>

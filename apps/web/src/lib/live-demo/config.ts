@@ -10,7 +10,8 @@
  *   LIVE_DEMO_ACCOUNT_NUMBER   10-digit sandbox account the demo pays
  * Optional: LIVE_DEMO_MIN_NGN (default 1000), LIVE_DEMO_MAX_NGN (default 2000),
  * LIVE_DEMO_MAX_USDC (default 5, the most the payer signs for one payout),
- * LIVE_DEMO_DAILY_CAP (default 50, live payouts a day per server instance),
+ * LIVE_DEMO_DAILY_CAP (default 50, live payouts a day per server instance; the API's
+ * AGENT_CAP_PER_DAY_NGN is the durable daily limit on the wallet across all instances),
  * LIVE_DEMO_TOKEN_SECRET (32+ characters; signs the short-lived send token,
  * otherwise a key derived from the payer secret is used),
  * LIVE_DEMO_DISABLED=1 to switch it off without removing the key.

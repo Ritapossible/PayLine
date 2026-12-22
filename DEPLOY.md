@@ -172,8 +172,18 @@ Environment Variables (Production) and redeploy, since the `NEXT_PUBLIC_` values
 are read at build time. `LIVE_DEMO_PAYER_SECRET` is server-only.
 
 **Updates.** Push to `main`; when the Image workflow is green, on the server:
-`docker compose pull && docker compose up -d`. Database backups:
-`docker compose exec postgres pg_dump -U postgres payline | gzip > payline-$(date +%F).sql.gz`.
+`docker compose pull && docker compose up -d`. Every image is also tagged with
+its commit SHA, so a release can be pinned and rolled back exactly:
+`PAYLINE_TAG=<commit sha> docker compose up -d` (put `PAYLINE_TAG=…` in
+`deploy/vps/.env` to keep it).
+
+**Backups.** The `backup` service writes a compressed `pg_dump` of the payline
+database to `deploy/vps/backups/` once a day (the first one when it starts) and
+keeps 14 days; a failed dump leaves no file and logs `backup: pg_dump failed`
+(`docker compose logs backup`). Copy the folder off the server now and then.
+Restore into an empty database with
+`gunzip -c backups/payline-DATE.sql.gz | docker compose exec -T postgres psql -U payline payline`
+(as the `payline` role, so the restored tables belong to it).
 
 **Top-ups.** The demo treasury holds about 60 test USDC and each demo run spends
 about 3. `PAYLINE_ENV=hosted pnpm setup:testnet` tops it up again (it buys test
@@ -523,18 +533,19 @@ To turn it on:
    This is the limit that holds across instances. The route also limits itself
    to 3 tries per visitor every 10 minutes, 30 an hour and
    `LIVE_DEMO_DAILY_CAP` a day, but it counts in memory, so each running
-   instance counts on its own. For one count shared by every instance, put
-   the counters in Vercel KV (Upstash Redis) instead; the demo wallet's
-   balance is the hard ceiling either way, so fund it with only what the demo
-   may spend.
+   instance counts on its own: these shape traffic. The limit on money is
+   kept by the API in Postgres, shared by every instance: ₦100,000 per 24
+   hours for the demo wallet and for the sandbox account it pays (see "Limits
+   to know"). The wallet's balance is a second ceiling, so fund it with only
+   what the demo may spend.
 5. Open `/demo`, send ₦1,500 and check that every step turns green.
 
 How the send route tells a visitor from a script: it answers only a request
 whose `Origin` is this site (a browser always sends one on a POST; `curl`
 sends none), carrying the ten-minute token that `GET /api/demo/live` issues.
 Both can be copied by a determined script, so they raise the bar rather than
-close the door: the edge rate rule and the wallet balance are what bound the
-spend. Visitors are counted by Vercel's `x-real-ip` (or the right-most
+close the door: the API's durable daily cap per wallet, the edge rate rule
+and the wallet balance are what bound the spend. Visitors are counted by Vercel's `x-real-ip` (or the right-most
 `x-forwarded-for` hop elsewhere), never by the client-supplied first hop.
 
 Limits to know:

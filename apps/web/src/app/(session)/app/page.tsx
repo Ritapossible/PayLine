@@ -130,6 +130,9 @@ function PayeeOverview({ me, payouts, morePayouts, payees }: { me: Me; payouts: 
           <p className="mt-2 text-sm text-muted">
             An employer&apos;s treasury invites your Stellar address. You accept in My pay and choose your split and bank account with your own signature; only you can change it. Each run pays everyone in one transaction and writes a receipt for every leg.
           </p>
+          <Link href="/demo#demo-payroll" className="mt-3 inline-flex items-center gap-1 text-sm font-medium hover:underline">
+            Watch a real payroll run <ArrowUpRight className="size-3.5" aria-hidden />
+          </Link>
         </Card>
       </div>
 

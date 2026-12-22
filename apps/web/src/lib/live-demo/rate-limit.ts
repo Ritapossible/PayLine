@@ -62,7 +62,10 @@ export class FixedWindowLimiter {
 export const perVisitor = new FixedWindowLimiter({ limit: 3, windowMs: 10 * 60_000 });
 /** Thirty live payouts an hour for the whole instance. */
 export const perInstance = new FixedWindowLimiter({ limit: 30, windowMs: 60 * 60_000 });
-/** A daily cap for the whole instance (LIVE_DEMO_DAILY_CAP); see DEPLOY.md for a cap shared across instances. */
+/**
+ * A daily count for this instance (LIVE_DEMO_DAILY_CAP). These counters shape traffic only: the
+ * limit on money is the API's per-wallet daily cap, kept in Postgres for every instance (x402.ts).
+ */
 export const perDay = new FixedWindowLimiter({ limit: 50, windowMs: 24 * 60 * 60_000 });
 
 /** One payout at a time from the demo wallet, so two visitors never race for the same USDC. */

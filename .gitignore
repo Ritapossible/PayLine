@@ -15,3 +15,4 @@ packages/zk/build/
 
 # Server env files written by pnpm hosted:env
 deploy/vps/secrets/
+deploy/vps/backups/
