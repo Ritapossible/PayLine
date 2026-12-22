@@ -926,6 +926,7 @@ paths:
       summary: Send a prepared transaction, signed
       description: |
         For `sign_with: transaction`, send `envelope`: exactly the prepared transaction (same hash), signed.
+        When `fee_bump` is true, send that signed transaction inside a fee bump paid and signed by the same account.
         For `sign_with: auth_entries` (a passkey wallet), send `auth`: each authorization entry from the
         prepared transaction's one operation, in order, with the passkey's signature added and nothing else
         changed. The relayer then pays the fee and sends it, so the transaction's hash changes. Sending again is safe.
@@ -1729,6 +1730,7 @@ components:
             - destination_changed
             - transaction_expired
             - transaction_mismatch
+            - fee_bump_required
             - payee_not_ready
             - treasury_short
             - bank_account_unknown
@@ -2056,7 +2058,7 @@ components:
 
     PreparedTransaction:
       type: object
-      required: [id, kind, status, source, sign_with, hash, xdr, network_passphrase, max_time, ledger, url, error, error_code, payee_id, payroll_run_id, chunk, created_at, updated_at]
+      required: [id, kind, status, source, sign_with, fee_bump, hash, xdr, network_passphrase, max_time, ledger, url, error, error_code, payee_id, payroll_run_id, chunk, created_at, updated_at]
       properties:
         id: { type: string }
         kind: { type: string, enum: [invite_payee, accept_invite, set_destination, run_payroll, set_wallet_limit] }
@@ -2069,6 +2071,12 @@ components:
             `transaction`: the source (G...) signs the whole envelope. `auth_entries`: the source is a passkey
             wallet (C...), which signs only the authorization entries inside `xdr`; the relayer is the
             envelope's source and pays the fee.
+        fee_bump:
+          type: boolean
+          description: |
+            True when testnet's storage rent puts this transaction's fee above what a plain Stellar
+            transaction may carry (sign_with transaction only). Sign `xdr`, wrap it in a fee bump whose fee
+            source is the same account, sign that too, and send the fee bump as `envelope`. Nobody else may pay.
         hash: { type: string, pattern: "^[0-9a-f]{64}$" }
         xdr: { type: string, description: Unsigned envelope, base64 XDR. Sign it unchanged. }
         network_passphrase: { type: string, const: "Test SDF Network ; September 2015" }

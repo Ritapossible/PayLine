@@ -64,7 +64,10 @@ class ScriptedChain {
     this.#last = StrKey.isValidContract(to) ? `sac.transfer ${amount} -> ${to}` : `payment ${amount} -> ${to}`;
     return Promise.resolve({} as Transaction);
   }
+  /** Whether the registry answers that a receipt exists for the payout. */
+  receiptExists = false;
   read(): Promise<xdr.ScVal | undefined> {
+    if (this.receiptExists) return Promise.resolve(xdr.ScVal.scvVoid());
     return Promise.reject(new SimulationRefused("HostError: Error(Contract, #13)"));
   }
 }
@@ -152,7 +155,21 @@ describe.skipIf(!url)("settler retries, refunds and support", () => {
     expect(after?.attempts).toBe(0);
   });
 
-  it("stops after repeated refusals, and an operator sends it back to the step it stopped in", async () => {
+  it("refunds a funded payout whose receipt the network keeps refusing, once the chain shows no receipt", async () => {
+    const payout = await funded("b3-refused-refund");
+    chain.fail.set("record_payout", () => new ChainRejected("record_payout was refused: txFailed", "txFailed"));
+    for (let i = 0; i < 5; i++) {
+      await settler().tick();
+      await db.query("update payouts set next_attempt_at = null where id = $1", [payout.id]);
+    }
+    // Moved to refunding and refunded in the same pass of the worker.
+    expect(await getPayout(db, payout.id)).toMatchObject({ status: "refunded", failure: expect.stringMatching(/receipt could not be written/) as unknown });
+    expect(chain.ops.some((o) => o.startsWith("refund:payment"))).toBe(true);
+    expect(chain.ops.some((o) => o.startsWith("mark_refunded"))).toBe(false);
+  });
+
+  it("stops after repeated refusals when a receipt exists, and an operator sends it back to the step it stopped in", async () => {
+    chain.receiptExists = true;
     const payout = await funded("b3-refused");
     chain.fail.set("record_payout", () => new ChainRejected("record_payout was refused: txFailed", "txFailed"));
     for (let i = 0; i < 5; i++) {
@@ -173,8 +190,17 @@ describe.skipIf(!url)("settler retries, refunds and support", () => {
     await expect(retryPayout(db, payout.id)).rejects.toThrow(/not needs_support/);
   });
 
-  it("stops at once for a transaction that landed and failed", async () => {
+  it("refunds at once when the receipt landed and failed, with no receipt on chain", async () => {
     const payout = await funded("b3-failed");
+    chain.fail.set("record_payout", () => new ChainOpFailed("record_payout failed on-chain", "aa".repeat(32)));
+    await settler().tick();
+    expect((await getPayout(db, payout.id))?.status).toBe("refunded");
+    expect(chain.ops.some((o) => o.startsWith("refund:payment"))).toBe(true);
+  });
+
+  it("leaves a failed receipt for a person when the chain cannot say whether a receipt exists", async () => {
+    const payout = await funded("b3-unsure");
+    chain.read = () => Promise.reject(Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNRESET" } }));
     chain.fail.set("record_payout", () => new ChainOpFailed("record_payout failed on-chain", "aa".repeat(32)));
     await settler().tick();
     expect(await getPayout(db, payout.id)).toMatchObject({ status: "needs_support", supportFrom: "funded" });

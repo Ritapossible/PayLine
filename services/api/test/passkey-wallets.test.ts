@@ -307,6 +307,17 @@ describe.skipIf(!url)("passkey wallets", () => {
     expect(h.registry.payees.get(payeeId)?.accepted).toBe(false);
   });
 
+  it("refuses before the passkey signs when the network fee is above the relayer's per-call limit", async () => {
+    const token = await h.privyToken("did:privy:ngozi09");
+    await createWallet(token, softPasskey());
+    h.registry.feeTooHigh = 1_070_000_000n;
+    const refused = await call("PUT", "/v1/passkey-wallet/limit", token, { daily_limit_usdc: "10" });
+    expect(refused.status).toBe(503);
+    expect(refused.body).toMatchObject({ code: "network_fee_too_high", message: expect.stringContaining("107 XLM") as unknown });
+    h.registry.feeTooHigh = null;
+    expect((await call("PUT", "/v1/passkey-wallet/limit", token, { daily_limit_usdc: "10" })).status).toBe(201);
+  });
+
   it("changes the wallet's own daily limit with the owner passkey", async () => {
     const token = await h.privyToken("did:privy:ngozi08");
     const key = softPasskey();

@@ -2,8 +2,8 @@
 // the calls the API prepares: real transactions are built, signed by the test
 // with the right keypair, and refused unless the source account signed them.
 import { createHash, createPublicKey, randomBytes, verify } from "node:crypto";
-import { Account, Address, Asset, BASE_FEE, Contract, Keypair, Networks, Operation, StrKey, TransactionBuilder, scValToNative, xdr, type Transaction } from "@stellar/stellar-sdk";
-import { RegistryError, authDigest, entrySignaturePayload, ruleIdsFor, type TreasuryRules } from "@payline/stellar";
+import { Account, Address, Asset, BASE_FEE, Contract, FeeBumpTransaction, Keypair, Networks, Operation, SorobanDataBuilder, StrKey, TransactionBuilder, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
+import { RegistryError, assembleForNetwork, authDigest, needsFeeBump, entrySignaturePayload, ruleIdsFor, type TreasuryRules } from "@payline/stellar";
 import { executedRate, feeFor, gapBps, splitGross } from "@payline/shared";
 import { ChainUnavailable, NetworkFeeTooHigh } from "../src/chain-receipts.js";
 import {
@@ -145,6 +145,7 @@ export class FakeRegistry implements Registry, WalletChain {
 
   reset(): void {
     this.feeTooHigh = null;
+    this.overCap = false;
     this.payees.clear();
     this.destinations.clear();
     this.balances.clear();
@@ -170,12 +171,15 @@ export class FakeRegistry implements Registry, WalletChain {
 
   readonly prepared: PrepareInput[] = [];
 
-  /** Set to make every prepare fail as if testnet's fees were above one transaction's limit. */
+  /** Set to make passkey wallet calls fail as if their fee were above the relayer's per-call limit. */
   feeTooHigh: bigint | null = null;
+  /** Set to prepare G-signed calls whose rent is above a plain transaction's fee cap (fee_bump). */
+  overCap = false;
 
   async prepare(input: PrepareInput): Promise<PreparedTransaction> {
     if (this.failing) throw new ChainUnavailable("rpc down");
-    if (this.feeTooHigh !== null) throw new NetworkFeeTooHigh(this.feeTooHigh);
+    // Only the relayer's per-call limit refuses up front; a G signer pays its own fee bump instead.
+    if (this.feeTooHigh !== null && StrKey.isValidContract(input.source)) throw new NetworkFeeTooHigh(this.feeTooHigh);
     this.prepared.push(input);
     const call = new Contract(input.contractId ?? CONTRACT_ID).call(input.method, ...input.args);
     // Simulation: run the call against current state without keeping the changes.
@@ -185,7 +189,8 @@ export class FakeRegistry implements Registry, WalletChain {
         .addOperation(call)
         .setTimebounds(0, Math.floor(input.maxTime.getTime() / 1000))
         .build();
-      return { xdr: tx.toXDR(), hash: Buffer.from(tx.hash()).toString("hex"), maxTime: input.maxTime };
+      const ready = this.overCap ? assembleForNetwork(tx, overCapSimulation(), Networks.TESTNET).tx : tx;
+      return { xdr: ready.toXDR(), hash: Buffer.from(ready.hash()).toString("hex"), maxTime: input.maxTime };
     }
     // A passkey wallet: one address entry for the wallet, and the relayer as the source. ADDRESS_V2
     // credentials, as testnet's RPC (protocol 30) returns them from simulation.
@@ -306,14 +311,23 @@ export class FakeRegistry implements Registry, WalletChain {
 
   async submit(envelope: string): Promise<SubmitResult> {
     if (this.failing) throw new ChainUnavailable("rpc down");
-    const tx = TransactionBuilder.fromXDR(envelope, Networks.TESTNET) as Transaction;
-    const hash = Buffer.from(tx.hash()).toString("hex");
+    const parsed = TransactionBuilder.fromXDR(envelope, Networks.TESTNET);
+    const tx = parsed instanceof FeeBumpTransaction ? parsed.innerTransaction : parsed;
+    const hash = Buffer.from(parsed.hash()).toString("hex");
     this.submitted.push(hash);
     const done = this.results.get(hash);
     if (done) return done;
     const signer = Keypair.fromPublicKey(tx.source);
     // In this SDK a signature is { signature: { value: Uint8Array } }.
     const bytes = (s: unknown): Buffer => Buffer.from((s as { signature: { value: Uint8Array } }).signature.value);
+    if (parsed instanceof FeeBumpTransaction) {
+      const payer = Keypair.fromPublicKey(parsed.feeSource);
+      if (!parsed.signatures.some((s) => payer.verify(Buffer.from(parsed.hash()), bytes(s)))) {
+        return { status: "failed", hash, error: "rejected before it ran: txFeeBumpInnerFailed", contractError: null };
+      }
+    } else if (needsFeeBump(tx)) {
+      return { status: "failed", hash, error: "rejected before it ran: txInsufficientFee", contractError: null };
+    }
     if (!tx.signatures.some((s) => signer.verify(Buffer.from(tx.hash()), bytes(s)))) {
       return { status: "failed", hash, error: "rejected before it ran: txBadAuth", contractError: null };
     }
@@ -447,4 +461,17 @@ export function sign(xdrText: string, who: Keypair): string {
   const tx = TransactionBuilder.fromXDR(xdrText, Networks.TESTNET);
   tx.sign(who);
   return tx.toXDR();
+}
+
+/** A simulation whose rent (700 XLM) is above what a plain transaction may carry. */
+function overCapSimulation(): rpc.Api.SimulateTransactionSuccessResponse {
+  return {
+    id: "1",
+    latestLedger: 1,
+    events: [],
+    _parsed: true,
+    minResourceFee: "7000000000",
+    result: { auth: [], retval: xdr.ScVal.scvVoid() },
+    transactionData: new SorobanDataBuilder().setResources(1_000_000, 1_000, 3_200).setResourceFee("7000000000"),
+  } as unknown as rpc.Api.SimulateTransactionSuccessResponse;
 }

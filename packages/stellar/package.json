@@ -11,6 +11,10 @@
     "./treasury-account": {
       "types": "./dist/treasury-account.d.ts",
       "import": "./dist/treasury-account.js"
+    },
+    "./fee-bump": {
+      "types": "./dist/fee-bump.d.ts",
+      "import": "./dist/fee-bump.js"
     }
   },
   "files": [

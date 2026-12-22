@@ -2,7 +2,8 @@
 // API prepares for people to sign in their own wallets. A signed-in person
 // only (no API keys): every change here is signed by a human's Stellar key.
 import type { FastifyInstance } from "fastify";
-import { StrKey } from "@stellar/stellar-sdk";
+import { StrKey, TransactionBuilder, type Transaction } from "@stellar/stellar-sdk";
+import { needsFeeBump } from "@payline/stellar";
 import { NGN_DECIMALS, USDC_DECIMALS, describeGap, formatUnits, parseUsdc } from "@payline/shared";
 import type { Authenticator } from "./auth.js";
 import { ApiError } from "./errors.js";
@@ -46,6 +47,7 @@ export function transactionBody(t: PreparedTx, networkPassphrase: string) {
     source: t.source,
     // A passkey wallet (C... source) signs only the authorization entries inside xdr; the relayer pays the fee.
     sign_with: StrKey.isValidContract(t.source) ? "auth_entries" : "transaction",
+    fee_bump: !StrKey.isValidContract(t.source) && needsFeeBump(TransactionBuilder.fromXDR(t.xdr, networkPassphrase) as Transaction),
     hash: t.hash,
     xdr: t.xdr,
     network_passphrase: networkPassphrase,

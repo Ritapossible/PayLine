@@ -142,16 +142,13 @@ export class ChainUnavailable extends Error {
   override readonly name = "ChainUnavailable";
 }
 
-/** The network's fee for a transaction is more than one Stellar transaction may carry (a uint32 of stroops). */
+/** The network's fee for a call is more than the passkey relayer will pay for one call. */
 export class NetworkFeeTooHigh extends Error {
   override readonly name = "NetworkFeeTooHigh";
   constructor(readonly feeStroops: bigint) {
-    super(`the network fee for this transaction is ${feeStroops} stroops, above the ${MAX_TX_FEE} a Stellar transaction may carry`);
+    super(`the network fee for this call is ${feeStroops} stroops, above what the passkey relayer pays for one call`);
   }
 }
-
-/** The largest fee one Stellar transaction can carry, in stroops. */
-export const MAX_TX_FEE = 4_294_967_295n;
 
 /** Reads receipts over Soroban RPC by simulating `receipt(Payout(id))` or `receipt(Payroll(run, payee))`. */
 export class RpcReceiptReader implements ReceiptReader, ReceiptTreeReader {

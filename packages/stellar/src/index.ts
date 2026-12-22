@@ -1,5 +1,6 @@
 export * from "./network.js";
 export * from "./soroban.js";
+export * from "./fee-bump.js";
 export * from "./registry-scval.js";
 export * from "./deploy-file.js";
 export * from "./sep10.js";

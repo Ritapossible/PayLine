@@ -1,6 +1,8 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { FeeBumpTransaction, TransactionBuilder } from "@stellar/stellar-sdk";
+import { feeBump } from "@payline/stellar/fee-bump";
 import { API_URL, isUnauthorized, LiveSource, publicApi, type DataSource, type SignedTransaction } from "./source";
 import { guardRejections } from "./guard";
 import { msUntil, refreshDelay } from "./retry";
@@ -212,7 +214,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           return { auth: await signAuthEntries(tx.xdr, tx.network_passphrase, wallet) };
         }
         if (session.account.startsWith("C")) throw new WalletError(PASSKEY_CANT_SIGN);
-        return { envelope: await signWithFreighter(tx.xdr, tx.network_passphrase, session.account) };
+        const signed = await signWithFreighter(tx.xdr, tx.network_passphrase, session.account);
+        if (!tx.fee_bump) return { envelope: signed };
+        // Testnet's rent is above a plain transaction's fee cap: the same account pays for it in a
+        // fee bump, which Freighter shows and signs as a second step. Nobody else pays.
+        const inner = TransactionBuilder.fromXDR(signed, tx.network_passphrase);
+        if (inner instanceof FeeBumpTransaction) throw new WalletError("Freighter returned a different transaction.");
+        const bump = feeBump(inner, session.account, tx.network_passphrase);
+        return { envelope: await signWithFreighter(bump.toXDR(), tx.network_passphrase, session.account) };
       },
       signOut() {
         if (session?.mode === "live" && session.via === "privy") void privy.logout().catch(() => undefined);

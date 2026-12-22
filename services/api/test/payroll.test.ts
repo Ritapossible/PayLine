@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { Keypair } from "@stellar/stellar-sdk";
+import { Keypair, Networks, TransactionBuilder, type Transaction } from "@stellar/stellar-sdk";
+import { feeBump } from "@payline/stellar";
 import { nairaForUsdc } from "@payline/shared";
 import { failureCode, runStatus } from "../src/payroll.js";
 import { PAYROLL_RATE } from "./fake-anchor.js";
@@ -93,6 +94,32 @@ describe.skipIf(!url)("payroll: payees, bank accounts, runs", () => {
     expect((await submit(accept.body, token, who)).body.status).toBe("succeeded");
     return { id, bankRef: bank.body.bank_ref };
   }
+
+  it("takes a transaction above the fee cap only in a fee bump its own source pays and signs", async () => {
+    h.registry.overCap = true;
+    const invite = await call<TxBody>("POST", "/v1/payees", employer, { owner: owner.publicKey(), kind: "human" });
+    expect(invite.body).toMatchObject({ sign_with: "transaction", fee_bump: true });
+    const inner = TransactionBuilder.fromXDR(invite.body.xdr, Networks.TESTNET) as Transaction;
+    inner.sign(h.registry.treasury);
+
+    // Signed but not wrapped: the network could not take it, so the API says what to do.
+    const plain = await call("POST", `/v1/transactions/${invite.body.id}/submit`, employer, { envelope: inner.toXDR() });
+    expect(plain.body.code).toBe("fee_bump_required");
+
+    // Someone else paying for it is refused: nobody pays another account's fees through Payline.
+    const stranger = Keypair.random();
+    const theirs = feeBump(inner, stranger.publicKey(), Networks.TESTNET);
+    theirs.sign(stranger);
+    expect((await call("POST", `/v1/transactions/${invite.body.id}/submit`, employer, { envelope: theirs.toXDR() })).body.code).toBe("invalid_request");
+
+    const bump = feeBump(inner, h.registry.treasury.publicKey(), Networks.TESTNET);
+    bump.sign(h.registry.treasury);
+    const landed = await call<TxBody>("POST", `/v1/transactions/${invite.body.id}/submit`, employer, { envelope: bump.toXDR() });
+    expect(landed.body).toMatchObject({ status: "succeeded", hash: Buffer.from(bump.hash()).toString("hex") });
+    expect(landed.body.payee_id).toEqual(expect.any(Number));
+    // Sending the same fee bump again is harmless.
+    expect((await call<TxBody>("POST", `/v1/transactions/${invite.body.id}/submit`, employer, { envelope: bump.toXDR() })).body.status).toBe("succeeded");
+  });
 
   it("serves payroll only to the organization that signs in with the treasury", async () => {
     const stranger = await h.privyToken("did:privy:stranger");

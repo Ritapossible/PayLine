@@ -2,7 +2,7 @@ import { Asset, Keypair, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import { BankRailError, provedReference, type BankRail, type ReceiptRef, type TransferResult } from "@payline/bank-rail";
 import { ORACLE_ERRORS, RegistryError, payoutRecord, payoutSource, registryErrorCode } from "@payline/stellar";
 import { big, type Db } from "./db/index.js";
-import { Chain, ChainBusy, ChainOpFailed, SimulationRefused } from "./chain.js";
+import { Chain, ChainBusy, ChainOpFailed, ChainRejected, SimulationRefused } from "./chain.js";
 import { MAX_REFUSED_ATTEMPTS, classifyStepError } from "./retry.js";
 import {
   deferPayout,
@@ -98,9 +98,29 @@ export class Settler {
           return;
         }
       }
+      if (await this.#refundUnrecorded(payout, error, message)) return;
       this.#o.log?.(`${payout.id} (${payout.status}): needs support: ${message}`);
       await transition(this.#o.db, payout.id, payout.status, "needs_support", { failure: message, supportFrom: payout.status }).catch(() => undefined);
     }
+  }
+
+  /**
+   * A funded payout whose receipt the network will not take (the contract refused it,
+   * it landed and failed, or it was refused too many times) gets its USDC back
+   * without waiting for a person: no receipt means no naira was or will be sent.
+   * Only when the chain itself confirms there is no receipt; otherwise a person looks.
+   */
+  async #refundUnrecorded(payout: PayoutRow, error: unknown, message: string): Promise<boolean> {
+    if (payout.status !== "funded") return false;
+    if (!(error instanceof SimulationRefused || error instanceof ChainOpFailed || error instanceof ChainRejected)) return false;
+    try {
+      if (await this.#hasReceipt(payout)) return false;
+    } catch {
+      return false;
+    }
+    await transition(this.#o.db, payout.id, "funded", "refunding", { failure: `the receipt could not be written, so the deposit is refunded: ${message}` });
+    this.#o.log?.(`${payout.id}: receipt could not be written; refunding (${message})`);
+    return true;
   }
 
   async #quote(payout: PayoutRow): Promise<QuoteRow> {

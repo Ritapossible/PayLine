@@ -8,9 +8,9 @@
 // change where anyone's pay goes on its own. Amounts, splits, fees and quotes
 // are plain integer code.
 import { randomBytes } from "node:crypto";
-import { FeeBumpTransaction, Networks, StrKey, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
+import { FeeBumpTransaction, Networks, StrKey, TransactionBuilder, xdr, type Transaction } from "@stellar/stellar-sdk";
 import { feeFor, newId, splitGross } from "@payline/shared";
-import { RegistryError, addressAuth, destination as destinationScVal, optionAddress, payeeKind, payrollLeg, scv } from "@payline/stellar";
+import { RegistryError, addressAuth, needsFeeBump, destination as destinationScVal, optionAddress, payeeKind, payrollLeg, scv } from "@payline/stellar";
 import type { Session } from "./accounts.js";
 import { AnchorError, type AnchorClient, type AnchorLegStatus, type AnchorPayrollLeg, type AnchorPayrollQuote } from "./anchor.js";
 import { ChainUnavailable, NetworkFeeTooHigh, type ChainReceipt, type ReceiptReader } from "./chain-receipts.js";
@@ -247,7 +247,7 @@ export function newRunId(): bigint {
 function chainError(error: unknown): unknown {
   if (error instanceof ChainUnavailable) return new ApiError("chain_unavailable", "Stellar testnet RPC is unavailable; try again");
   if (error instanceof NetworkFeeTooHigh)
-    return new ApiError("network_fee_too_high", `Stellar testnet's storage fees are above what one transaction may pay right now (${error.feeStroops / 10_000_000n} XLM needed). Nothing was sent; try again later.`);
+    return new ApiError("network_fee_too_high", `Stellar testnet's storage fees for this call (${error.feeStroops / 10_000_000n} XLM) are above what Payline pays for a passkey wallet's call. Nothing was sent; try again later.`);
   return error;
 }
 
@@ -1146,22 +1146,35 @@ export class PayrollService {
     } catch {
       throw new ApiError("invalid_request", "envelope is not a Stellar transaction envelope (base64 XDR)");
     }
-    if (parsed instanceof FeeBumpTransaction) throw new ApiError("invalid_request", "send the signed transaction itself, not a fee bump");
-    if (Buffer.from(parsed.hash()).toString("hex") !== tx.hash) {
+    // Over a plain transaction's fee cap, the signer wraps its signed transaction in a fee bump it pays
+    // itself (fee_bump on the prepared transaction). Nobody else may pay, Payline included.
+    const bump = parsed instanceof FeeBumpTransaction ? parsed : null;
+    const inner = bump ? bump.innerTransaction : (parsed as Transaction);
+    const innerHash = Buffer.from(inner.hash()).toString("hex");
+    const sentHash = Buffer.from(parsed.hash()).toString("hex");
+    if (innerHash !== tx.hash && sentHash !== tx.hash) {
       throw new ApiError("transaction_mismatch", "this envelope is not the transaction Payline prepared; sign the xdr from this transaction unchanged");
+    }
+    if (bump && (bump.feeSource !== tx.source || bump.signatures.length === 0)) {
+      throw new ApiError("invalid_request", "a fee bump must be paid and signed by the transaction's own source");
+    }
+    if (!bump && needsFeeBump(inner)) {
+      throw new ApiError("fee_bump_required", "this transaction's network fee is above what a plain Stellar transaction may carry; wrap the signed transaction in a fee bump paid by the same account, sign that too, and send it");
     }
     if (tx.status === "succeeded" || tx.status === "failed") return tx;
     if (tx.status === "expired" || this.#now() > tx.maxTime) {
       if (tx.status === "prepared") await this.#db.query("update prepared_txs set status = 'expired', updated_at = now() where id = $1 and status = 'prepared'", [id]);
       throw new ApiError("transaction_expired", "this transaction's time window has passed; prepare it again");
     }
-    if (parsed.signatures.length === 0) throw new ApiError("invalid_request", "the envelope is not signed");
+    if (inner.signatures.length === 0) throw new ApiError("invalid_request", "the envelope is not signed");
 
     const claimed = await this.#db.query(
       "update prepared_txs set status = 'submitting', updated_at = now() where id = $1 and status in ('prepared', 'submitting', 'pending') returning id",
       [id],
     );
     if (!claimed.rowCount) return this.getTransaction(session, id);
+    // The network knows a fee bump by its own hash: follow that one from now on.
+    if (bump && sentHash !== tx.hash) await this.#db.query("update prepared_txs set tx_hash = $2, envelope_xdr = $3, updated_at = now() where id = $1", [id, sentHash, envelope]);
     let result: SubmitResult;
     try {
       result = await this.#registry.submit(envelope);

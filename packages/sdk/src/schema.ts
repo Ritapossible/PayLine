@@ -611,6 +611,7 @@ export interface paths {
         /**
          * Send a prepared transaction, signed
          * @description For `sign_with: transaction`, send `envelope`: exactly the prepared transaction (same hash), signed.
+         *     When `fee_bump` is true, send that signed transaction inside a fee bump paid and signed by the same account.
          *     For `sign_with: auth_entries` (a passkey wallet), send `auth`: each authorization entry from the
          *     prepared transaction's one operation, in order, with the passkey's signature added and nothing else
          *     changed. The relayer then pays the fee and sends it, so the transaction's hash changes. Sending again is safe.
@@ -1095,7 +1096,7 @@ export interface components {
         };
         Error: {
             /** @enum {string} */
-            code: "invalid_request" | "unauthorized" | "invalid_key" | "forbidden" | "not_found" | "quote_expired" | "identity_in_use" | "identity_conflict" | "idempotency_conflict" | "quote_used" | "reference_used" | "account_not_found" | "invalid_amount" | "over_payment_limit" | "over_daily_limit" | "over_key_limit" | "over_wallet_limit" | "payer_busy" | "too_many_keys" | "too_many_endpoints" | "too_many_funding_intents" | "burn_already_linked" | "invalid_claim" | "receipt_not_paid" | "receipt_not_committed" | "demo_not_ready" | "claim_not_provable" | "private_proofs_unavailable" | "rate_check_failed" | "rate_limited" | "relayer_budget_exceeded" | "upstream_error" | "bank_unavailable" | "anchor_unavailable" | "anchor_busy" | "sign_in_unavailable" | "chain_unavailable" | "network_fee_too_high" | "destination_changed" | "transaction_expired" | "transaction_mismatch" | "payee_not_ready" | "treasury_short" | "bank_account_unknown" | "x402_unavailable" | "internal";
+            code: "invalid_request" | "unauthorized" | "invalid_key" | "forbidden" | "not_found" | "quote_expired" | "identity_in_use" | "identity_conflict" | "idempotency_conflict" | "quote_used" | "reference_used" | "account_not_found" | "invalid_amount" | "over_payment_limit" | "over_daily_limit" | "over_key_limit" | "over_wallet_limit" | "payer_busy" | "too_many_keys" | "too_many_endpoints" | "too_many_funding_intents" | "burn_already_linked" | "invalid_claim" | "receipt_not_paid" | "receipt_not_committed" | "demo_not_ready" | "claim_not_provable" | "private_proofs_unavailable" | "rate_check_failed" | "rate_limited" | "relayer_budget_exceeded" | "upstream_error" | "bank_unavailable" | "anchor_unavailable" | "anchor_busy" | "sign_in_unavailable" | "chain_unavailable" | "network_fee_too_high" | "destination_changed" | "transaction_expired" | "transaction_mismatch" | "fee_bump_required" | "payee_not_ready" | "treasury_short" | "bank_account_unknown" | "x402_unavailable" | "internal";
             message: string;
             network?: components["schemas"]["Network"];
         };
@@ -1388,6 +1389,12 @@ export interface components {
              * @enum {string}
              */
             sign_with: "transaction" | "auth_entries";
+            /**
+             * @description True when testnet's storage rent puts this transaction's fee above what a plain Stellar
+             *     transaction may carry (sign_with transaction only). Sign `xdr`, wrap it in a fee bump whose fee
+             *     source is the same account, sign that too, and send the fee bump as `envelope`. Nobody else may pay.
+             */
+            fee_bump: boolean;
             hash: string;
             /** @description Unsigned envelope */
             xdr: string;

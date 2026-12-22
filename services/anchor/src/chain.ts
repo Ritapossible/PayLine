@@ -11,9 +11,11 @@ import {
   TransactionBuilder,
   nativeToScVal,
   rpc,
+  FeeBumpTransaction,
   type Transaction,
   type xdr,
 } from "@stellar/stellar-sdk";
+import { innerOf, signForNetwork } from "@payline/stellar";
 import { formatUnits, USDC_DECIMALS } from "@payline/shared";
 import type { Db } from "./db/index.js";
 
@@ -174,6 +176,9 @@ interface StoredOp {
   readonly created_at: Date;
 }
 
+/** A signed transaction ready to send: plain, or wrapped in a fee bump when rent is above a uint32 fee. */
+export type SignedTx = Transaction | FeeBumpTransaction;
+
 export class Chain {
   readonly #o: ChainOptions;
 
@@ -181,8 +186,12 @@ export class Chain {
     this.#o = options;
   }
 
-  /** Builds, simulates, assembles and signs one contract call. Nothing is submitted. */
-  async prepareContractCall(signer: Keypair, contractId: string, method: string, args: xdr.ScVal[]): Promise<Transaction> {
+  /**
+   * Builds, simulates, assembles and signs one contract call. Nothing is submitted.
+   * When testnet's storage rent puts its fee above what a plain transaction can
+   * carry, it comes back as a fee bump the signer pays (see signForNetwork).
+   */
+  async prepareContractCall(signer: Keypair, contractId: string, method: string, args: xdr.ScVal[]): Promise<SignedTx> {
     const source = await network("getAccount", () => this.#o.server.getAccount(signer.publicKey()));
     const raw = new TransactionBuilder(source, { fee: FEE, networkPassphrase: this.#o.networkPassphrase })
       .addOperation(new Contract(contractId).call(method, ...args))
@@ -190,9 +199,7 @@ export class Chain {
       .build();
     const simulation = await network("simulateTransaction", () => this.#o.server.simulateTransaction(raw));
     if (rpc.Api.isSimulationError(simulation)) throw new SimulationRefused(simulation.error);
-    const prepared = rpc.assembleTransaction(raw, simulation).build();
-    prepared.sign(signer);
-    return prepared;
+    return signForNetwork(raw, simulation, signer, this.#o.networkPassphrase);
   }
 
   /** Builds and signs a USDC payment. Nothing is submitted. */
@@ -212,7 +219,7 @@ export class Chain {
    * account, or a call to the token's Stellar Asset Contract for a contract
    * wallet (C...), which a classic payment cannot reach. Nothing is submitted.
    */
-  preparePayTo(signer: Keypair, to: string, asset: Asset, amountUnits: bigint): Promise<Transaction> {
+  preparePayTo(signer: Keypair, to: string, asset: Asset, amountUnits: bigint): Promise<SignedTx> {
     if (StrKey.isValidContract(to)) {
       if (amountUnits <= 0n) throw new Error("payment amount must be positive");
       return this.prepareContractCall(signer, asset.contractId(this.#o.networkPassphrase), "transfer", [
@@ -259,7 +266,7 @@ export class Chain {
    * ChainRejected: the network refused it before it landed (nothing moved).
    * ChainBusy: try again later.
    */
-  async once(subject: string, kind: string, prepare: () => Promise<Transaction>): Promise<string> {
+  async once(subject: string, kind: string, prepare: () => Promise<SignedTx>): Promise<string> {
     for (let attempt = 0; attempt < 3; attempt++) {
       const { rows } = await this.#o.db.query<StoredOp>(
         `select tx_hash, envelope_xdr, max_time, status, created_at from chain_ops
@@ -289,7 +296,7 @@ export class Chain {
         const tx = await prepare();
         hash = Buffer.from(tx.hash()).toString("hex");
         envelope = tx.toXDR();
-        const maxTime = new Date(Number(tx.timeBounds?.maxTime ?? 0) * 1000);
+        const maxTime = new Date(Number(innerOf(tx).timeBounds?.maxTime ?? 0) * 1000);
         const inserted = await this.#o.db.query(
           `insert into chain_ops (subject, kind, tx_hash, envelope_xdr, max_time, status)
            values ($1, $2, $3, $4, $5, 'prepared') on conflict do nothing`,
@@ -336,7 +343,8 @@ export class Chain {
    * to after it expired, does not have it. Anything less throws ChainBusy.
    */
   async #fate(op: StoredOp): Promise<"success" | "failed" | "dead"> {
-    const tx = TransactionBuilder.fromXDR(op.envelope_xdr, this.#o.networkPassphrase) as Transaction;
+    // A fee bump's inner transaction holds the source and sequence number that decide its fate.
+    const tx = innerOf(TransactionBuilder.fromXDR(op.envelope_xdr, this.#o.networkPassphrase));
     const expiredAt = op.max_time.getTime() + DROP_GRACE_MS;
     // A lagging RPC node could miss both the transaction and the sequence it used: trust its
     // account state only once it has closed a ledger after the transaction expired.

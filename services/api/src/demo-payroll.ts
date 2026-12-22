@@ -15,6 +15,7 @@
 //     treasury holds only a small testnet balance.
 import { Address, FeeBumpTransaction, Keypair, TransactionBuilder, type Transaction } from "@stellar/stellar-sdk";
 import { withTransaction, type Db } from "@payline/db";
+import { feeBump, needsFeeBump } from "@payline/stellar";
 import type { Session } from "./accounts.js";
 import { ApiError } from "./errors.js";
 import type { PayrollRun, PayrollService, PreparedTx } from "./payroll.js";
@@ -156,7 +157,11 @@ export class DemoPayrollService {
     if (prepared.kind !== "run_payroll") throw new Error(`the demo treasury signs only run_payroll, not ${prepared.kind}`);
     const tx = assertRunPayrollOnly(prepared.xdr, this.#o.networkPassphrase, this.#o.contractId, this.treasury);
     tx.sign(this.#o.treasury);
-    return tx.toXDR();
+    if (!needsFeeBump(tx)) return tx.toXDR();
+    // Testnet's rent is above a plain transaction's fee cap: the treasury pays its own fee bump.
+    const bump = feeBump(tx, this.treasury, this.#o.networkPassphrase);
+    bump.sign(this.#o.treasury);
+    return bump.toXDR();
   }
 }
 

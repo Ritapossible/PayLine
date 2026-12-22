@@ -3,8 +3,8 @@
 // no key that can sign for the treasury, the admin or any payee owner, so
 // nothing here can move money or change a destination on its own.
 import { Account, Asset, BASE_FEE, Contract, FeeBumpTransaction, Networks, Operation, StrKey, TransactionBuilder, rpc, scValToNative, type Keypair, type Transaction, xdr } from "@stellar/stellar-sdk";
-import { RegistryError, authEntryAddress, deployTreasuryAccount, parseTreasuryConfig, registryErrorCode, scv, withAuthSignature, type TreasuryRules } from "@payline/stellar";
-import { ChainUnavailable, MAX_TX_FEE, NetworkFeeTooHigh } from "./chain-receipts.js";
+import { RegistryError, assembleForNetwork, authEntryAddress, innerOf, signForNetwork, deployTreasuryAccount, parseTreasuryConfig, registryErrorCode, scv, withAuthSignature, type TreasuryRules } from "@payline/stellar";
+import { ChainUnavailable, NetworkFeeTooHigh } from "./chain-receipts.js";
 
 /** The all-zero account the Stellar SDK uses for read-only simulations. It never signs. */
 const NULL_ACCOUNT = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
@@ -363,13 +363,15 @@ export class RpcRegistry implements Registry, WalletChain {
     const raw = build(call);
     const simulation = await this.#simulate(raw);
     if (rpc.Api.isSimulationError(simulation)) throw new ContractRefused(simulation.error, registryErrorCode(simulation.error));
-    // Storage rent on testnet can rise past what one transaction may pay.
-    const total = BigInt(FEE) + BigInt(simulation.minResourceFee);
-    if (total > MAX_TX_FEE) throw new NetworkFeeTooHigh(total);
     if (!byContract) {
-      const prepared = rpc.assembleTransaction(raw, simulation).build();
+      // Storage rent on testnet can rise past what a plain transaction may carry. Then the
+      // signer signs this transaction and pays for it in a fee bump of its own (see the API docs).
+      const { tx: prepared } = assembleForNetwork(raw, simulation, this.#passphrase);
       return { xdr: prepared.toXDR(), hash: Buffer.from(prepared.hash()).toString("hex"), maxTime: input.maxTime };
     }
+    // The relayer pays a passkey wallet's fees, up to its own limit per call: refuse before the wallet signs.
+    const total = BigInt(FEE) + BigInt(simulation.minResourceFee);
+    if (BigInt(simulation.minResourceFee) > this.#relayerMaxFee) throw new NetworkFeeTooHigh(total);
     // A passkey wallet signs only its authorization entries. They must all be the
     // wallet's, and stay valid a little past the transaction's time window.
     const entries = simulation.result?.auth ?? [];
@@ -418,8 +420,8 @@ export class RpcRegistry implements Registry, WalletChain {
           code: "network_fee_too_high",
         };
       }
-      const tx = rpc.assembleTransaction(raw, simulation).build();
-      tx.sign(relayer);
+      // Above a plain transaction's fee cap it goes out in a fee bump the relayer pays.
+      const tx = signForNetwork(raw, simulation, relayer, this.#passphrase);
       const envelope = tx.toXDR();
       await onBuilt({ hash: Buffer.from(tx.hash()).toString("hex"), envelope });
       return this.#send(tx);
@@ -452,17 +454,20 @@ export class RpcRegistry implements Registry, WalletChain {
 
   async submit(envelope: string): Promise<SubmitResult> {
     const tx = TransactionBuilder.fromXDR(envelope, this.#passphrase);
-    if (tx instanceof FeeBumpTransaction) throw new Error("fee bump transactions are not accepted");
+    // A fee bump is accepted only when its own transaction's source pays for it (checked by PayrollService).
+    if (tx instanceof FeeBumpTransaction && tx.feeSource !== tx.innerTransaction.source) throw new Error("a fee bump must be paid by its transaction's own source");
     const sent = await this.#send(tx);
     return "status" in sent ? sent : this.#poll(sent.hash, sent.tx);
   }
 
   /** Sends a transaction; a refusal before it ran is the result, otherwise its hash to wait for. */
-  async #send(tx: Transaction): Promise<SubmitResult | { hash: string; tx: Transaction }> {
-    const hash = Buffer.from(tx.hash()).toString("hex");
+  async #send(signed: Transaction | FeeBumpTransaction): Promise<SubmitResult | { hash: string; tx: Transaction }> {
+    const tx = innerOf(signed);
+    // The network knows a fee bump by its own hash; the inner transaction is what is simulated again.
+    const hash = Buffer.from(signed.hash()).toString("hex");
     let sent: rpc.Api.SendTransactionResponse;
     try {
-      sent = await this.#server.sendTransaction(tx);
+      sent = await this.#server.sendTransaction(signed);
     } catch (error) {
       throw new ChainUnavailable(`Soroban RPC refused the connection: ${(error as Error).message}`);
     }

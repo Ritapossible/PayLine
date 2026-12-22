@@ -3,12 +3,12 @@
 // anchor which legs it should pay (run, payee, quote); the anchor pays a bank
 // only after reading that leg's receipt on-chain and finding it matches the
 // quote exactly. Registration alone never moves money.
-import { Asset, Keypair, scValToNative, type Transaction, type xdr } from "@stellar/stellar-sdk";
+import { Asset, Keypair, scValToNative, type xdr } from "@stellar/stellar-sdk";
 import { BankRailError, provedReference, type BankRail, type ReceiptRef, type TransferResult } from "@payline/bank-rail";
 import { newId } from "@payline/shared";
 import { RegistryError, ReceiptStatus, payrollSource, registryErrorCode, scv } from "@payline/stellar";
 import { big, withTransaction, type Db, type Queryable } from "./db/index.js";
-import { SimulationRefused } from "./chain.js";
+import { SimulationRefused, type SignedTx } from "./chain.js";
 import { MAX_REFUSED_ATTEMPTS, classifyStepError } from "./retry.js";
 import { getQuote, type QuoteRow } from "./store.js";
 import { sandboxAssumedPaid } from "./sandbox.js";
@@ -261,10 +261,10 @@ export function receiptProblems(receipt: PayrollReceipt, quote: QuoteRow, closed
 
 /** The chain operations the payroll settler needs. `Chain` provides them. */
 export interface PayrollChain {
-  once(subject: string, kind: string, prepare: () => Promise<Transaction>): Promise<string>;
-  prepareContractCall(signer: Keypair, contractId: string, method: string, args: xdr.ScVal[]): Promise<Transaction>;
+  once(subject: string, kind: string, prepare: () => Promise<SignedTx>): Promise<string>;
+  prepareContractCall(signer: Keypair, contractId: string, method: string, args: xdr.ScVal[]): Promise<SignedTx>;
   /** A classic payment to a G account, a SAC transfer to a contract wallet (C...). */
-  preparePayTo(signer: Keypair, to: string, asset: Asset, amountUnits: bigint): Promise<Transaction>;
+  preparePayTo(signer: Keypair, to: string, asset: Asset, amountUnits: bigint): Promise<SignedTx>;
   read(source: string, contractId: string, method: string, args: xdr.ScVal[]): Promise<xdr.ScVal | undefined>;
   ledgerCloseTime(sequence: number): Promise<Date>;
 }
