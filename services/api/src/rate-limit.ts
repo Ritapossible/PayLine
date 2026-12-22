@@ -55,6 +55,8 @@ export const PUBLIC_LIMITS = {
   read_balances: 30,
   /** POST /v1/demo/payroll, per caller IP. Runs are also spaced out and capped per day across every caller. */
   demo_payroll: 3,
+  /** POST /v1/me/faucet, per person and per caller IP. Each person also gets one claim per day (faucet.ts). */
+  faucet: 5,
 } as const;
 
 export type LimitGroup = keyof typeof PUBLIC_LIMITS;

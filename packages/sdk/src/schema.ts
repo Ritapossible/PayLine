@@ -136,6 +136,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/faucet": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether the signed-in person can claim test USDC for their passkey wallet now
+         * @description Testnet only, and only when the server runs the faucet. Circle's faucet pays ordinary Stellar accounts (G...), not passkey wallets (C...), so PayLine sends a fixed amount of test USDC to the person's own passkey wallet, at most once a day per person and per wallet, under a daily total for everyone.
+         */
+        get: operations["getFaucet"];
+        put?: never;
+        /**
+         * Send test USDC to the signed-in person's own passkey wallet
+         * @description Sends the fixed amount to the person's own passkey wallet; the caller chooses neither wallet nor amount. 404 without a passkey wallet, 429 if they already claimed in the last 24 hours or the faucet is spent for today, 503 if the transfer did not land (nothing is recorded; try again).
+         */
+        post: operations["claimFaucet"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/balances": {
         parameters: {
             query?: never;
@@ -2032,6 +2056,73 @@ export interface operations {
             };
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
+        };
+    };
+    getFaucet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The faucet's state for this person */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The person's passkey wallet; null if they have none yet */
+                        wallet: string | null;
+                        /** @example 25.0000000 */
+                        amount_usdc: string;
+                        /**
+                         * Format: date-time
+                         * @description When they may claim again; null if now
+                         */
+                        next_claim_at: string | null;
+                        /** @description False when today's total for everyone is used up or the faucet is short */
+                        available: boolean;
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            429: components["responses"]["Error"];
+        };
+    };
+    claimFaucet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Sent */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        wallet: string;
+                        /** @example 25.0000000 */
+                        amount_usdc: string;
+                        tx_hash: string;
+                        /** Format: uri */
+                        tx_url: string;
+                        /** Format: date-time */
+                        next_claim_at: string;
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            429: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     getMyBalances: {

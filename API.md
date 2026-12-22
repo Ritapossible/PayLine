@@ -161,6 +161,8 @@ Keys are self-serve in the dashboard (Settings, Developers). `pl_test_` keys onl
 | `GET /v1/me` | The signed-in user, their sign-in methods and organization |
 | `POST /v1/me/sign-in-methods` | `{ token }` of the other method (Privy or Stellar) to link it |
 | `POST /v1/me/sign-out` | Ends this session on the server: the token is refused at once (for email or Google, the whole Privy session). `204`; API keys get `403` |
+| `GET /v1/me/faucet` | Whether the signed-in person can claim test USDC for their passkey wallet now: the wallet, the amount, when they may claim again, and whether the faucet has any left today. Only when the server runs the faucet (`FAUCET_SECRET`) |
+| `POST /v1/me/faucet` | Sends a fixed amount of test USDC (25 by default) to the signed-in person's own passkey wallet; the caller chooses neither. One claim per person and per wallet per 24 hours, under a daily total for everyone. `201` with the transaction; `404` without a passkey wallet, `429` when already claimed or spent for today, `503` if it did not land (nothing recorded) |
 | `POST /v1/me/sign-out-everywhere` | Ends every session of the signed-in person, on every device, this one included. `204` |
 | `PATCH /v1/organization` | `{ name }` |
 | `GET /v1/api-keys`, `POST /v1/api-keys`, `DELETE /v1/api-keys/{id}` | List, create (`{ name, daily_limit_ngn?, daily_limit_usdc? }`, secret returned once), revoke |

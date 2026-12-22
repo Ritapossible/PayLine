@@ -27,6 +27,22 @@ export type DestinationInput = Schemas["DestinationInput"];
 export type Me = Schemas["Me"];
 export type PasskeyWallet = Schemas["PasskeyWallet"];
 /** What one of the signed-in person's wallets holds on testnet; null when it can't hold that asset yet. */
+/** The in-app test USDC faucet for passkey wallets (testnet only). */
+export interface FaucetState {
+  wallet: string | null;
+  amount_usdc: string;
+  next_claim_at: string | null;
+  available: boolean;
+}
+
+export interface FaucetClaim {
+  wallet: string;
+  amount_usdc: string;
+  tx_hash: string;
+  tx_url: string;
+  next_claim_at: string;
+}
+
 export interface WalletBalance {
   address: string;
   kind: "stellar_account" | "passkey_wallet";

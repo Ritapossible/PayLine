@@ -92,7 +92,7 @@ describe("openapi.yaml", () => {
 describe.skipIf(!url)("openapi.yaml and the server", () => {
   let h: Harness;
   beforeAll(async () => {
-    h = await harness({ demoPayroll: {} });
+    h = await harness({ demoPayroll: {}, faucet: {} });
   });
   afterAll(() => h.close());
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import Link from "next/link";
 import { ArrowUpRight, Coins, RefreshCw } from "lucide-react";
 import { Card, CopyButton, Mono } from "@/components/ui";
@@ -13,6 +14,13 @@ const KIND: Record<WalletBalance["kind"], string> = { passkey_wallet: "Passkey w
 /** What each of the signed-in person's wallets holds on Stellar testnet, read live from the chain. */
 export function BalancesCard({ title = "Your wallet balances" }: { title?: string }) {
   const balances = useData((s) => s.balances());
+  const { reload } = balances;
+  // The faucet card on the same page says when it sent USDC, so the new balance shows without a tap.
+  useEffect(() => {
+    const again = () => reload();
+    window.addEventListener("payline:balances-changed", again);
+    return () => window.removeEventListener("payline:balances-changed", again);
+  }, [reload]);
   return (
     <Card className="p-4 sm:p-5">
       <div className="flex items-center justify-between gap-3">

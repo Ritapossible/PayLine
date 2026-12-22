@@ -9,6 +9,8 @@ import { createKey, listKeys, revokeKey, updateKeyLimits, type ApiKey, type KeyL
 import { registerFundingRoutes } from "./routes-funding.js";
 import type { FundingService } from "./funding.js";
 import { registerPasskeyRoutes } from "./routes-passkey.js";
+import { registerFaucetRoutes } from "./routes-faucet.js";
+import type { FaucetService } from "./faucet.js";
 import type { PasskeyWalletService } from "./passkey-wallets.js";
 import type { DemoPayrollService } from "./demo-payroll.js";
 import { registerDemoRoutes } from "./routes-demo.js";
@@ -49,6 +51,8 @@ export interface ServerOptions {
   readonly funding?: FundingService;
   /** The hosted demo payroll (POST /v1/demo/payroll); its routes are left out when absent. */
   readonly demoPayroll?: DemoPayrollService;
+  /** The in-app test USDC faucet for passkey wallets, when FAUCET_SECRET is set. */
+  readonly faucet?: FaucetService;
   /** Passkey wallets for email and Google sign-ins; needs `payroll`. Its routes are left out when absent. */
   readonly passkeyWallets?: PasskeyWalletService;
   /** Proof of reserves and the oracle rate, read from the contract; the route is left out when absent. */
@@ -210,7 +214,7 @@ export function buildServer(o: ServerOptions): FastifyInstance {
           ),
         }
       : null;
-    return reply.status(dbUp ? 200 : 503).send({ ok: dbUp, database: dbUp ? "up" : "down", worker, ...(o.x402Facilitator ? { x402_facilitator: o.x402Facilitator } : {}) });
+    return reply.status(dbUp ? 200 : 503).send({ ok: dbUp, database: dbUp ? "up" : "down", worker, ...(o.x402Facilitator ? { x402_facilitator: o.x402Facilitator } : {}), ...(o.faucet ? { faucet: o.faucet.account } : {}) });
   });
 
   app.get("/.well-known/stellar.toml", (_request, reply) =>
@@ -353,6 +357,7 @@ export function buildServer(o: ServerOptions): FastifyInstance {
   if (o.passkeyWallets && o.payroll) {
     registerPasskeyRoutes(app, { auth: o.auth, wallets: o.passkeyWallets, payroll: o.payroll, limiter, ...(o.payouts ? { payouts: o.payouts.payouts } : {}) });
   }
+  if (o.faucet) registerFaucetRoutes(app, { auth: o.auth, faucet: o.faucet, limiter });
   if (o.webhooks) registerWebhookRoutes(app, { auth: o.auth, webhooks: o.webhooks });
   if (o.funding) registerFundingRoutes(app, { auth: o.auth, funding: o.funding });
   if (o.payouts && o.x402) registerX402Routes(app, { x402: o.x402, payouts: o.payouts.payouts, contractId: o.payouts.contractId, receipts: o.payouts.receipts, limiter });

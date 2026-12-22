@@ -10,6 +10,8 @@ import type {
   DestinationInput,
   Me,
   PasskeyWallet,
+  FaucetClaim,
+  FaucetState,
   WalletBalance,
   NewApiKey,
   NewWebhookEndpoint,
@@ -500,6 +502,14 @@ export class SampleSource implements DataSource {
 
   async balances(): Promise<WalletBalance[]> {
     return [{ address: TREASURY, kind: "stellar_account", usdc: usdcStr(db().balance), xlm: "9871.3402100", url: "#" }];
+  }
+
+  async faucet(): Promise<FaucetState | null> {
+    return null;
+  }
+
+  async claimFaucet(): Promise<FaucetClaim> {
+    throw new Error(NO_PASSKEY);
   }
 
   async passkeyWallet(): Promise<PasskeyWallet> {

@@ -207,6 +207,58 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
 
+  /v1/me/faucet:
+    get:
+      tags: [Accounts]
+      operationId: getFaucet
+      summary: Whether the signed-in person can claim test USDC for their passkey wallet now
+      description: >
+        Testnet only, and only when the server runs the faucet. Circle's faucet pays ordinary Stellar
+        accounts (G...), not passkey wallets (C...), so PayLine sends a fixed amount of test USDC to the
+        person's own passkey wallet, at most once a day per person and per wallet, under a daily total
+        for everyone.
+      responses:
+        "200":
+          description: The faucet's state for this person
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [wallet, amount_usdc, next_claim_at, available]
+                properties:
+                  wallet: { type: string, nullable: true, description: "The person's passkey wallet; null if they have none yet" }
+                  amount_usdc: { type: string, example: "25.0000000" }
+                  next_claim_at: { type: string, format: date-time, nullable: true, description: When they may claim again; null if now }
+                  available: { type: boolean, description: "False when today's total for everyone is used up or the faucet is short" }
+        "401": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [Accounts]
+      operationId: claimFaucet
+      summary: Send test USDC to the signed-in person's own passkey wallet
+      description: >
+        Sends the fixed amount to the person's own passkey wallet; the caller chooses neither wallet nor
+        amount. 404 without a passkey wallet, 429 if they already claimed in the last 24 hours or the
+        faucet is spent for today, 503 if the transfer did not land (nothing is recorded; try again).
+      responses:
+        "201":
+          description: Sent
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [wallet, amount_usdc, tx_hash, tx_url, next_claim_at]
+                properties:
+                  wallet: { type: string }
+                  amount_usdc: { type: string, example: "25.0000000" }
+                  tx_hash: { type: string }
+                  tx_url: { type: string, format: uri }
+                  next_claim_at: { type: string, format: date-time }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
   /v1/me/balances:
     get:
       tags: [Accounts]

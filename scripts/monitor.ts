@@ -66,6 +66,15 @@ async function xlmOf(account: string): Promise<number | null> {
   return native ? Number(native.balance) : null;
 }
 
+/** A classic account's balance of Circle's test USDC, or null if it can't be read or has no trustline. */
+async function usdcOf(account: string): Promise<number | null> {
+  const { status, body } = await json(`${HORIZON}/accounts/${account}`);
+  if (status !== 200 || !body) return null;
+  const balances = body["balances"] as { asset_code?: string; balance: string }[] | undefined;
+  const usdc = balances?.find((b) => b.asset_code === "USDC");
+  return usdc ? Number(usdc.balance) : null;
+}
+
 async function main(): Promise<void> {
   const deploy = JSON.parse(readFileSync(DEPLOY, "utf8")) as Deploy;
   if (deploy.network !== "testnet") throw new Error(`${DEPLOY} is not a testnet deployment`);
@@ -83,6 +92,14 @@ async function main(): Promise<void> {
     problems.push(`x402 settles at ${facilitator.url ?? "a remote facilitator"}, which refuses payments above 50,000 stroops; set X402_FACILITATOR_SECRET (DEPLOY.md, "x402 facilitator")`);
   } else {
     lines.push("     x402 facilitator: not reported by this API version");
+  }
+  // The in-app faucet sends test USDC to passkey wallets; when it runs dry the button says so, so it is a warning, not an outage.
+  const faucet = api?.["faucet"];
+  if (typeof faucet === "string") {
+    const [usdc, xlm] = await Promise.all([usdcOf(faucet), xlmOf(faucet)]);
+    const low = usdc === null || usdc < 100 || xlm === null || xlm < 20;
+    lines.push(`${low ? "LOW " : "ok  "} ${"faucet".padEnd(15)} ${faucet.slice(0, 8)}… ${usdc === null ? "USDC unreadable" : `${usdc.toFixed(0)} USDC`}, ${xlm === null ? "XLM unreadable" : `${xlm.toFixed(0)} XLM`} (min 100 USDC, 20 XLM)`);
+    if (low) problems.push(`the test USDC faucet (${faucet}) is running low: send it test USDC from faucet.circle.com and testnet XLM from friendbot`);
   }
   await health("mcp", MCP);
   const anchor = await health("anchor", ANCHOR);

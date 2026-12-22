@@ -8,6 +8,8 @@ import type {
   Me,
   NewApiKey,
   PasskeyWallet,
+  FaucetClaim,
+  FaucetState,
   WalletBalance,
   NewWebhookEndpoint,
   Payee,
@@ -101,6 +103,10 @@ export interface DataSource {
   passkeyWallet(): Promise<PasskeyWallet>;
   /** What each of the signed-in person's wallets holds on testnet. */
   balances(): Promise<WalletBalance[]>;
+  /** The test USDC faucet for passkey wallets; null when this server doesn't run one. */
+  faucet(): Promise<FaucetState | null>;
+  /** Sends test USDC to the signed-in person's own passkey wallet. */
+  claimFaucet(): Promise<FaucetClaim>;
   /** Prepares a new daily limit for the wallet, for its passkey to sign. */
   setPasskeyWalletLimit(dailyLimitUsdc: string): Promise<PreparedTransaction>;
   /** A transfer from the passkey wallet that funds this payout, for the passkey to approve. */
@@ -199,6 +205,16 @@ export class LiveSource implements DataSource {
   createPasskeyWallet = (input: PasskeyWalletInput) => unwrap(this.raw.POST("/v1/passkey-wallet", { body: input }));
   passkeyWallet = () => unwrap(this.raw.GET("/v1/passkey-wallet"));
   balances = async (): Promise<WalletBalance[]> => (await unwrap(this.raw.GET("/v1/me/balances"))).wallets;
+  faucet = async (): Promise<FaucetState | null> => {
+    try {
+      return await unwrap(this.raw.GET("/v1/me/faucet"));
+    } catch (error) {
+      // A server without FAUCET_SECRET has no faucet route.
+      if (error instanceof PaylineError && error.status === 404) return null;
+      throw error;
+    }
+  };
+  claimFaucet = () => unwrap(this.raw.POST("/v1/me/faucet", {}));
   setPasskeyWalletLimit = (dailyLimitUsdc: string) => unwrap(this.raw.PUT("/v1/passkey-wallet/limit", { body: { daily_limit_usdc: dailyLimitUsdc } }));
   fundPayout = (id: string) => unwrap(this.raw.POST("/v1/payouts/{id}/fund", { params: { path: { id } } }));
   payoutSummary = () => unwrap(this.raw.GET("/v1/payouts/summary"));

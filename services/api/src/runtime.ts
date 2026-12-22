@@ -15,6 +15,7 @@ import { Authenticator } from "./auth.js";
 import { Banks } from "./banks.js";
 import { ConfigError, type ApiConfig } from "./config.js";
 import { DemoPayrollService } from "./demo-payroll.js";
+import { FaucetService } from "./faucet.js";
 import { createDb, LOCK_RELAYER, withAdvisoryLock, type Db } from "./db.js";
 import { FundingService } from "./funding.js";
 import { PayoutService } from "./payouts.js";
@@ -211,6 +212,16 @@ export async function createRuntime(config: ApiConfig, options: RuntimeOptions =
       })
     : undefined;
 
+  const faucet = config.faucet
+    ? new FaucetService({
+        db,
+        signer: config.faucet.signer,
+        usdc: new Asset("USDC", config.usdcIssuer).contractId(Networks.TESTNET),
+        limits: { perClaim: config.faucet.perClaim, perDay: config.faucet.perDay },
+      })
+    : undefined;
+  if (faucet) log(`test USDC faucet for passkey wallets: ${faucet.account}`);
+
   const demoPayroll = config.demoPayroll
     ? new DemoPayrollService({ db, payroll, contractId: config.contractId, networkPassphrase: Networks.TESTNET, ...config.demoPayroll })
     : undefined;
@@ -258,6 +269,7 @@ export async function createRuntime(config: ApiConfig, options: RuntimeOptions =
         reserves: { reader: chainReceipts, contractId: config.contractId },
         ...(funding ? { funding } : {}),
         ...(passkeyWallets ? { passkeyWallets } : {}),
+        ...(faucet ? { faucet } : {}),
         ...(demoPayroll ? { demoPayroll } : {}),
         ...(options.worker ? { worker: options.worker } : {}),
         logger,

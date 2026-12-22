@@ -73,6 +73,17 @@ export interface ApiConfig {
   readonly demoPayroll?: DemoPayrollConfig;
   /** Set: x402 payments are verified and settled here, by PayLine's own facilitator, not at facilitatorUrl. */
   readonly localFacilitator?: LocalFacilitatorConfig;
+  /** The in-app test USDC faucet for passkey wallets, when FAUCET_SECRET is set (faucet.ts). */
+  readonly faucet?: FaucetConfig;
+}
+
+export interface FaucetConfig {
+  /** A testnet account holding test USDC and XLM only, used for nothing else. */
+  readonly signer: Keypair;
+  /** USDC per claim, 7 decimals. */
+  readonly perClaim: bigint;
+  /** USDC for everyone per rolling 24 hours, 7 decimals. */
+  readonly perDay: bigint;
 }
 
 export interface DemoPayrollConfig {
@@ -272,6 +283,12 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     const others = [signing, anchorClient, cctp?.relayer.secret(), passkey?.relayer.secret(), demoPayroll?.treasury.secret()];
     if (others.includes(localFacilitator.signer.secret())) throw new ConfigError("X402_FACILITATOR_SECRET must be a key used for nothing else");
   }
+  const faucet = readFaucetConfig(env);
+  if (faucet) {
+    if (!passkey) throw new ConfigError("FAUCET_SECRET needs the passkey wallets on (PASSKEY_RELAYER_SECRET): the faucet pays only passkey wallets");
+    const others = [signing, anchorClient, cctp?.relayer.secret(), passkey.relayer.secret(), demoPayroll?.treasury.secret(), localFacilitator?.signer.secret()];
+    if (others.includes(faucet.signer.secret())) throw new ConfigError("FAUCET_SECRET must be a key used for nothing else");
+  }
   const proofSecret = env["PROOF_SECRET"]?.trim();
   if (proofSecret && Buffer.byteLength(proofSecret) < 32) throw new ConfigError("PROOF_SECRET must be at least 32 bytes");
   const dbConnectTimeoutMs = millis(env, "DATABASE_CONNECT_TIMEOUT_MS", 10_000, 500, 120_000);
@@ -302,7 +319,27 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     webhookSecret,
     webhookAllowPrivate: allowPrivate === "true",
   };
-  return { ...config, ...(privyAppId ? { privyAppId } : {}), ...(cctp ? { cctp } : {}), ...(proofSecret ? { proofSecret } : {}), ...(passkey ? { passkey } : {}), ...(demoPayroll ? { demoPayroll } : {}), ...(localFacilitator ? { localFacilitator } : {}) };
+  return { ...config, ...(privyAppId ? { privyAppId } : {}), ...(cctp ? { cctp } : {}), ...(proofSecret ? { proofSecret } : {}), ...(passkey ? { passkey } : {}), ...(demoPayroll ? { demoPayroll } : {}), ...(localFacilitator ? { localFacilitator } : {}), ...(faucet ? { faucet } : {}) };
+}
+
+/** A whole or decimal USDC amount (7 decimals) in an env var, within bounds. */
+function usdcAmount(env: NodeJS.ProcessEnv, name: string, fallback: string, max: number): bigint {
+  const raw = env[name]?.trim() || fallback;
+  if (!/^[0-9]{1,6}(\.[0-9]{1,7})?$/.test(raw) || Number(raw) <= 0 || Number(raw) > max) {
+    throw new ConfigError(`${name} must be a USDC amount above 0 and at most ${max}`);
+  }
+  const [whole = "0", fraction = ""] = raw.split(".");
+  return BigInt(whole) * 10_000_000n + BigInt(fraction.padEnd(7, "0"));
+}
+
+export function readFaucetConfig(env: NodeJS.ProcessEnv): FaucetConfig | undefined {
+  const secret = env["FAUCET_SECRET"]?.trim();
+  if (!secret) return undefined;
+  if (!StrKey.isValidEd25519SecretSeed(secret)) throw new ConfigError("FAUCET_SECRET is not a Stellar secret key");
+  const perClaim = usdcAmount(env, "FAUCET_USDC_PER_CLAIM", "25", 100);
+  const perDay = usdcAmount(env, "FAUCET_USDC_PER_DAY", "500", 10_000);
+  if (perDay < perClaim) throw new ConfigError("FAUCET_USDC_PER_DAY must be at least FAUCET_USDC_PER_CLAIM");
+  return { signer: Keypair.fromSecret(secret), perClaim, perDay };
 }
 
 export function readCctpConfig(env: NodeJS.ProcessEnv): CctpConfig | undefined {

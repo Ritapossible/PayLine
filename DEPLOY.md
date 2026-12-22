@@ -192,6 +192,34 @@ Restore into an empty database with
 about 3. `PAYLINE_ENV=hosted pnpm setup:testnet` tops it up again (it buys test
 USDC with friendbot XLM); nothing on the server changes.
 
+## Test USDC faucet
+
+People who sign in with email or Google get a passkey wallet, a contract
+(`C…`). Circle's faucet pays ordinary Stellar accounts (`G…`), so the API can
+run a small faucet of its own: a "Get 25 test USDC" button on the dashboard
+sends test USDC straight to the signed-in person's own passkey wallet. The
+caller chooses neither the wallet nor the amount; each person and each wallet
+gets one claim per 24 hours, and everyone shares a daily total
+(`FAUCET_USDC_PER_CLAIM`, default 25; `FAUCET_USDC_PER_DAY`, default 500),
+counted in Postgres under one lock. It is off unless `FAUCET_SECRET` is set,
+and needs the passkey wallets on.
+
+Make the key on the server, so the secret is never copied anywhere. It is
+written into `api.env`, funded with testnet XLM and given a USDC trustline, and
+only the public key is printed:
+
+```sh
+cd /opt/payline/vps
+docker compose run --rm --user root -v ./secrets:/secrets api \
+  node --import tsx services/api/src/new-faucet-key.ts /secrets/api.env
+docker compose up -d api
+```
+
+Then send test USDC to the printed `G…` address (faucet.circle.com takes it).
+`/health` reports the faucet's account, and `pnpm monitor` warns below 100
+USDC or 20 XLM. When it runs dry, the button says so and points to Circle's
+faucet; nothing else stops.
+
 ## x402 facilitator
 
 Agents pay over x402: they sign a USDC transfer and the facilitator checks it
@@ -388,6 +416,9 @@ step on `/demo`, goes on the web host as a server-only variable (no
 | `API_WEBHOOK_ALLOW_PRIVATE` | no | no | Always `false` on a host |
 | `FACILITATOR_URL` | no | no | The x402 facilitator. Reached at the first x402 call, not at start; until it answers, `POST /v1/x402/payouts` answers `503 x402_unavailable` and everything else works. Not used when `X402_FACILITATOR_SECRET` is set |
 | `X402_FACILITATOR_SECRET` | no | yes | Runs PayLine's own x402 facilitator inside the API instead of using `FACILITATOR_URL`: a testnet account holding XLM only, used for nothing else, that submits each agent payment and pays its network fee. Needed while testnet rent is high: the public facilitator refuses any payment above 50,000 stroops and a signed transfer costs about 98,000. See "x402 facilitator" |
+| `FAUCET_SECRET` | no | yes | Turns on the in-app test USDC faucet for passkey wallets (`POST /v1/me/faucet`); needs the passkey wallets on. Its own testnet account, holding test USDC and XLM only and used for nothing else. Make it with `new-faucet-key.ts` (see "Test USDC faucet") |
+| `FAUCET_USDC_PER_CLAIM` | no | no | USDC per claim (default `25`, at most 100). One claim per person and per wallet per 24 hours |
+| `FAUCET_USDC_PER_DAY` | no | no | USDC for everyone per 24 hours (default `500`, at most 10,000) |
 | `X402_FACILITATOR_MAX_FEE_XLM` | no | no | Most network fee the facilitator pays for one agent payment (default `0.05`, about five times today's cost); a dearer payment is refused before anything is sent |
 | `AGENT_CAP_PER_PAYMENT_NGN` | no | no | Largest single agent payout in naira |
 | `AGENT_CAP_PER_DAY_NGN` | no | no | Agent naira per 24 hours, per wallet and per bank account |

@@ -34,6 +34,8 @@ import { FakeRegistry } from "./fake-registry.js";
 import { FakeAttestations, FakeReceiver } from "./fake-cctp.js";
 import { FundingService } from "../src/funding.js";
 import { PasskeyWalletService } from "../src/passkey-wallets.js";
+import { randomBytes } from "node:crypto";
+import { FaucetService, type FaucetOptions } from "../src/faucet.js";
 
 export const USDC_SAC = new Asset("USDC", USDC_ISSUER).contractId(Networks.TESTNET);
 
@@ -198,6 +200,8 @@ export async function harness(
     relayer?: Partial<RelayerLimits>;
     /** Turns on POST /v1/demo/payroll, signed by the fake registry's treasury. */
     demoPayroll?: Partial<Pick<DemoPayrollOptions, "grossUsdc" | "maxPayees" | "minIntervalMs" | "maxRunsPerDay">>;
+    /** Turns on the test USDC faucet, with a fake transfer unless a test gives its own. */
+    faucet?: Partial<Pick<FaucetOptions, "limits" | "send" | "balance" | "now">>;
   } = {},
 ): Promise<Harness> {
   const db = createDb(url ?? "");
@@ -319,6 +323,19 @@ export async function harness(
       },
     },
     ...(options.passkey === false ? {} : { passkeyWallets }),
+    ...(options.faucet
+      ? {
+          faucet: new FaucetService({
+            db,
+            signer: Keypair.random(),
+            usdc: "CBNM2GO7XL2QZQUQRPIXTKCWBGCJO2O7G45O4EGGU76Q2TFDXFN5HUDP",
+            limits: { perClaim: 250_000_000n, perDay: 5_000_000_000n },
+            send: () => Promise.resolve(randomBytes(32).toString("hex")),
+            balance: () => Promise.resolve(100_000_000_000n),
+            ...options.faucet,
+          }),
+        }
+      : {}),
     ...(options.demoPayroll
       ? {
           demoPayroll: new DemoPayrollService({
