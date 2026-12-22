@@ -17,7 +17,7 @@ import { ChainUnavailable, NetworkFeeTooHigh, type ChainReceipt, type ReceiptRea
 import { big, withTransaction, type Db, type Queryable } from "./db.js";
 import { ApiError } from "./errors.js";
 import { recordEvent } from "./events.js";
-import { fromAnchor } from "./payouts.js";
+import { fromAnchor, type Payout } from "./payouts.js";
 import { runBody } from "./routes-payroll.js";
 import {
   ContractRefused,
@@ -47,7 +47,7 @@ const EXPIRY_GRACE_MS = 60_000;
 const ZERO_BANK_REF = "0".repeat(64);
 const HEX32 = /^[0-9a-f]{64}$/;
 
-export const TX_KINDS = ["invite_payee", "accept_invite", "set_destination", "run_payroll", "set_wallet_limit"] as const;
+export const TX_KINDS = ["invite_payee", "accept_invite", "set_destination", "run_payroll", "set_wallet_limit", "fund_payout"] as const;
 /** OpenZeppelin's spending limit policy: a passkey wallet tried to send more USDC than its limit allows in the window. */
 export const SPENDING_LIMIT_EXCEEDED = 3221;
 export const TX_STATUSES = ["prepared", "submitting", "pending", "succeeded", "failed", "expired"] as const;
@@ -622,6 +622,34 @@ export class PayrollService {
       maxTime: new Date(this.#now().getTime() + ADMIN_TX_TTL_MS),
     });
     return this.#insertTx(this.#db, { session, kind: mode === "accept" ? "accept_invite" : "set_destination", source: payee.owner, prepared, payeeId });
+  }
+
+  /**
+   * Funds a payout from the signed-in person's passkey wallet: one USDC transfer
+   * of exactly the payout's amount to its muxed deposit address, for the passkey
+   * to sign (the relayer pays the fee). The anchor sees it like any deposit, by
+   * that address. The wallet's own spending limit applies. It must land before
+   * the payout's funds deadline, or the anchor refunds it.
+   */
+  async prepareFundPayout(session: Session, payout: Pick<Payout, "id" | "status" | "depositAddress" | "totalUsdc" | "fundsDeadline">): Promise<PreparedTx> {
+    const { rows } = await this.#db.query<{ contract_id: string }>("select contract_id from passkey_wallets where user_id = $1 and status = 'ready'", [session.userId]);
+    const wallet = rows[0]?.contract_id;
+    if (!wallet) throw new ApiError("not_found", "this account has no passkey wallet");
+    if (payout.status !== "awaiting_funds") throw new ApiError("invalid_request", `this payout is ${payout.status}, not waiting for funds`);
+    // Leave a minute for the deposit to be seen before the deadline.
+    const latest = payout.fundsDeadline.getTime() - 60_000;
+    const now = this.#now().getTime();
+    if (latest <= now) throw new ApiError("invalid_request", "this payout's funds deadline has passed; create a new one");
+    if (!StrKey.isValidMed25519PublicKey(payout.depositAddress)) throw new Error(`payout ${payout.id} has no muxed deposit address`);
+    const { token } = await this.#config();
+    const prepared = await this.#prepare({
+      source: wallet,
+      contractId: token,
+      method: "transfer",
+      args: [scv.address(wallet), scv.address(payout.depositAddress), scv.i128(payout.totalUsdc)],
+      maxTime: new Date(Math.min(now + ADMIN_TX_TTL_MS, latest)),
+    });
+    return this.#insertTx(this.#db, { session, kind: "fund_payout", source: wallet, prepared });
   }
 
   /**

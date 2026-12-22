@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useEffect } from "react";
-import { ArrowLeft, Check, Copy, ExternalLink } from "lucide-react";
-import { Countdown, ErrorPanel, formatDate, LoadingCard, RateLines, RefreshNote, SettlementLine, TxLink } from "@/components/app/common";
-import { Card, CopyButton, cx, Mono, Notice, PageHeader, Row, StatusBadge } from "@/components/ui";
+import { useEffect, useState } from "react";
+import { ArrowLeft, Check, ExternalLink, RefreshCw, Wallet } from "lucide-react";
+import { Countdown, ErrorPanel, formatDate, InlineError, LoadingCard, RateLines, RefreshNote, SettlementLine, SignerFeedback, TxLink, useSignAndSubmit } from "@/components/app/common";
+import { Button, Card, CopyButton, cx, Mono, Notice, PageHeader, Row, StatusBadge } from "@/components/ui";
+import { payWithFreighter } from "@/lib/pay";
 import { useData, useSession } from "@/lib/session";
 import { errorMessage } from "@/lib/source";
 import { usdc } from "@/lib/money";
@@ -40,6 +41,62 @@ function Timeline({ payout }: { payout: Payout }) {
         );
       })}
     </ol>
+  );
+}
+
+/**
+ * Pays the payout from the signed-in wallet: a Freighter account sends one USDC
+ * payment to the deposit address; a passkey wallet approves a USDC transfer that
+ * the relayer sends. Either way the anchor sees the deposit by its address.
+ */
+function PayFromWallet({ payout, onSent }: { payout: Payout; onSent: () => void }) {
+  const { session, source, account } = useSession();
+  const signer = useSignAndSubmit();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [sentHash, setSentHash] = useState<string | null>(null);
+  if (session?.mode !== "live") return <p className="text-sm text-muted">In sample mode nothing is paid. Sign in to pay from your wallet.</p>;
+  if (!account) return <p className="text-sm text-muted">Link a Stellar wallet on the Wallet page to pay from here, or send from any testnet wallet below.</p>;
+  if (sentHash) {
+    return (
+      <Notice tone="ok">
+        Sent in <TxLink hash={sentHash} />. The anchor picks it up within a few seconds, then writes the receipt on-chain.
+      </Notice>
+    );
+  }
+  const passkey = account.startsWith("C");
+
+  async function pay() {
+    if (!source || !account) return;
+    setBusy(true);
+    setError(null);
+    try {
+      if (passkey) {
+        const landed = await signer.run(await source.fundPayout(payout.id));
+        if (landed) {
+          setSentHash(landed.hash);
+          onSent();
+        }
+      } else {
+        setSentHash(await payWithFreighter({ from: account, depositAddress: payout.funding.deposit_address, amount: payout.funding.amount }));
+        onSent();
+      }
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-3">
+      <Button onClick={() => void pay()} disabled={busy || signer.busy !== null}>
+        <Wallet className="size-4" aria-hidden />
+        {busy ? "Waiting for your approval…" : passkey ? `Pay ${usdc(payout.funding.amount, true)} USDC with your passkey` : `Pay ${usdc(payout.funding.amount, true)} USDC in Freighter`}
+      </Button>
+      <SignerFeedback signer={signer} />
+      <InlineError message={error} />
+    </div>
   );
 }
 
@@ -104,9 +161,12 @@ export default function PayoutDetail() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <p className="font-semibold">Send the USDC to fund this payout</p>
-              <p className="text-sm text-muted">From any Stellar testnet wallet. Send exactly this amount; this address belongs to this payout alone.</p>
+              <p className="text-sm text-muted">Pay from your wallet here, or from any Stellar testnet wallet. Send exactly this amount; this address belongs to this payout alone.</p>
             </div>
             <Countdown until={payout.funding.funds_deadline} label="Funds due in" />
+          </div>
+          <div className="mt-5">
+            <PayFromWallet payout={payout} onSent={reload} />
           </div>
           <div className="mt-5 grid gap-3 md:grid-cols-[2fr_1fr]">
             <div className="rounded-2xl bg-canvas p-4">
@@ -125,7 +185,7 @@ export default function PayoutDetail() {
             </div>
           </div>
           <p className="mt-4 flex items-center gap-1.5 text-xs text-muted">
-            <Copy className="size-3.5" aria-hidden /> This page checks for the deposit every few seconds.
+            <RefreshCw className="size-3.5" aria-hidden /> This page checks for the deposit every few seconds.
           </p>
         </Card>
       )}

@@ -1062,6 +1062,27 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 
+  /v1/payouts/{id}/fund:
+    post:
+      tags: [Passkey wallet]
+      operationId: preparePayoutFunding
+      summary: Prepare a passkey wallet transfer that funds a payout
+      description: |
+        Returns a `fund_payout` transaction with `sign_with: auth_entries`: one USDC transfer of exactly the
+        payout's amount from the signed-in person's passkey wallet to the payout's muxed deposit address.
+        Sign the entries with the passkey and send them to `/v1/transactions/{id}/submit`; the relayer pays
+        the fee. The wallet's daily limit applies. Only for a payout of this organization that is still
+        `awaiting_funds`; it must land before the funds deadline, or the anchor refunds it.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "201": { $ref: "#/components/responses/PreparedTransaction" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
   /v1/funding/cctp:
     get:
       tags: [Funding]
@@ -2061,7 +2082,7 @@ components:
       required: [id, kind, status, source, sign_with, fee_bump, hash, xdr, network_passphrase, max_time, ledger, url, error, error_code, payee_id, payroll_run_id, chunk, created_at, updated_at]
       properties:
         id: { type: string }
-        kind: { type: string, enum: [invite_payee, accept_invite, set_destination, run_payroll, set_wallet_limit] }
+        kind: { type: string, enum: [invite_payee, accept_invite, set_destination, run_payroll, set_wallet_limit, fund_payout] }
         status: { type: string, enum: [prepared, submitting, pending, succeeded, failed, expired] }
         source: { $ref: "#/components/schemas/StellarAddress", description: The account that must sign }
         sign_with:

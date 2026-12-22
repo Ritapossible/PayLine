@@ -31,13 +31,15 @@ const PRIVY_CONNECT = [
   "https://explorer-api.walletconnect.com",
 ];
 const TURNSTILE = "https://challenges.cloudflare.com";
+/** Stellar testnet's Horizon: a Freighter account pays a payout's deposit address from the browser. */
+const TESTNET_HORIZON = "https://horizon-testnet.stellar.org";
 
 export function buildCsp(o: CspOptions): string {
   const scripts = o.nonce ? [`'nonce-${o.nonce}'`, `'sha256-${o.reloadScriptHash}'`, "'strict-dynamic'", "'self'"] : ["'self'", "'unsafe-inline'"];
   if (o.privy) scripts.push(TURNSTILE);
   // React's development build evaluates code; production never does.
   if (o.dev) scripts.push("'unsafe-eval'");
-  const connect = ["'self'", ...(o.apiOrigin ? [o.apiOrigin] : []), ...(o.privy ? PRIVY_CONNECT : []), ...(o.dev ? ["ws:"] : [])];
+  const connect = ["'self'", ...(o.apiOrigin ? [o.apiOrigin] : []), TESTNET_HORIZON, ...(o.privy ? PRIVY_CONNECT : []), ...(o.dev ? ["ws:"] : [])];
   const frames = o.privy ? [...PRIVY_FRAMES, TURNSTILE] : ["'none'"];
   const directives: [string, string[]][] = [
     ["default-src", ["'self'"]],

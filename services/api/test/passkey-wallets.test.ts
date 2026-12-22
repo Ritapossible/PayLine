@@ -1,4 +1,5 @@
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
+import { parseUsdc } from "@payline/shared";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Keypair, Networks, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import { addressAuth, passkeyKeyData, passkeySigner, signTreasuryEntry, withAuthSignature, type TreasuryRules } from "@payline/stellar";
@@ -316,6 +317,29 @@ describe.skipIf(!url)("passkey wallets", () => {
     expect(refused.body).toMatchObject({ code: "network_fee_too_high", message: expect.stringContaining("107 XLM") as unknown });
     h.registry.feeTooHigh = null;
     expect((await call("PUT", "/v1/passkey-wallet/limit", token, { daily_limit_usdc: "10" })).status).toBe(201);
+  });
+
+  it("funds a payout from the wallet: exactly its amount, to its deposit address, signed by the passkey", async () => {
+    const token = await h.privyToken("did:privy:funder01");
+    const key = softPasskey();
+    const wallet = await createWallet(token, key);
+    const quote = await call<{ id: string }>("POST", "/v1/quotes", token, { amount_ngn: "50000", bank_code: "058", account_number: "0123456789" });
+    expect(quote.status).toBe(201);
+    const payout = await call<{ id: string; funding: { deposit_address: string; amount: string } }>("POST", "/v1/payouts", token, { quote_id: quote.body.id, reference: "fund-from-wallet" });
+    expect(payout.status).toBe(201);
+    const units = parseUsdc(payout.body.funding.amount);
+    h.registry.balances.set(wallet.contract_id, units);
+
+    const prepared = await call<TxBody>("POST", `/v1/payouts/${payout.body.id}/fund`, token);
+    expect(prepared.status, JSON.stringify(prepared.body)).toBe(201);
+    expect(prepared.body).toMatchObject({ kind: "fund_payout", source: wallet.contract_id, sign_with: "auth_entries", fee_bump: false });
+    const sent = await call<TxBody>("POST", `/v1/transactions/${prepared.body.id}/submit`, token, { auth: await signAuth(prepared.body, wallet, key) });
+    expect(sent.body.status).toBe("succeeded");
+    expect(h.registry.transfers).toEqual([{ from: wallet.contract_id, to: payout.body.funding.deposit_address, amount: units }]);
+
+    // Another organization's payout is not found, and a stranger without a wallet is told so.
+    const stranger = await h.privyToken("did:privy:funder02");
+    expect((await call("POST", `/v1/payouts/${payout.body.id}/fund`, stranger)).body.code).toBe("not_found");
   });
 
   it("changes the wallet's own daily limit with the owner passkey", async () => {

@@ -694,6 +694,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/payouts/{id}/fund": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Prepare a passkey wallet transfer that funds a payout
+         * @description Returns a `fund_payout` transaction with `sign_with: auth_entries`: one USDC transfer of exactly the
+         *     payout's amount from the signed-in person's passkey wallet to the payout's muxed deposit address.
+         *     Sign the entries with the passkey and send them to `/v1/transactions/{id}/submit`; the relayer pays
+         *     the fee. The wallet's daily limit applies. Only for a payout of this organization that is still
+         *     `awaiting_funds`; it must land before the funds deadline, or the anchor refunds it.
+         */
+        post: operations["preparePayoutFunding"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/funding/cctp": {
         parameters: {
             query?: never;
@@ -1377,7 +1401,7 @@ export interface components {
         PreparedTransaction: {
             id: string;
             /** @enum {string} */
-            kind: "invite_payee" | "accept_invite" | "set_destination" | "run_payroll" | "set_wallet_limit";
+            kind: "invite_payee" | "accept_invite" | "set_destination" | "run_payroll" | "set_wallet_limit" | "fund_payout";
             /** @enum {string} */
             status: "prepared" | "submitting" | "pending" | "succeeded" | "failed" | "expired";
             /** @description The account that must sign */
@@ -2910,6 +2934,25 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    preparePayoutFunding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: components["responses"]["PreparedTransaction"];
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            429: components["responses"]["Error"];
             503: components["responses"]["Error"];
         };
     };

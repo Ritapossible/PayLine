@@ -92,6 +92,8 @@ export class FakeRegistry implements Registry, WalletChain {
   readonly payees = new Map<number, ChainPayee>();
   readonly destinations = new Map<number, ChainDestination>();
   readonly balances = new Map<string, bigint>();
+  /** USDC transfers sent through the token contract, in order. */
+  readonly transfers: { from: string; to: string; amount: bigint }[] = [];
   readonly xlm = new Map<string, bigint>();
   readonly receipts = new Map<string, FakeReceipt>();
   readonly runs = new Set<string>();
@@ -149,6 +151,7 @@ export class FakeRegistry implements Registry, WalletChain {
     this.payees.clear();
     this.destinations.clear();
     this.balances.clear();
+    this.transfers.length = 0;
     this.receipts.clear();
     this.runs.clear();
     this.results.clear();
@@ -362,6 +365,18 @@ export class FakeRegistry implements Registry, WalletChain {
 
   #apply(source: string, method: string, args: unknown[], dryRun: boolean, contractId?: string): unknown {
     const t = this.treasury.publicKey();
+    if (contractId === USDC_SAC) {
+      // SEP-41 transfer on the USDC contract: only the sender may move its own tokens.
+      const [from, to, amount] = args as [string, string, bigint];
+      if (method !== "transfer" || from !== source) throw new Error(`fake token has no ${method} from ${source}`);
+      if (amount <= 0n || (this.balances.get(from) ?? 0n) < amount) throw new ContractRefused("HostError: Error(Contract, #10)", 10);
+      if (!dryRun) {
+        this.balances.set(from, (this.balances.get(from) ?? 0n) - amount);
+        this.balances.set(to, (this.balances.get(to) ?? 0n) + amount);
+        this.transfers.push({ from, to, amount });
+      }
+      return null;
+    }
     if (contractId !== undefined) {
       const wallet = this.wallets.get(contractId);
       if (!wallet || method !== "set_treasury_limit" || source !== contractId) throw new Error(`fake wallet has no ${method} for ${source}`);

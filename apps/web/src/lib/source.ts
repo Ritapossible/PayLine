@@ -96,6 +96,8 @@ export interface DataSource {
   balances(): Promise<WalletBalance[]>;
   /** Prepares a new daily limit for the wallet, for its passkey to sign. */
   setPasskeyWalletLimit(dailyLimitUsdc: string): Promise<PreparedTransaction>;
+  /** A transfer from the passkey wallet that funds this payout, for the passkey to approve. */
+  fundPayout(id: string): Promise<PreparedTransaction>;
   payslips(): Promise<Payslip[]>;
   payslip(id: string): Promise<PayslipDetail>;
   apiKeys(): Promise<ApiKey[]>;
@@ -189,6 +191,7 @@ export class LiveSource implements DataSource {
   passkeyWallet = () => unwrap(this.raw.GET("/v1/passkey-wallet"));
   balances = async (): Promise<WalletBalance[]> => (await unwrap(this.raw.GET("/v1/me/balances"))).wallets;
   setPasskeyWalletLimit = (dailyLimitUsdc: string) => unwrap(this.raw.PUT("/v1/passkey-wallet/limit", { body: { daily_limit_usdc: dailyLimitUsdc } }));
+  fundPayout = (id: string) => unwrap(this.raw.POST("/v1/payouts/{id}/fund", { params: { path: { id } } }));
   payslips = async () => (await unwrap(this.raw.GET("/v1/payslips"))).data;
   payslip = (id: string) => unwrap(this.raw.GET("/v1/payslips/{id}", { params: { path: { id } } }));
   apiKeys = async () => (await unwrap(this.raw.GET("/v1/api-keys"))).data;

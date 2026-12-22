@@ -5,6 +5,7 @@ import { USDC_DECIMALS, formatUnits } from "@payline/shared";
 import type { Authenticator } from "./auth.js";
 import { dailyLimit, type PasskeyWallet, type PasskeyWalletService } from "./passkey-wallets.js";
 import type { PayrollService } from "./payroll.js";
+import type { PayoutService } from "./payouts.js";
 import type { RateLimiter } from "./rate-limit.js";
 import type { WalletSettings } from "./registry.js";
 import { transactionBody } from "./routes-payroll.js";
@@ -14,6 +15,8 @@ export interface PasskeyRoutesOptions {
   readonly wallets: PasskeyWalletService;
   readonly payroll: PayrollService;
   readonly limiter: RateLimiter;
+  /** Payouts this organization created; the wallet can fund one waiting for USDC. */
+  readonly payouts?: Pick<PayoutService, "getPayout">;
 }
 
 /** One day of ledgers, as the wallet's window is set when it is created. */
@@ -121,4 +124,19 @@ export function registerPasskeyRoutes(app: FastifyInstance, o: PasskeyRoutesOpti
       return reply.status(201).send(transactionBody(prepared, o.payroll.networkPassphrase));
     },
   );
+
+  // Funds one of the organization's payouts from the wallet: a USDC transfer of exactly the
+  // payout's amount to its deposit address, prepared for the passkey to sign (sign_with
+  // "auth_entries"; send it with POST /v1/transactions/{id}/submit). The relayer pays the fee.
+  const payouts = o.payouts;
+  if (payouts) {
+    app.post<{ Params: { id: string } }>("/v1/payouts/:id/fund", async (request, reply) => {
+      const who = await session(request.headers.authorization);
+      await o.limiter.hit("prepare", who.userId);
+      // Read fresh from the anchor: funding a payout that was just paid would only be refunded.
+      const payout = await payouts.getPayout(who.organizationId, request.params.id, { maxAgeMs: 0 });
+      const prepared = await o.payroll.prepareFundPayout(who, payout);
+      return reply.status(201).send(transactionBody(prepared, o.payroll.networkPassphrase));
+    });
+  }
 }

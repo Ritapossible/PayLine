@@ -15,7 +15,7 @@ describe("buildCsp", () => {
     const csp = buildCsp({ apiOrigin: "https://api.payline.example", privy: false, reloadScriptHash: hash, nonce: "abc" });
     expect(directive(csp, "script-src")).toEqual(["'nonce-abc'", `'sha256-${hash}'`, "'strict-dynamic'", "'self'"]);
     expect(directive(csp, "script-src")).not.toContain("'unsafe-inline'");
-    expect(directive(csp, "connect-src")).toEqual(["'self'", "https://api.payline.example"]);
+    expect(directive(csp, "connect-src")).toEqual(["'self'", "https://api.payline.example", "https://horizon-testnet.stellar.org"]);
     expect(directive(csp, "frame-ancestors")).toEqual(["'none'"]);
     expect(directive(csp, "object-src")).toEqual(["'none'"]);
     expect(directive(csp, "base-uri")).toEqual(["'self'"]);

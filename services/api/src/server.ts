@@ -338,7 +338,9 @@ export function buildServer(o: ServerOptions): FastifyInstance {
   if (o.reserves) registerReservesRoutes(app, { ...o.reserves, limiter });
   if (o.demoPayroll) registerDemoRoutes(app, { demo: o.demoPayroll, limiter });
   if (o.payroll) registerPayrollRoutes(app, { db: o.db, auth: o.auth, payroll: o.payroll, limiter, ...(o.payouts ? { contractId: o.payouts.contractId } : {}) });
-  if (o.passkeyWallets && o.payroll) registerPasskeyRoutes(app, { auth: o.auth, wallets: o.passkeyWallets, payroll: o.payroll, limiter });
+  if (o.passkeyWallets && o.payroll) {
+    registerPasskeyRoutes(app, { auth: o.auth, wallets: o.passkeyWallets, payroll: o.payroll, limiter, ...(o.payouts ? { payouts: o.payouts.payouts } : {}) });
+  }
   if (o.webhooks) registerWebhookRoutes(app, { auth: o.auth, webhooks: o.webhooks });
   if (o.funding) registerFundingRoutes(app, { auth: o.auth, funding: o.funding });
   if (o.payouts && o.x402) registerX402Routes(app, { x402: o.x402, payouts: o.payouts.payouts, contractId: o.payouts.contractId, receipts: o.payouts.receipts, limiter });

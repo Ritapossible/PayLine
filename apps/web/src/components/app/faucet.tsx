@@ -3,9 +3,8 @@
 import { ArrowUpRight, Droplets } from "lucide-react";
 import { Card, CopyButton, Mono } from "@/components/ui";
 import { shortAddress } from "@/lib/money";
+import { TESTNET_USDC_ISSUER } from "@/lib/pay";
 
-/** Circle's testnet USDC on Stellar: the asset PayLine settles in. */
-export const TESTNET_USDC_ISSUER = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
 export const XLM_FAUCET_URL = "https://lab.stellar.org/account/fund?$=network$id=testnet";
 export const USDC_FAUCET_URL = "https://faucet.circle.com";
 
