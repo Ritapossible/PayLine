@@ -2,7 +2,7 @@
 // unsigned transactions built for the signer who must sign them. The API holds
 // no key that can sign for the treasury, the admin or any payee owner, so
 // nothing here can move money or change a destination on its own.
-import { Account, BASE_FEE, Contract, FeeBumpTransaction, Networks, Operation, StrKey, TransactionBuilder, rpc, scValToNative, type Keypair, type Transaction, xdr } from "@stellar/stellar-sdk";
+import { Account, Asset, BASE_FEE, Contract, FeeBumpTransaction, Networks, Operation, StrKey, TransactionBuilder, rpc, scValToNative, type Keypair, type Transaction, xdr } from "@stellar/stellar-sdk";
 import { RegistryError, authEntryAddress, deployTreasuryAccount, parseTreasuryConfig, registryErrorCode, scv, withAuthSignature, type TreasuryRules } from "@payline/stellar";
 import { ChainUnavailable, MAX_TX_FEE, NetworkFeeTooHigh } from "./chain-receipts.js";
 
@@ -80,8 +80,16 @@ export interface PrepareInput {
   readonly sequenceOffset?: number;
 }
 
+/** What one address holds on testnet, in 7-decimal units; null when it can't hold that asset yet (no account, or no USDC trustline). */
+export interface Holdings {
+  readonly usdc: bigint | null;
+  readonly xlm: bigint | null;
+}
+
 export interface Registry {
   config(): Promise<RegistryConfig>;
+  /** USDC and XLM an address holds, read from their Stellar Asset Contracts. */
+  holdings(address: string): Promise<Holdings>;
   /**
    * The bank-proof contract the registry requires before a bank payout counts
    * as paid, or null when it requires none. Only the current payline_registry
@@ -318,6 +326,22 @@ export class RpcRegistry implements Registry, WalletChain {
     const value = await this.#read(token, "balance", [scv.address(address)]);
     if (typeof value !== "bigint") throw new Error("token balance is not an integer");
     return value;
+  }
+
+  async holdings(address: string): Promise<Holdings> {
+    const { token } = await this.config();
+    const read = async (contractId: string): Promise<bigint | null> => {
+      try {
+        const value = await this.#read(contractId, "balance", [scv.address(address)]);
+        return typeof value === "bigint" ? value : null;
+      } catch (error) {
+        // An account that doesn't exist yet, or a G account with no USDC trustline, can't hold the asset.
+        if (error instanceof ContractRefused) return null;
+        throw error;
+      }
+    };
+    const [usdc, xlm] = await Promise.all([read(token), read(Asset.native().contractId(this.#passphrase))]);
+    return { usdc, xlm };
   }
 
   async prepare(input: PrepareInput): Promise<PreparedTransaction> {

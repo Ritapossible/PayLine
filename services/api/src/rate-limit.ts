@@ -51,6 +51,8 @@ export const PUBLIC_LIMITS = {
   prepare: 20,
   /** Passkey-signed calls the relayer sends and pays for, per person. A daily fee budget applies as well. */
   passkey_submit: 10,
+  /** GET /v1/me/balances, per person: each reads two token balances per wallet from Soroban RPC. */
+  read_balances: 30,
   /** POST /v1/demo/payroll, per caller IP. Runs are also spaced out and capped per day across every caller. */
   demo_payroll: 3,
 } as const;

@@ -92,6 +92,7 @@ export class FakeRegistry implements Registry, WalletChain {
   readonly payees = new Map<number, ChainPayee>();
   readonly destinations = new Map<number, ChainDestination>();
   readonly balances = new Map<string, bigint>();
+  readonly xlm = new Map<string, bigint>();
   readonly receipts = new Map<string, FakeReceipt>();
   readonly runs = new Set<string>();
   readonly submitted: string[] = [];
@@ -130,6 +131,11 @@ export class FakeRegistry implements Registry, WalletChain {
   destination(id: number): Promise<ChainDestination | null> {
     if (this.failing) return Promise.reject(new ChainUnavailable("rpc down"));
     return Promise.resolve(this.payees.get(id)?.accepted ? (this.destinations.get(id) ?? null) : null);
+  }
+
+  holdings(address: string): Promise<{ usdc: bigint | null; xlm: bigint | null }> {
+    if (this.failing) return Promise.reject(new ChainUnavailable("rpc down"));
+    return Promise.resolve({ usdc: this.balances.get(address) ?? null, xlm: this.xlm.get(address) ?? null });
   }
 
   balance(address: string): Promise<bigint> {

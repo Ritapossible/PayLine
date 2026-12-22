@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
-import { ArrowRight, Check, Copy, Loader2 } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Copy, Loader2 } from "lucide-react";
 
 import { cx } from "@/lib/cx";
 
@@ -125,10 +125,28 @@ export function StatusBadge({ status }: { status: string }) {
   );
 }
 
-export function PageHeader({ eyebrow, title, description, actions }: { eyebrow?: string; title: string; description?: ReactNode; actions?: ReactNode }) {
+export function PageHeader({
+  eyebrow,
+  title,
+  description,
+  actions,
+  back,
+}: {
+  eyebrow?: string;
+  title: string;
+  description?: ReactNode;
+  actions?: ReactNode;
+  /** A link back up, shown above the title. */
+  back?: { href: string; label: string };
+}) {
   return (
     <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
-      <div className="max-w-2xl">
+      <div className="min-w-0 max-w-2xl">
+        {back && (
+          <Link href={back.href} className="mb-5 inline-flex items-center gap-2 text-sm text-muted hover:text-ink">
+            <ArrowLeft className="size-4" aria-hidden /> {back.label}
+          </Link>
+        )}
         {eyebrow && <Eyebrow className="mb-2">{eyebrow}</Eyebrow>}
         <h1 className="text-3xl font-semibold tracking-tight md:text-[2.1rem]">{title}</h1>
         {description && <p className="mt-2 text-[0.95rem] leading-relaxed text-muted">{description}</p>}

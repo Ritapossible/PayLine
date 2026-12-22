@@ -102,7 +102,7 @@ export default function Payees() {
 
   return (
     <div className="space-y-8">
-      <PageHeader eyebrow="Payroll" title="Payees" description="People and agents you pay. You invite them; they decide where their pay goes." />
+      <PageHeader back={{ href: "/app", label: "Overview" }} eyebrow="Payroll" title="Payees" description="People and agents you pay. You invite them; they decide where their pay goes." />
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_16rem] 2xl:grid-cols-[2.1fr_1fr]">
         <div>

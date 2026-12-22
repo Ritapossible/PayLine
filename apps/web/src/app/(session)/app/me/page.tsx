@@ -135,6 +135,7 @@ function NoWallet() {
   return (
     <div className="space-y-8">
       <PageHeader
+        back={{ href: "/app", label: "Overview" }}
         eyebrow="Payee"
         title="My pay"
         description="Payees are owned by a Stellar address, so your pay shows here once you have one. You signed in with email or Google: make a passkey wallet here, or link Freighter."
@@ -166,6 +167,7 @@ function MyPayFor({ viewer, session }: Pick<ReturnType<typeof useSession>, "view
   return (
     <div className="space-y-8">
       <PageHeader
+        back={{ href: "/app", label: "Overview" }}
         eyebrow="Payee"
         title="My pay"
         description={

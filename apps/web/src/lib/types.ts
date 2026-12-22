@@ -26,6 +26,14 @@ export type RegisteredBankAccount = Schemas["RegisteredBankAccount"];
 export type DestinationInput = Schemas["DestinationInput"];
 export type Me = Schemas["Me"];
 export type PasskeyWallet = Schemas["PasskeyWallet"];
+/** What one of the signed-in person's wallets holds on testnet; null when it can't hold that asset yet. */
+export interface WalletBalance {
+  address: string;
+  kind: "stellar_account" | "passkey_wallet";
+  usdc: string | null;
+  xlm: string | null;
+  url: string;
+}
 export type ResolvedAccount = Responses["ResolvedAccount"]["content"]["application/json"];
 
 export const SETTLEMENT_LABEL = "Live Stellar Testnet settlement · sandbox bank payout";

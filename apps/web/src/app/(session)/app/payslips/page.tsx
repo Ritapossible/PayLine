@@ -12,6 +12,7 @@ export default function Payslips() {
   return (
     <div className="space-y-8">
       <PageHeader
+        back={{ href: "/app", label: "Overview" }}
         eyebrow="Payroll"
         title="Payslips"
         description="One per payee per run: naira received, our rate, the CBN rate, the gap and the fee, checked against the contract."

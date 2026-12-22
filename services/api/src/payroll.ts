@@ -28,6 +28,7 @@ import {
   type PreparedTransaction,
   type Registry,
   type RegistryConfig,
+  type Holdings,
   type SubmitResult,
 } from "./registry.js";
 
@@ -399,6 +400,15 @@ export class PayrollService {
     this.#now = o.now ?? (() => new Date());
     this.#log = o.log ?? (() => undefined);
     this.#relayerBudget = o.relayerDailyFeeStroops;
+  }
+
+  /** USDC and XLM an address holds on testnet. */
+  async holdings(address: string): Promise<Holdings> {
+    try {
+      return await this.#registry.holdings(address);
+    } catch (error) {
+      throw chainError(error);
+    }
   }
 
   get networkPassphrase(): string {

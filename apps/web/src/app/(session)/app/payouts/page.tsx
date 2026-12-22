@@ -75,6 +75,7 @@ export default function Payouts() {
   return (
     <div className="space-y-8">
       <PageHeader
+        back={{ href: "/app", label: "Overview" }}
         eyebrow="Payouts"
         title="Bank payouts"
         description="Every naira payout, its status and its rate receipt."

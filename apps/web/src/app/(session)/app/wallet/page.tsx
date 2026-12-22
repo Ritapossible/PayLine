@@ -1,5 +1,6 @@
 "use client";
 
+import { BalancesCard } from "@/components/app/balances";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
@@ -104,7 +105,7 @@ function WalletPage() {
   if (session.mode === "sample") {
     return (
       <div className="space-y-8">
-        <PageHeader eyebrow="Account" title="Wallet" />
+        <PageHeader back={{ href: "/app", label: "Overview" }} eyebrow="Account" title="Wallet" />
         <Notice tone="info">Sample mode has no wallet of its own. Sign in with email or Google to make a passkey wallet, or with Freighter.</Notice>
       </div>
     );
@@ -114,6 +115,7 @@ function WalletPage() {
     return (
       <div className="space-y-8">
         <PageHeader
+          back={{ href: "/app", label: "Overview" }}
           eyebrow={welcome ? "One more step" : "Account"}
           title="Set up approvals"
           description="You signed in with email or Google. Approving money, such as accepting an invite or choosing where your pay goes, needs a Stellar wallet's signature. Pick one."
@@ -133,15 +135,16 @@ function WalletPage() {
   if (account.startsWith("C")) {
     return (
       <div className="space-y-8">
-        <PageHeader eyebrow="Account" title="Wallet" description="The wallet that signs for this account." />
+        <PageHeader back={{ href: "/app", label: "Overview" }} eyebrow="Account" title="Wallet" description="The wallet that signs for this account." />
         <PasskeyWalletCard />
+        <BalancesCard title="What it holds" />
       </div>
     );
   }
 
   return (
     <div className="space-y-8">
-      <PageHeader eyebrow="Account" title="Wallet" description="The wallet that signs for this account." />
+      <PageHeader back={{ href: "/app", label: "Overview" }} eyebrow="Account" title="Wallet" description="The wallet that signs for this account." />
       <Card className="p-6">
         <div className="flex items-center gap-3">
           <span className="grid size-10 place-items-center rounded-xl bg-canvas">
@@ -155,6 +158,7 @@ function WalletPage() {
           </div>
         </div>
       </Card>
+      <BalancesCard title="What it holds" />
     </div>
   );
 }

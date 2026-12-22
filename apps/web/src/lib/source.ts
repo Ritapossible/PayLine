@@ -8,6 +8,7 @@ import type {
   Me,
   NewApiKey,
   PasskeyWallet,
+  WalletBalance,
   NewWebhookEndpoint,
   Payee,
   PayrollRun,
@@ -91,6 +92,8 @@ export interface DataSource {
   /** Makes the signed-in person's passkey wallet on testnet and links it to their account. */
   createPasskeyWallet(input: PasskeyWalletInput): Promise<PasskeyWallet>;
   passkeyWallet(): Promise<PasskeyWallet>;
+  /** What each of the signed-in person's wallets holds on testnet. */
+  balances(): Promise<WalletBalance[]>;
   /** Prepares a new daily limit for the wallet, for its passkey to sign. */
   setPasskeyWalletLimit(dailyLimitUsdc: string): Promise<PreparedTransaction>;
   payslips(): Promise<Payslip[]>;
@@ -184,6 +187,7 @@ export class LiveSource implements DataSource {
   passkeyChallenge = async () => (await unwrap(this.raw.POST("/v1/passkey-wallet/challenge"))).challenge;
   createPasskeyWallet = (input: PasskeyWalletInput) => unwrap(this.raw.POST("/v1/passkey-wallet", { body: input }));
   passkeyWallet = () => unwrap(this.raw.GET("/v1/passkey-wallet"));
+  balances = async (): Promise<WalletBalance[]> => (await unwrap(this.raw.GET("/v1/me/balances"))).wallets;
   setPasskeyWalletLimit = (dailyLimitUsdc: string) => unwrap(this.raw.PUT("/v1/passkey-wallet/limit", { body: { daily_limit_usdc: dailyLimitUsdc } }));
   payslips = async () => (await unwrap(this.raw.GET("/v1/payslips"))).data;
   payslip = (id: string) => unwrap(this.raw.GET("/v1/payslips/{id}", { params: { path: { id } } }));

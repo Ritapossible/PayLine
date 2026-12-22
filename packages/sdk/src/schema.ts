@@ -96,6 +96,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/balances": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What the signed-in person's wallets hold on Stellar testnet
+         * @description USDC and XLM for the Stellar account they sign in with and their passkey wallet, read live from each asset's Stellar Asset Contract. A null amount means the wallet can't hold that asset yet: the account doesn't exist, or a Stellar account has no USDC trustline.
+         */
+        get: operations["getMyBalances"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/sign-in-methods": {
         parameters: {
             query?: never;
@@ -1881,6 +1901,45 @@ export interface operations {
             200: components["responses"]["Me"];
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
+        };
+    };
+    getMyBalances: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One entry per wallet */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        wallets: {
+                            /** @description A G... account or C... passkey wallet */
+                            address: string;
+                            /** @enum {string} */
+                            kind: "stellar_account" | "passkey_wallet";
+                            /** @description USDC */
+                            usdc: string | null;
+                            /** @description XLM */
+                            xlm: string | null;
+                            /**
+                             * Format: uri
+                             * @description The wallet on a testnet explorer
+                             */
+                            url: string;
+                        }[];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            429: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     linkSignInMethod: {

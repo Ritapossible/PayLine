@@ -138,6 +138,28 @@ describe.skipIf(!url)("passkey wallets", () => {
     expect(read.body.spending_limit).toEqual({ usdc: "250.0000000", period_ledgers: 17_280, per_day: true });
   });
 
+  it("shows what each of the person's wallets holds, and nothing to a stranger", async () => {
+    const token = await h.privyToken("did:privy:ngozi03");
+    expect((await call("GET", "/v1/me/balances", token)).body).toMatchObject({ wallets: [] });
+    const wallet = await createWallet(token, softPasskey());
+    h.registry.balances.set(wallet.contract_id, 125_000_0000n);
+    h.registry.xlm.set(wallet.contract_id, 3_500_0000n);
+    const res = await call<{ wallets: unknown[] }>("GET", "/v1/me/balances", token);
+    expect(res.status).toBe(200);
+    expect(res.body.wallets).toEqual([
+      {
+        address: wallet.contract_id,
+        kind: "passkey_wallet",
+        usdc: "125.0000000",
+        xlm: "3.5000000",
+        url: `https://stellar.expert/explorer/testnet/contract/${wallet.contract_id}`,
+      },
+    ]);
+    // Someone else sees only their own (no) wallets.
+    expect((await call("GET", "/v1/me/balances", await h.privyToken("did:privy:other"))).body).toMatchObject({ wallets: [] });
+    expect((await h.app.inject({ method: "GET", url: "/v1/me/balances" })).statusCode).toBe(401);
+  });
+
   it("refuses an assertion that is not this server's fresh challenge from a verified person on our site", async () => {
     const token = await h.privyToken("did:privy:ngozi02");
     const key = softPasskey();

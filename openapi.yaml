@@ -179,6 +179,39 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
 
+  /v1/me/balances:
+    get:
+      tags: [Accounts]
+      operationId: getMyBalances
+      summary: What the signed-in person's wallets hold on Stellar testnet
+      description: >
+        USDC and XLM for the Stellar account they sign in with and their passkey wallet, read live from
+        each asset's Stellar Asset Contract. A null amount means the wallet can't hold that asset yet:
+        the account doesn't exist, or a Stellar account has no USDC trustline.
+      responses:
+        "200":
+          description: One entry per wallet
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [wallets]
+                properties:
+                  wallets:
+                    type: array
+                    items:
+                      type: object
+                      required: [address, kind, usdc, xlm, url]
+                      properties:
+                        address: { type: string, description: A G... account or C... passkey wallet }
+                        kind: { type: string, enum: [stellar_account, passkey_wallet] }
+                        usdc: { type: [string, "null"], description: USDC, 7 decimals }
+                        xlm: { type: [string, "null"], description: XLM, 7 decimals }
+                        url: { type: string, format: uri, description: The wallet on a testnet explorer }
+        "401": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
   /v1/me/sign-in-methods:
     post:
       tags: [Accounts]

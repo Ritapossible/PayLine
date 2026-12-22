@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { ArrowUpRight, Lock, Send, UserPlus, Wallet, WalletCards } from "lucide-react";
 import { ErrorPanel, formatDate, LoadingCard, RefreshNote, SectionTitle, SettlementLine, TxLink, useEmployer } from "@/components/app/common";
+import { BalancesCard } from "@/components/app/balances";
 import { FaucetCard } from "@/components/app/faucet";
 import { ButtonLink, Card, CopyButton, EmptyState, Mono, PageHeader, StatusBadge, Table } from "@/components/ui";
 import { useData, useSession } from "@/lib/session";
@@ -132,7 +133,10 @@ function PayeeOverview({ me, payouts, morePayouts, payees }: { me: Me; payouts: 
         </Card>
       </div>
 
-      <FaucetCard account={account} />
+      <div className="grid gap-4 lg:grid-cols-2">
+        <BalancesCard />
+        <FaucetCard account={account} />
+      </div>
 
       <RecentPayouts payouts={payouts} />
     </div>
@@ -227,7 +231,10 @@ function EmployerOverview({
         </div>
       </div>
 
-      <FaucetCard account={account} />
+      <div className="grid gap-4 lg:grid-cols-2">
+        <BalancesCard />
+        <FaucetCard account={account} />
+      </div>
 
       <div className="grid gap-6 xl:grid-cols-[1.6fr_1fr]">
         <RecentPayouts payouts={payouts} />

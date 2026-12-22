@@ -12,18 +12,17 @@ import { errorMessage, isForbidden } from "@/lib/source";
 import { lastPaidAmounts } from "@/lib/payroll";
 
 /** For an account that isn't the registry's employer: the API runs payroll only for the treasury's organization. */
-function NotEmployer({ reason }: { reason: string }) {
+function NotEmployer() {
   return (
     <div className="space-y-8">
-      <PageHeader eyebrow="Payroll" title="Payroll is run by your employer" description="This account isn't the payroll registry's employer, so it can't preview or sign a run." />
+      <PageHeader back={{ href: "/app", label: "Overview" }} eyebrow="Payroll" title="Payroll is run by your employer" description="This account isn't the payroll registry's employer, so it can't preview or sign a run." />
       <Card className="flex gap-3 p-6">
         <Lock className="mt-0.5 size-5 shrink-0" aria-hidden />
-        <div className="text-sm">
+        <div className="min-w-0 text-sm [overflow-wrap:anywhere]">
           <p className="font-medium">Only the treasury&apos;s organization runs payroll</p>
           <p className="mt-1 text-muted">
             PayLine runs payroll for the organization that signs in with the registry&apos;s treasury account. If you&apos;re paid through PayLine, your invite and your pay settings are in My pay, and only your own wallet can change them.
           </p>
-          <p className="mt-2 text-xs text-muted">The API said: {reason}</p>
           <ButtonLink href="/app/me" variant="secondary" className="mt-4">
             Open My pay
           </ButtonLink>
@@ -71,7 +70,7 @@ export default function Payroll() {
     }
   }
 
-  if (data.error && isForbidden(data.error)) return <NotEmployer reason={errorMessage(data.error)} />;
+  if (data.error && isForbidden(data.error)) return <NotEmployer />;
   if (data.error) return <ErrorPanel error={data.error} retry={data.reload} />;
   if (!data.data) return <LoadingCard rows={8} />;
   const { runs, treasury } = data.data;
@@ -79,6 +78,7 @@ export default function Payroll() {
   return (
     <div className="space-y-8">
       <PageHeader
+        back={{ href: "/app", label: "Overview" }}
         eyebrow="Payroll"
         title="Pay your team"
         description="Enter each person's gross pay in USDC. Their own split decides how much lands in naira and how much stays in USDC."

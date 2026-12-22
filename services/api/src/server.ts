@@ -248,6 +248,31 @@ export function buildServer(o: ServerOptions): FastifyInstance {
 
   app.get("/v1/me", async (request) => meBody(await getMe(o.db, await o.auth.session(request.headers.authorization))));
 
+  // What each wallet of the signed-in person holds on testnet: their Stellar sign-in account and their passkey wallet.
+  app.get("/v1/me/balances", async (request) => {
+    const session = await o.auth.session(request.headers.authorization);
+    await limiter.hit("read_balances", session.userId);
+    const me = await getMe(o.db, session);
+    // A passkey wallet is also the account's Stellar identity, so collect addresses once; C... is a contract wallet.
+    const addresses = new Set(me.identities.filter((i) => i.provider === "stellar").map((i) => i.subject));
+    const passkey = o.passkeyWallets ? await o.passkeyWallets.get(session) : null;
+    if (passkey) addresses.add(passkey.contractId);
+    const wallets = [...addresses].map((address) => ({ address, kind: address.startsWith("C") ? ("passkey_wallet" as const) : ("stellar_account" as const) }));
+    if (!o.payroll || wallets.length === 0) return { wallets: [] };
+    const payroll = o.payroll;
+    const held = await Promise.all(wallets.map((w) => payroll.holdings(w.address)));
+    const amount = (units: bigint | null) => (units === null ? null : formatUnits(units, USDC_DECIMALS, USDC_DECIMALS));
+    return {
+      wallets: wallets.map((w, i) => ({
+        address: w.address,
+        kind: w.kind,
+        usdc: amount(held[i]!.usdc),
+        xlm: amount(held[i]!.xlm),
+        url: `https://stellar.expert/explorer/testnet/${w.kind === "passkey_wallet" ? "contract" : "account"}/${w.address}`,
+      })),
+    };
+  });
+
   // Add the other sign-in method: send its token while signed in with the first.
   app.post<{ Body: { token: string } }>(
     "/v1/me/sign-in-methods",
