@@ -101,6 +101,21 @@ function AccountCard() {
   const sample = session?.mode === "sample";
   const subject = account ?? me.data?.sign_in_methods.find((m) => m.provider === "stellar")?.subject ?? null;
   const viaEmail = session?.mode === "live" && session.via === "privy";
+  const [leaving, setLeaving] = useState<"here" | "everywhere" | null>(null);
+  const [leaveError, setLeaveError] = useState<string | null>(null);
+
+  async function leave(everywhere: boolean) {
+    setLeaving(everywhere ? "everywhere" : "here");
+    setLeaveError(null);
+    try {
+      await signOut({ everywhere });
+      router.replace(sample ? "/" : "/sign-in");
+    } catch (error) {
+      // Only "everywhere" can fail: the person must know their other devices are still signed in.
+      setLeaveError(`Not signed out on other devices: ${errorMessage(error)}`);
+      setLeaving(null);
+    }
+  }
   return (
     <div className="rounded-3xl border border-line bg-card p-3.5">
       <div className="flex items-center gap-3">
@@ -128,14 +143,24 @@ function AccountCard() {
       {me.data && <LinkSignIn me={me.data} onLinked={me.reload} />}
       <button
         type="button"
-        onClick={() => {
-          signOut();
-          router.replace(sample ? "/" : "/sign-in");
-        }}
-        className="mt-3 flex w-full items-center justify-center gap-2 rounded-full border border-line py-2 text-xs font-medium text-muted transition-colors hover:border-ink/30 hover:text-ink"
+        disabled={leaving !== null}
+        onClick={() => void leave(false)}
+        className="mt-3 flex w-full items-center justify-center gap-2 rounded-full border border-line py-2 text-xs font-medium text-muted transition-colors hover:border-ink/30 hover:text-ink disabled:opacity-60"
       >
-        <LogOut className="size-3.5" aria-hidden /> {sample ? "Leave sample mode" : "Sign out"}
+        <LogOut className="size-3.5" aria-hidden /> {sample ? "Leave sample mode" : leaving === "here" ? "Signing out…" : "Sign out"}
       </button>
+      {!sample && (
+        <button
+          type="button"
+          disabled={leaving !== null}
+          onClick={() => void leave(true)}
+          title="Ends your sessions on every phone and computer, this one included"
+          className="mt-1.5 w-full py-1 text-[11px] text-muted underline-offset-2 hover:text-ink hover:underline disabled:opacity-60"
+        >
+          {leaving === "everywhere" ? "Signing out everywhere…" : "Sign out on every device"}
+        </button>
+      )}
+      {leaveError && <p className="mt-1.5 text-center text-[11px] text-red-600">{leaveError}</p>}
     </div>
   );
 }

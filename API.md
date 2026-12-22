@@ -160,6 +160,8 @@ Keys are self-serve in the dashboard (Settings, Developers). `pl_test_` keys onl
 | `POST /v1/auth/stellar` | `{ transaction }` (signed challenge) to `{ token }`, valid 1 hour, single use per challenge |
 | `GET /v1/me` | The signed-in user, their sign-in methods and organization |
 | `POST /v1/me/sign-in-methods` | `{ token }` of the other method (Privy or Stellar) to link it |
+| `POST /v1/me/sign-out` | Ends this session on the server: the token is refused at once (for email or Google, the whole Privy session). `204`; API keys get `403` |
+| `POST /v1/me/sign-out-everywhere` | Ends every session of the signed-in person, on every device, this one included. `204` |
 | `PATCH /v1/organization` | `{ name }` |
 | `GET /v1/api-keys`, `POST /v1/api-keys`, `DELETE /v1/api-keys/{id}` | List, create (`{ name, daily_limit_ngn?, daily_limit_usdc? }`, secret returned once), revoke |
 | `PATCH /v1/api-keys/{id}` | `{ daily_limit_ngn?, daily_limit_usdc? }` sets or (with `null`) clears a key's daily limits |

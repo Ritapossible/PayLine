@@ -54,7 +54,12 @@ interface SessionValue {
    * a passkey wallet signs its authorization entries. Sample mode pauses.
    */
   approve(tx: PreparedTransaction): Promise<SignedTransaction>;
-  signOut(): void;
+  /**
+   * Signs out here, and ends the session on the server so the token stops working.
+   * With everywhere, ends every session of this person on every device; that one
+   * throws if the server can't be reached, so the person knows it didn't happen.
+   */
+  signOut(options?: { everywhere?: boolean }): Promise<void>;
   /** Drops a session the API no longer accepts; the dashboard then sends the person to sign in again. */
   expire(): void;
 }
@@ -228,8 +233,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         const bump = feeBump(inner, session.account, tx.network_passphrase);
         return { envelope: await signWithWallet(walletKind, bump.toXDR(), tx.network_passphrase, session.account) };
       },
-      signOut() {
-        if (session?.mode === "live" && session.via === "privy") void privy.logout().catch(() => undefined);
+      async signOut({ everywhere = false } = {}) {
+        if (session?.mode === "live") {
+          // Unguarded: a 401 here means the session already ended, which is what signing out wants.
+          const live = session.via === "privy" ? new LiveSource(privy.getToken) : new LiveSource(session.token);
+          if (everywhere) await live.signOutEverywhere();
+          else await live.signOut().catch(() => undefined); // best effort: this device forgets the session either way
+          if (session.via === "privy") await privy.logout().catch(() => undefined);
+        }
         save(null);
       },
       expire,

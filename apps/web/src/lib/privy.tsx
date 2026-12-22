@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { validPrivyAppId } from "./privy-config";
+import { validPrivyAppId, waitWithTimeout } from "./privy-config";
 import { Component, createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 
 const RAW_APP_ID = process.env["NEXT_PUBLIC_PRIVY_APP_ID"];
@@ -44,6 +44,8 @@ const PrivyContext = createContext<PrivyAuth>(OFF);
 const PrivyBridge = dynamic(() => import("./privy-bridge"), { ssr: false });
 
 const UNAVAILABLE = "Email and Google sign-in isn't available right now. Use your Stellar wallet.";
+/** How long to wait for Privy to load before telling the person, rather than spinning forever. */
+const LOAD_TIMEOUT_MS = 20_000;
 
 interface Waiter {
   resolve(api: PrivyApi): void;
@@ -69,7 +71,7 @@ function useDeferredApi() {
   const whenReady = useCallback(() => {
     if (api.current) return Promise.resolve(api.current);
     if (failed) return Promise.reject(new Error(UNAVAILABLE));
-    return new Promise<PrivyApi>((resolve, reject) => waiters.current.push({ resolve, reject }));
+    return waitWithTimeout(waiters.current, LOAD_TIMEOUT_MS);
   }, [failed]);
 
   return { onApi, onFail, failed, whenReady };

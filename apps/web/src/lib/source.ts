@@ -68,6 +68,10 @@ export interface DataSource {
   me(): Promise<Me>;
   /** Links another sign-in (a Stellar session token or a Privy token) to this account. */
   linkSignInMethod(token: string): Promise<Me>;
+  /** Ends this session on the server: the token stops working at once. */
+  signOut(): Promise<void>;
+  /** Ends every session of this person, on every device, this one included. */
+  signOutEverywhere(): Promise<void>;
   treasury(): Promise<Treasury>;
   banks(): Promise<Bank[]>;
   resolveAccount(input: BankAccountInput): Promise<ResolvedAccount>;
@@ -165,6 +169,8 @@ export class LiveSource implements DataSource {
 
   me = () => unwrap(this.raw.GET("/v1/me"));
   linkSignInMethod = (token: string) => unwrap(this.raw.POST("/v1/me/sign-in-methods", { body: { token } }));
+  signOut = async () => void (await unwrap(this.raw.POST("/v1/me/sign-out", {})));
+  signOutEverywhere = async () => void (await unwrap(this.raw.POST("/v1/me/sign-out-everywhere", {})));
   treasury = () => unwrap(this.raw.GET("/v1/treasury"));
   banks = () => this.client.banks.list();
   resolveAccount = (input: BankAccountInput) => this.client.bankAccounts.resolve(input);

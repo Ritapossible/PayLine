@@ -16,7 +16,10 @@ function loginError(code: string): Error {
 
 /** Reports Privy's login, token and logout functions once Privy is ready. */
 function Reporter({ onApi }: { onApi: (api: PrivyApi) => void }) {
-  const { ready, getAccessToken, logout } = usePrivy();
+  const { ready, authenticated, getAccessToken, logout } = usePrivy();
+  // Read at call time: Privy may already hold a sign-in (after Google's redirect back, or an earlier try).
+  const signedIn = useRef(authenticated);
+  signedIn.current = authenticated;
   const pending = useRef<Pending | null>(null);
   const { login } = useLogin({
     onComplete: () => {
@@ -34,6 +37,11 @@ function Reporter({ onApi }: { onApi: (api: PrivyApi) => void }) {
     onApi({
       login: () =>
         new Promise<void>((resolve, reject) => {
+          // Privy's login() does nothing when someone is already signed in, so it would never finish: use that sign-in.
+          if (signedIn.current) {
+            resolve();
+            return;
+          }
           pending.current?.reject(new Error("Sign-in was restarted."));
           pending.current = { resolve, reject };
           login();

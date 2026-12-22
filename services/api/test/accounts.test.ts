@@ -158,3 +158,67 @@ describe.skipIf(!url)("without a Privy app id", () => {
     expect(ok.statusCode).toBe(200);
   });
 });
+
+describe.skipIf(!url)("signing out on the server", () => {
+let h: Harness;
+beforeAll(async () => {
+  h = await harness();
+});
+afterAll(() => h.close());
+beforeEach(() => truncate(h.db));
+
+  const me = (token: string) => h.app.inject({ method: "GET", url: "/v1/me", headers: bearer(token) });
+  const post = (path: string, token: string) => h.app.inject({ method: "POST", url: `/v1/me/${path}`, headers: bearer(token) });
+
+  it("ends a wallet session at once, and a new sign-in works", async () => {
+    const wallet = Keypair.random();
+    const token = await h.stellarToken(wallet);
+    expect((await me(token)).statusCode).toBe(200);
+    expect((await post("sign-out", token)).statusCode).toBe(204);
+    const after = await me(token);
+    expect(after.statusCode).toBe(401);
+    expect(after.json()).toMatchObject({ code: "unauthorized", message: expect.stringContaining("signed out") });
+    // Signing out again is harmless; a fresh sign-in is a new session.
+    expect((await post("sign-out", token)).statusCode).toBe(204);
+    expect((await me(await h.stellarToken(wallet))).statusCode).toBe(200);
+  });
+
+  it("ends an email or Google session, including the tokens Privy refreshes it with later", async () => {
+    const user = "did:privy:signout1";
+    const first = await h.privyToken(user, { sid: "phone" });
+    const laptop = await h.privyToken(user, { sid: "laptop" });
+    expect((await me(first)).statusCode).toBe(200);
+    expect((await post("sign-out", first)).statusCode).toBe(204);
+    // The same Privy session minting a newer token is still signed out.
+    expect((await me(await h.privyToken(user, { sid: "phone", issuedAt: Math.floor(Date.now() / 1000) + 5 }))).statusCode).toBe(401);
+    // Another device is untouched.
+    expect((await me(laptop)).statusCode).toBe(200);
+  });
+
+  it("signs out everywhere: every session used so far and every token issued until now", async () => {
+    const user = "did:privy:signout2";
+    const phone = await h.privyToken(user, { sid: "phone" });
+    const laptop = await h.privyToken(user, { sid: "laptop" });
+    const neverUsed = await h.privyToken(user, { sid: "tablet" });
+    const stranger = await h.privyToken("did:privy:someoneelse", { sid: "phone" });
+    for (const t of [phone, laptop, stranger]) expect((await me(t)).statusCode).toBe(200);
+
+    expect((await post("sign-out-everywhere", laptop)).statusCode).toBe(204);
+    for (const t of [phone, laptop, neverUsed]) expect((await me(t)).statusCode).toBe(401);
+    // Sessions PayLine had seen stay ended even when Privy refreshes them.
+    const later = Math.floor(Date.now() / 1000) + 5;
+    expect((await me(await h.privyToken(user, { sid: "phone", issuedAt: later }))).statusCode).toBe(401);
+    // A new sign-in afterwards works, and nobody else was signed out.
+    expect((await me(await h.privyToken(user, { sid: "new-login", issuedAt: later }))).statusCode).toBe(200);
+    expect((await me(stranger)).statusCode).toBe(200);
+  });
+
+  it("is for people: an API key is revoked from the dashboard instead", async () => {
+    const token = await h.privyToken("did:privy:signout3", { sid: "a" });
+    const created = await h.app.inject({ method: "POST", url: "/v1/api-keys", headers: bearer(token), payload: { name: "server" } });
+    expect(created.statusCode).toBe(201);
+    const key = created.json<{ secret: string }>().secret;
+    expect((await post("sign-out", key)).statusCode).toBe(403);
+    expect((await post("sign-out-everywhere", key)).statusCode).toBe(403);
+  });
+});

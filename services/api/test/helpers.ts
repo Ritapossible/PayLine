@@ -182,7 +182,7 @@ export interface Harness {
   /** Moves the payroll service's and the fake chain's clock forward. */
   readonly clock: { offsetMs: number };
   /** Mints a Privy-style access token signed by the test key. */
-  privyToken(user: string, overrides?: { audience?: string; issuer?: string; expiresIn?: string; key?: CryptoKey }): Promise<string>;
+  privyToken(user: string, overrides?: { audience?: string; issuer?: string; expiresIn?: string; key?: CryptoKey; sid?: string; issuedAt?: number }): Promise<string>;
   stellarToken(who: Keypair): Promise<string>;
   close(): Promise<void>;
 }
@@ -357,12 +357,12 @@ export async function harness(
     receiver,
     clock,
     privyToken: (user, o = {}) =>
-      new SignJWT({ sid: "session-1" })
+      new SignJWT({ sid: o.sid ?? "session-1" })
         .setProtectedHeader({ alg: "ES256", kid: "test", typ: "JWT" })
         .setIssuer(o.issuer ?? "privy.io")
         .setAudience(o.audience ?? PRIVY_APP)
         .setSubject(user)
-        .setIssuedAt()
+        .setIssuedAt(o.issuedAt)
         .setExpirationTime(o.expiresIn ?? "1h")
         .sign(o.key ?? privateKey),
     async stellarToken(who) {

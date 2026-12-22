@@ -47,13 +47,14 @@ These are accepted for the hackathon and written down so nobody reports them as 
 
 From the 21 Dec audit, checked against the code on 22 Dec:
 
-- **Sign-in sessions can't be revoked.** A signed-in session is a SEP-10 or Privy token checked by signature until it expires; signing out forgets it in the browser only. API keys can be revoked at once.
 - **x402 passes on the facilitator's error text.** A failed settlement answers 402 with `settlement failed: <reason>`, the facilitator's own wording.
 - **The bank-proof attestor list can't rotate.** `payline_bank_proof` fixes Reclaim's attestor address at deployment; a new attestor key means a new deployment.
 - **A lost passkey can't be recovered** unless the platform synced it (see above).
 - **`payroll_bench` moves any authorizing treasury's USDC.** It is a testnet benchmark, never deployed beside the registry for real money ([`contracts/payroll_bench/README.md`](contracts/payroll_bench/README.md)).
 
 Fixed since the audit: webhooks refuse private, local, NAT64 and 6to4 addresses (`services/api/src/webhooks.ts`); the passkey check compares the assertion's `rpIdHash` with the site (`services/api/src/webauthn.ts`); the anchor refuses `SANDBOX_ASSUME_PAID_AFTER_SECONDS` on a public URL unless `ANCHOR_ALLOW_SANDBOX_ASSUME_PAID=true`; and it refuses to start when the anchor, settler and SEP-10 keys are not three different keys.
+
+**Sign-out ends the session on the server** (fixed 22 Dec). Signing out refuses that token at once on every copy of the API, and for email or Google sign-in it ends the Privy session, so tokens Privy refreshes it with are refused too. "Sign out on every device" refuses every token issued until then and every session PayLine has seen the person use. API keys are revoked from the dashboard.
 
 ## Trust model: what each key can and cannot do
 

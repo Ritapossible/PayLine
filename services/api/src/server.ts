@@ -248,6 +248,16 @@ export function buildServer(o: ServerOptions): FastifyInstance {
 
   app.get("/v1/auth/methods", () => ({ privy: o.auth.privyEnabled, stellar: true, passkey_wallet: Boolean(o.passkeyWallets && o.payroll) }));
 
+  // Sign-out ends the session on the server too: the token stops working at once, on every copy of the API.
+  app.post("/v1/me/sign-out", async (request, reply) => {
+    await o.auth.signOut(request.headers.authorization);
+    return reply.status(204).send();
+  });
+  app.post("/v1/me/sign-out-everywhere", async (request, reply) => {
+    await o.auth.signOutEverywhere(request.headers.authorization);
+    return reply.status(204).send();
+  });
+
   app.get("/v1/me", async (request) => meBody(await getMe(o.db, await o.auth.session(request.headers.authorization))));
 
   // What each wallet of the signed-in person holds on testnet: their Stellar sign-in account and their passkey wallet.

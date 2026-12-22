@@ -5,6 +5,7 @@ import type { Db } from "./db.js";
 import { ApiError } from "./errors.js";
 import { authenticateKey, looksLikeKey, type KeyPrincipal } from "./keys.js";
 import { PRIVY_ISSUER, PrivyTokenError, type PrivyVerifier } from "./privy.js";
+import { Sessions, tokenSession } from "./sessions.js";
 
 /** A dashboard user (Privy or Stellar sign-in) or a server using an API key. */
 export type Principal = ({ readonly kind: "user" } & Session) | ({ readonly kind: "key" } & KeyPrincipal);
@@ -24,9 +25,11 @@ function bearer(authorization: string | undefined): string {
 
 export class Authenticator {
   readonly #o: AuthenticatorOptions;
+  readonly #sessions: Sessions;
 
   constructor(options: AuthenticatorOptions) {
     this.#o = options;
+    this.#sessions = new Sessions(options.db);
   }
 
   get privyEnabled(): boolean {
@@ -66,7 +69,27 @@ export class Authenticator {
   async principal(authorization: string | undefined): Promise<Principal> {
     const token = bearer(authorization);
     if (looksLikeKey(token)) return { kind: "key", ...(await authenticateKey(this.#o.db, token)) };
-    return { kind: "user", ...(await signIn(this.#o.db, await this.identity(token))) };
+    const identity = await this.identity(token);
+    const user = await signIn(this.#o.db, identity);
+    // A valid signature is not enough: the session must not have been signed out.
+    await this.#sessions.check(user.userId, tokenSession(token, identity));
+    return { kind: "user", ...user };
+  }
+
+  /** Ends the session this token belongs to, on the server: the token stops working at once. */
+  async signOut(authorization: string | undefined): Promise<void> {
+    const token = bearer(authorization);
+    if (looksLikeKey(token)) throw new ApiError("forbidden", "an API key is revoked from the dashboard, not signed out");
+    const identity = await this.identity(token);
+    const user = await signIn(this.#o.db, identity);
+    // Signing out twice is fine; check() would refuse a session that has already ended.
+    await this.#sessions.signOut(user.userId, tokenSession(token, identity));
+  }
+
+  /** Ends every session of the signed-in person, this one included. */
+  async signOutEverywhere(authorization: string | undefined): Promise<void> {
+    const session = await this.session(authorization);
+    await this.#sessions.signOutEverywhere(session.userId);
   }
 
   /** Dashboard-only routes (keys, webhooks, account): a signed-in person, never an API key. */

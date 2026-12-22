@@ -482,6 +482,10 @@ export class SampleSource implements DataSource {
     } as Me;
   }
 
+  async signOut(): Promise<void> {}
+
+  async signOutEverywhere(): Promise<void> {}
+
   async linkSignInMethod(): Promise<Me> {
     throw new Error("Sample mode has no account to link. Sign in to link email, Google or a wallet.");
   }

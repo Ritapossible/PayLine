@@ -179,6 +179,34 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
 
+  /v1/me/sign-out:
+    post:
+      tags: [Accounts]
+      operationId: signOut
+      summary: End this sign-in session on the server
+      description: >
+        The token in the Authorization header stops working at once, on every copy of the API. For email
+        or Google sign-in it ends the Privy session, so tokens Privy refreshes it with later are refused too.
+        Signing out twice is harmless. API keys are revoked with DELETE /v1/api-keys/{id} instead (403 here).
+      responses:
+        "204": { description: Signed out }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /v1/me/sign-out-everywhere:
+    post:
+      tags: [Accounts]
+      operationId: signOutEverywhere
+      summary: End every sign-in session of the signed-in person, this one included
+      description: >
+        Refuses every token issued until now and every session PayLine has seen this person use, on any
+        device and with any sign-in method. Signing in again afterwards starts a new session. Other people
+        are not affected.
+      responses:
+        "204": { description: Signed out everywhere }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+
   /v1/me/balances:
     get:
       tags: [Accounts]
