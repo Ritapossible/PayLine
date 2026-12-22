@@ -32,6 +32,10 @@ import {
   type Holdings,
   type SubmitResult,
 } from "./registry.js";
+import { TtlCache } from "./ttl-cache.js";
+
+/** How long a wallet balance read is reused. */
+const HOLDINGS_TTL_MS = 20_000;
 
 /** The contract pays at most this many payees per run_payroll call. */
 export const CHUNK_SIZE = 50;
@@ -388,6 +392,8 @@ export class PayrollService {
   readonly #now: () => Date;
   readonly #log: (message: string) => void;
   readonly #relayerBudget: RelayerBudget | undefined;
+  /** Balances read in the last 20 seconds, per address, so a dashboard left open doesn't hit Soroban RPC on every refresh. */
+  readonly #held: TtlCache<Promise<Holdings>>;
   /** Payee and destination reads for listing, shared by every caller for a short while. */
   readonly #chainReads = new Map<string, { at: number; value: Promise<unknown> }>();
   readonly #anchorRuns = new Map<string, { at: number; legs: AnchorPayrollLeg[] }>();
@@ -402,15 +408,23 @@ export class PayrollService {
     this.#now = o.now ?? (() => new Date());
     this.#log = o.log ?? (() => undefined);
     this.#relayerBudget = o.relayerBudget;
+    this.#held = new TtlCache<Promise<Holdings>>({ ttlMs: HOLDINGS_TTL_MS, maxEntries: 2_000, now: () => this.#now().getTime() });
   }
 
-  /** USDC and XLM an address holds on testnet. */
+  /**
+   * USDC and XLM an address holds on testnet, at most 20 seconds old. Callers
+   * reading the same address at once share one RPC read; a failed read is
+   * not kept, so the next call tries again.
+   */
   async holdings(address: string): Promise<Holdings> {
-    try {
-      return await this.#registry.holdings(address);
-    } catch (error) {
+    const cached = this.#held.get(address);
+    if (cached) return cached;
+    const read = this.#registry.holdings(address).catch((error: unknown) => {
+      this.#held.delete(address);
       throw chainError(error);
-    }
+    });
+    this.#held.set(address, read);
+    return read;
   }
 
   get networkPassphrase(): string {

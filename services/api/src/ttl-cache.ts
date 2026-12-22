@@ -32,6 +32,10 @@ export class TtlCache<T> {
     this.#entries.set(key, { value, until: this.#now() + this.#ttlMs });
   }
 
+  delete(key: string): void {
+    this.#entries.delete(key);
+  }
+
   get size(): number {
     return this.#entries.size;
   }

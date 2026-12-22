@@ -425,6 +425,15 @@ export class PayoutService {
     }
   }
 
+  /** How many of an organization's payouts reached the bank, and their naira total in kobo, counted in the database. */
+  async paidTotals(organizationId: string): Promise<{ count: number; amountKobo: bigint }> {
+    const { rows } = await this.#db.query<{ count: string; kobo: string }>(
+      "select count(*)::text as count, coalesce(sum(amount_kobo), 0)::text as kobo from payouts where organization_id = $1 and status = 'paid'",
+      [organizationId],
+    );
+    return { count: Number(rows[0]?.count ?? 0), amountKobo: BigInt(rows[0]?.kobo ?? "0") };
+  }
+
   async listPayouts(organizationId: string, options: { status?: PayoutStatus; before?: string; limit: number }): Promise<{ data: Payout[]; nextCursor: string | null }> {
     const params: unknown[] = [organizationId];
     let where = "organization_id = $1";

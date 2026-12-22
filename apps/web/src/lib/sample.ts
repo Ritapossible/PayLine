@@ -28,6 +28,7 @@ import type {
   WebhookDelivery,
   WebhookEndpoint,
   WebhookEvent,
+  PayoutSummary,
 } from "./types";
 import { SETTLEMENT_LABEL } from "./types";
 
@@ -588,6 +589,11 @@ export class SampleSource implements DataSource {
 
   async payouts(): Promise<PayoutPage> {
     return { data: [...db().payouts], next_cursor: null };
+  }
+
+  async payoutSummary(): Promise<PayoutSummary> {
+    const paid = db().payouts.filter((p) => p.status === "paid");
+    return { paid: { count: paid.length, amount_ngn: fromUnits(paid.reduce((t, p) => t + toUnits(p.amount_ngn, 2), 0n), 2) } };
   }
 
   async receipt(payoutId: string): Promise<Receipt> {

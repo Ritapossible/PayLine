@@ -39,3 +39,8 @@ export type ResolvedAccount = Responses["ResolvedAccount"]["content"]["applicati
 export const SETTLEMENT_LABEL = "Live Stellar Testnet settlement · sandbox bank payout";
 /** Nomba's public sandbox makes up a name for every lookup; it never asks the real bank. */
 export const SANDBOX_NAME_NOTE = "Sandbox names are made up on every lookup, so this won't match the real owner. No real bank was asked and no real naira moves.";
+
+/** GET /v1/payouts/summary: totals over every payout of the organization. */
+export interface PayoutSummary {
+  paid: { count: number; amount_ngn: string };
+}

@@ -528,6 +528,29 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
 
+  /v1/payouts/summary:
+    get:
+      tags: [Payouts]
+      operationId: payoutSummary
+      summary: Totals over every payout
+      description: How many of the organization's payouts reached the bank, and their naira total, counted on the server over every page.
+      responses:
+        "200":
+          description: Totals
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [paid]
+                properties:
+                  paid:
+                    type: object
+                    required: [count, amount_ngn]
+                    properties:
+                      count: { type: integer, minimum: 0 }
+                      amount_ngn: { type: string, description: "Naira, two decimals", example: "152500.00" }
+        "401": { $ref: "#/components/responses/Error" }
+
   /v1/payouts.csv:
     get:
       tags: [Payouts]

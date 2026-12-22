@@ -458,6 +458,21 @@ describe.skipIf(!url)("banks, quotes and payouts", () => {
       expect((await h.app.inject({ method: "GET", url: "/v1/payouts?status=lost", headers: bearer(key) })).statusCode).toBe(400);
     });
 
+    it("totals paid payouts over every page, in the database, for this organization only", async () => {
+      const summary = async (token: string) => (await h.app.inject({ method: "GET", url: "/v1/payouts/summary", headers: bearer(token) })).json<{ paid: { count: number; amount_ngn: string } }>();
+      const before = (await summary(key)).paid;
+      const ids: string[] = [];
+      for (let i = 0; i < 3; i++) ids.push((await payout({ quote_id: (await newQuote()).id, reference: `sum-${i}` })).json<PayoutBody>().id);
+      expect((await summary(key)).paid).toEqual(before);
+      await h.db.query("update payouts set status = 'paid' where id = any($1)", [ids.slice(0, 2)]);
+      const { rows } = await h.db.query<{ kobo: string }>("select sum(amount_kobo)::text as kobo from payouts where id = any($1)", [ids.slice(0, 2)]);
+      const after = (await summary(key)).paid;
+      expect(after.count).toBe(before.count + 2);
+      expect(Math.round(Number(after.amount_ngn) * 100) - Math.round(Number(before.amount_ngn) * 100)).toBe(Number(rows[0]?.kobo));
+      expect((await summary(await h.privyToken("did:privy:stranger01"))).paid).toEqual({ count: 0, amount_ngn: "0.00" });
+      expect((await h.app.inject({ method: "GET", url: "/v1/payouts/summary" })).statusCode).toBe(401);
+    });
+
     it("exports CSV for accountants, safe to open in a spreadsheet", async () => {
       await payout({ quote_id: (await newQuote()).id, reference: "-csv-1" });
       await payout({ quote_id: (await quote(key, { account_number: "0000000001" })).json<QuoteBody>().id, reference: "csv-2" });

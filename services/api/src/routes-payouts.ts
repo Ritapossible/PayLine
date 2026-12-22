@@ -224,6 +224,13 @@ export function registerPayoutRoutes(app: FastifyInstance, o: PayoutRoutesOption
     },
   );
 
+  // Totals over every payout, so a dashboard needn't page through them all to add them up.
+  app.get("/v1/payouts/summary", async (request) => {
+    const who = await principal(request.headers.authorization);
+    const paid = await o.payouts.paidTotals(who.organizationId);
+    return { paid: { count: paid.count, amount_ngn: ngn(paid.amountKobo) } };
+  });
+
   app.get<{ Querystring: { from?: string; to?: string } }>(
     "/v1/payouts.csv",
     {

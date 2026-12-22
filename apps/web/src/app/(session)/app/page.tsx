@@ -8,15 +8,15 @@ import { FaucetCard } from "@/components/app/faucet";
 import { ButtonLink, Card, CopyButton, EmptyState, Mono, PageHeader, StatusBadge, Table } from "@/components/ui";
 import { useData, useSession } from "@/lib/session";
 import { isForbidden } from "@/lib/source";
-import { fromUnits, ngn, shortAddress, toUnits, usdc } from "@/lib/money";
-import type { Me, Payee, Payout, PayrollRun, Treasury } from "@/lib/types";
+import { ngn, shortAddress, usdc } from "@/lib/money";
+import type { Me, Payee, Payout, PayoutSummary, PayrollRun, Treasury } from "@/lib/types";
 
 const PAGE = 100;
 
 export default function Overview() {
   const data = useData(async (s) => {
-    const [me, page, payees] = await Promise.all([s.me(), s.payouts({ limit: PAGE }), s.payees()]);
-    return { me, payouts: page.data, morePayouts: page.next_cursor !== null, payees };
+    const [me, page, payees, summary] = await Promise.all([s.me(), s.payouts({ limit: PAGE }), s.payees(), s.payoutSummary()]);
+    return { me, payouts: page.data, summary, payees };
   });
   const employer = useEmployer();
   // Payroll runs belong to the employer; the API refuses them to everyone else.
@@ -30,19 +30,15 @@ export default function Overview() {
   return <EmployerOverview {...data.data} treasury={treasury} runs={runs.data ?? []} runsError={runs.error} refreshError={data.refreshError} />;
 }
 
-function paidTotals(payouts: Payout[]) {
-  const paid = payouts.filter((p) => p.status === "paid");
-  return { count: paid.length, ngn: fromUnits(paid.reduce((t, p) => t + toUnits(p.amount_ngn, 2), 0n), 2) };
-}
-
-function PaidCard({ payouts, more }: { payouts: Payout[]; more: boolean }) {
-  const paid = paidTotals(payouts);
+/** Counted by the API over every payout, not just the page shown below. */
+function PaidCard({ summary }: { summary: PayoutSummary }) {
+  const { paid } = summary;
   return (
     <Card className="p-4 sm:p-5">
       <p className="text-xs font-medium uppercase tracking-[0.12em] text-muted">Paid to banks</p>
-      <p className="tabular mt-2 text-lg font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-2xl">{ngn(paid.ngn)}</p>
+      <p className="tabular mt-2 text-lg font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-2xl">{ngn(paid.amount_ngn)}</p>
       <p className="mt-1 text-sm text-muted">
-        {paid.count} payouts{more ? ` in your latest ${PAGE}` : ""}
+        {paid.count} {paid.count === 1 ? "payout" : "payouts"}
       </p>
     </Card>
   );
@@ -91,7 +87,7 @@ function RecentPayouts({ payouts }: { payouts: Payout[] }) {
 }
 
 /** For an account that isn't the registry's employer: its own payouts, its pay, and how payroll reaches it. */
-function PayeeOverview({ me, payouts, morePayouts, payees }: { me: Me; payouts: Payout[]; morePayouts: boolean; payees: Payee[] }) {
+function PayeeOverview({ me, payouts, summary, payees }: { me: Me; payouts: Payout[]; summary: PayoutSummary; payees: Payee[] }) {
   const { viewer, account } = useSession();
   const mine = payees.filter((p) => p.owner === viewer);
   const invited = mine.filter((p) => p.status === "invited").length;
@@ -109,7 +105,7 @@ function PayeeOverview({ me, payouts, morePayouts, payees }: { me: Me; payouts: 
       />
 
       <div className="grid gap-4 md:grid-cols-3">
-        <PaidCard payouts={payouts} more={morePayouts} />
+        <PaidCard summary={summary} />
         <Link href="/app/me" className="group">
           <Card className="flex h-full flex-col justify-between p-4 transition-colors sm:p-5 group-hover:border-ink/30">
             <p className="flex items-center gap-2 text-xs font-medium uppercase tracking-[0.12em] text-muted">
@@ -150,7 +146,7 @@ function EmployerOverview({
   me,
   treasury,
   payouts,
-  morePayouts,
+  summary,
   runs,
   runsError,
   payees,
@@ -159,7 +155,7 @@ function EmployerOverview({
   me: Me;
   treasury: Treasury;
   payouts: Payout[];
-  morePayouts: boolean;
+  summary: PayoutSummary;
   runs: PayrollRun[];
   runsError: unknown;
   payees: Payee[];
@@ -213,7 +209,7 @@ function EmployerOverview({
         </div>
 
         <div className="grid grid-cols-2 gap-4">
-          <PaidCard payouts={payouts} more={morePayouts} />
+          <PaidCard summary={summary} />
           <Card className="p-4 sm:p-5">
             <p className="text-xs font-medium uppercase tracking-[0.12em] text-muted">Active payees</p>
             <p className="tabular mt-2 text-lg font-semibold tracking-tight sm:text-2xl">{active}</p>

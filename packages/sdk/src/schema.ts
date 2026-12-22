@@ -308,6 +308,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/payouts/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Totals over every payout
+         * @description How many of the organization's payouts reached the bank, and their naira total, counted on the server over every page.
+         */
+        get: operations["payoutSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/payouts.csv": {
         parameters: {
             query?: never;
@@ -2335,6 +2355,36 @@ export interface operations {
             };
             401: components["responses"]["Error"];
             404: components["responses"]["Error"];
+        };
+    };
+    payoutSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Totals */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        paid: {
+                            count: number;
+                            /**
+                             * @description Naira, two decimals
+                             * @example 152500.00
+                             */
+                            amount_ngn: string;
+                        };
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
         };
     };
     exportPayouts: {

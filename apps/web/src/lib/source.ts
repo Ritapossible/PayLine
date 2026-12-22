@@ -24,6 +24,7 @@ import type {
   WebhookDelivery,
   WebhookEndpoint,
   WebhookEvent,
+  PayoutSummary,
 } from "./types";
 
 export interface BankAccountInput {
@@ -75,6 +76,8 @@ export interface DataSource {
   payout(id: string): Promise<Payout>;
   /** One page of payouts, newest first; pass `next_cursor` back as `cursor` for the next page. */
   payouts(page?: { cursor?: string; limit?: number }): Promise<PayoutPage>;
+  /** Totals over every payout, counted on the server. */
+  payoutSummary(): Promise<PayoutSummary>;
   receipt(payoutId: string): Promise<Receipt>;
   payees(): Promise<Payee[]>;
   invitePayee(input: { owner: string; kind: "human" | "agent"; agent?: string }): Promise<PreparedTransaction>;
@@ -192,6 +195,7 @@ export class LiveSource implements DataSource {
   balances = async (): Promise<WalletBalance[]> => (await unwrap(this.raw.GET("/v1/me/balances"))).wallets;
   setPasskeyWalletLimit = (dailyLimitUsdc: string) => unwrap(this.raw.PUT("/v1/passkey-wallet/limit", { body: { daily_limit_usdc: dailyLimitUsdc } }));
   fundPayout = (id: string) => unwrap(this.raw.POST("/v1/payouts/{id}/fund", { params: { path: { id } } }));
+  payoutSummary = () => unwrap(this.raw.GET("/v1/payouts/summary"));
   payslips = async () => (await unwrap(this.raw.GET("/v1/payslips"))).data;
   payslip = (id: string) => unwrap(this.raw.GET("/v1/payslips/{id}", { params: { path: { id } } }));
   apiKeys = async () => (await unwrap(this.raw.GET("/v1/api-keys"))).data;

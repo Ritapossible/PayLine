@@ -161,6 +161,27 @@ describe.skipIf(!url)("passkey wallets", () => {
     expect((await h.app.inject({ method: "GET", url: "/v1/me/balances" })).statusCode).toBe(401);
   });
 
+  it("reuses a balance for 20 seconds, then reads it again, and never keeps a failed read", async () => {
+    const token = await h.privyToken("did:privy:ngozi04");
+    const wallet = await createWallet(token, softPasskey());
+    const usdc = async () => (await call<{ wallets: { usdc: string }[] }>("GET", "/v1/me/balances", token)).body.wallets[0]?.usdc;
+    h.registry.balances.set(wallet.contract_id, 10_0000000n);
+    expect(await usdc()).toBe("10.0000000");
+    h.registry.balances.set(wallet.contract_id, 20_0000000n);
+    expect(await usdc()).toBe("10.0000000");
+    h.clock.offsetMs += 21_000;
+    expect(await usdc()).toBe("20.0000000");
+
+    h.clock.offsetMs += 21_000;
+    h.registry.failing = true;
+    try {
+      expect((await call("GET", "/v1/me/balances", token)).status).toBe(503);
+    } finally {
+      h.registry.failing = false;
+    }
+    expect(await usdc()).toBe("20.0000000");
+  });
+
   it("refuses an assertion that is not this server's fresh challenge from a verified person on our site", async () => {
     const token = await h.privyToken("did:privy:ngozi02");
     const key = softPasskey();
