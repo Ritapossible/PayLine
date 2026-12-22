@@ -12,7 +12,7 @@ import { Badge, Button, ButtonLink, Card, CopyButton, Eyebrow, Field, Input, Not
 import { ngn, parseNgnInput } from "@/lib/money";
 import { DEMO_LIMITS, demoBanks, demoQuote, demoResolve } from "@/lib/sample";
 import { startSampleSession } from "@/lib/stored-session";
-import { SETTLEMENT_LABEL } from "@/lib/types";
+import { SANDBOX_NAME_NOTE, SETTLEMENT_LABEL } from "@/lib/types";
 import { DemoPayroll } from "./demo-payroll";
 import { LiveDemo } from "./live-demo";
 
@@ -132,7 +132,8 @@ function PeopleDemo() {
           <div className="mt-4 flex items-center gap-2 rounded-2xl bg-ok-soft px-4 py-3 text-sm text-ok">
             <CheckCircle2 className="size-4 shrink-0" aria-hidden />
             <span>
-              The bank says this account belongs to <strong className="font-semibold">{resolved.account_name}</strong>
+              Nomba&apos;s sandbox named <strong className="font-semibold">{resolved.account_name}</strong> for this account.
+              <span className="mt-0.5 block text-xs opacity-80">{SANDBOX_NAME_NOTE}</span>
             </span>
           </div>
         )}

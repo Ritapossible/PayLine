@@ -10,7 +10,7 @@ import { useData, useSession } from "@/lib/session";
 import { ngn, parseNgnInput } from "@/lib/money";
 import { errorMessage } from "@/lib/source";
 import type { Quote, ResolvedAccount } from "@/lib/types";
-import { SETTLEMENT_LABEL } from "@/lib/types";
+import { SANDBOX_NAME_NOTE, SETTLEMENT_LABEL } from "@/lib/types";
 
 const STEPS = ["Recipient", "Amount and quote", "Confirm"];
 
@@ -144,7 +144,8 @@ export default function NewPayout() {
                 <div className="flex items-center gap-3 rounded-2xl bg-ok-soft px-4 py-3 text-sm text-ok">
                   <BadgeCheck className="size-5 shrink-0" aria-hidden />
                   <span>
-                    {account.bank_name} says <b className="font-semibold">{account.account_name}</b> owns {account.account_number}.
+                    Nomba&apos;s sandbox named <b className="font-semibold">{account.account_name}</b> for {account.bank_name} {account.account_number}.
+                    <span className="mt-0.5 block text-xs opacity-80">{SANDBOX_NAME_NOTE}</span>
                   </span>
                 </div>
               ) : (

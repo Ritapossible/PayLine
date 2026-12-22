@@ -29,3 +29,5 @@ export type PasskeyWallet = Schemas["PasskeyWallet"];
 export type ResolvedAccount = Responses["ResolvedAccount"]["content"]["application/json"];
 
 export const SETTLEMENT_LABEL = "Live Stellar Testnet settlement · sandbox bank payout";
+/** Nomba's public sandbox makes up a name for every lookup; it never asks the real bank. */
+export const SANDBOX_NAME_NOTE = "Sandbox names are made up on every lookup, so this won't match the real owner. No real bank was asked and no real naira moves.";
