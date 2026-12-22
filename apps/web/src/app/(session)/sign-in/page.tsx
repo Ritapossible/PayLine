@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
-import { ArrowLeft, Mail, ShieldCheck, Sparkles, Wallet } from "lucide-react";
+import { ArrowLeft, Globe, Mail, ShieldCheck, Sparkles, Wallet } from "lucide-react";
 import { LogoMark } from "@/components/logo";
 import { Button, Card, Eyebrow, Notice } from "@/components/ui";
 import { PRIVY_APP_ID, usePrivyAuth } from "@/lib/privy";
@@ -24,7 +24,7 @@ function SignInPage() {
   const router = useRouter();
   const expired = useSearchParams().get("expired") === "1";
   const { ready, session, ended, startSample, signInWithStellar, signInWithPrivy } = useSession();
-  const [busy, setBusy] = useState<"stellar" | "privy" | null>(null);
+  const [busy, setBusy] = useState<"freighter" | "albedo" | "privy" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [apiPrivy, setApiPrivy] = useState<boolean | null>(null);
   const privy = usePrivyAuth().configured && apiPrivy === true;
@@ -44,13 +44,13 @@ function SignInPage() {
     );
   }, []);
 
-  async function run(kind: "stellar" | "privy") {
+  async function run(kind: "freighter" | "albedo" | "privy") {
     setBusy(kind);
     setError(null);
     leaving.current = true;
     try {
-      if (kind === "stellar") {
-        await signInWithStellar();
+      if (kind !== "privy") {
+        await signInWithStellar(kind);
         router.replace("/app");
       } else {
         const { account } = await signInWithPrivy();
@@ -87,23 +87,38 @@ function SignInPage() {
             <>
             <p className="mt-2 text-muted">
               {privy
-                ? "Use a Stellar testnet wallet, or your email or Google account. Either one opens the same account once you link them."
+                ? "Use your email or Google account, or a Stellar testnet wallet. Either one opens the same account once you link them."
                 : "Use a Stellar testnet wallet. Your wallet signs a one-time challenge; nothing is sent and no fee is charged."}
             </p>
 
             <div className="mt-8 space-y-3">
-              <Button className="w-full" size="lg" onClick={() => run("stellar")} busy={busy === "stellar"} disabled={busy === "privy"}>
-                <Wallet className="size-4" aria-hidden /> Sign in with a Stellar wallet
-              </Button>
               {privy && (
-                <Button className="w-full" size="lg" variant="secondary" onClick={() => run("privy")} busy={busy === "privy"} disabled={busy === "stellar"}>
+                <Button className="w-full" size="lg" onClick={() => run("privy")} busy={busy === "privy"} disabled={busy !== null && busy !== "privy"}>
                   <Mail className="size-4" aria-hidden /> Continue with email or Google
                 </Button>
               )}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Button
+                  className="w-full"
+                  size="lg"
+                  variant={privy ? "secondary" : "primary"}
+                  onClick={() => run("freighter")}
+                  busy={busy === "freighter"}
+                  disabled={busy !== null && busy !== "freighter"}
+                >
+                  <Wallet className="size-4" aria-hidden /> Freighter
+                </Button>
+                <Button className="w-full" size="lg" variant="secondary" onClick={() => run("albedo")} busy={busy === "albedo"} disabled={busy !== null && busy !== "albedo"}>
+                  <Globe className="size-4" aria-hidden /> Albedo
+                </Button>
+              </div>
+              <p className="text-xs text-muted">
+                Freighter is a browser extension for desktop. Albedo opens in a new window, so it works in any browser, including on a phone.
+              </p>
             </div>
             {privy && (
               <p className="mt-3 text-xs text-muted">
-                With email or Google, approving money needs a Stellar wallet too. Right after you sign in, you can make a passkey wallet (no extension) or link Freighter.
+                With email or Google, approving money needs a wallet too. Right after you sign in, you can make a passkey wallet (no extension, works on phones) or link Freighter or Albedo.
               </p>
             )}
 

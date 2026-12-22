@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { ArrowLeft, Printer } from "lucide-react";
 import { AddressLine, ErrorPanel, formatDate, LoadingCard, PayeeName, RateLines, TxLink } from "@/components/app/common";
+import { BankReference } from "@/components/app/bank-reference";
 import { Button, Card, Mono, Notice, PageHeader, Row, StatusBadge } from "@/components/ui";
 import { useData } from "@/lib/session";
 import { usdc } from "@/lib/money";
@@ -116,7 +117,7 @@ export default function PayslipPage() {
                   <Row label="Bank account">
                     {p.bank.account_name} · {p.bank.bank_name} {p.bank.account_number}
                   </Row>
-                  <Row label="Bank reference">{p.bank_reference ? <Mono>{p.bank_reference}</Mono> : "Not yet"}</Row>
+                  <Row label="Bank reference"><BankReference value={p.bank_reference} /></Row>
                 </>
               )}
               {p.refund_tx && (

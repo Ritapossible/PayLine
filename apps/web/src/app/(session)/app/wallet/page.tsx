@@ -9,6 +9,7 @@ import { AddressLine, ErrorPanel, LoadingCard, SectionTitle, SignerFeedback, use
 import { WalletSetup } from "@/components/app/wallet-setup";
 import { Button, Card, Field, Input, Notice, PageHeader, Row } from "@/components/ui";
 import { useData, useSession } from "@/lib/session";
+import { WALLET_NAMES } from "@/lib/wallet";
 import { usdc } from "@/lib/money";
 import { errorMessage } from "@/lib/source";
 
@@ -97,7 +98,7 @@ function PasskeyWalletCard() {
 }
 
 function WalletPage() {
-  const { session, account } = useSession();
+  const { session, account, wallet } = useSession();
   const router = useRouter();
   const welcome = useSearchParams().get("welcome") === "1";
 
@@ -106,7 +107,7 @@ function WalletPage() {
     return (
       <div className="space-y-8">
         <PageHeader back={{ href: "/app", label: "Overview" }} eyebrow="Account" title="Wallet" />
-        <Notice tone="info">Sample mode has no wallet of its own. Sign in with email or Google to make a passkey wallet, or with Freighter.</Notice>
+        <Notice tone="info">Sample mode has no wallet of its own. Sign in with email or Google to make a passkey wallet, or with Freighter or Albedo.</Notice>
       </div>
     );
   }
@@ -151,7 +152,7 @@ function WalletPage() {
             <Wallet className="size-5" aria-hidden />
           </span>
           <div>
-            <p className="font-medium">Freighter wallet</p>
+            <p className="font-medium">{WALLET_NAMES[wallet ?? "freighter"]} wallet</p>
             <p className="text-sm text-muted">
               <AddressLine address={account} />
             </p>

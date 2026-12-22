@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Fingerprint, ShieldCheck, Wallet } from "lucide-react";
+import { Fingerprint, Globe, ShieldCheck, Wallet } from "lucide-react";
 import { Button, Card, Field, Input, Notice } from "../ui";
 import { InlineError } from "./common";
 import { useSession } from "@/lib/session";
 import { passkeysSupported } from "@/lib/passkey";
+import type { WalletKind } from "@/lib/wallet";
 import { errorMessage, publicApi } from "@/lib/source";
 
 /** The daily limit a new passkey wallet starts with, in USDC. The owner can change it later. */
@@ -48,16 +49,16 @@ export function WalletSetup({ onDone }: { onDone?: () => void }) {
   const { createPasskeyWallet, linkStellarWallet } = useSession();
   const passkeys = usePasskeyWallets();
   const [limit, setLimit] = useState(DEFAULT_DAILY_LIMIT_USDC);
-  const [busy, setBusy] = useState<"passkey" | "freighter" | null>(null);
+  const [busy, setBusy] = useState<"passkey" | WalletKind | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  async function run(kind: "passkey" | "freighter") {
+  async function run(kind: "passkey" | WalletKind) {
     if (kind === "passkey" && !LIMIT.test(limit.trim())) return setError("Enter the daily limit in USDC, such as 100 or 250.50.");
     if (kind === "passkey" && Number(limit) <= 0) return setError("The daily limit must be more than 0 USDC.");
     setBusy(kind);
     setError(null);
     try {
-      await (kind === "passkey" ? createPasskeyWallet(limit.trim()) : linkStellarWallet());
+      await (kind === "passkey" ? createPasskeyWallet(limit.trim()) : linkStellarWallet(kind));
       onDone?.();
     } catch (e) {
       setError(errorMessage(e));
@@ -86,7 +87,7 @@ export function WalletSetup({ onDone }: { onDone?: () => void }) {
           </ul>
           {passkeys === false ? (
             <div className="mt-5">
-              <Notice tone="info">Passkey wallets aren&apos;t available here yet. Link Freighter instead.</Notice>
+              <Notice tone="info">Passkey wallets aren&apos;t available here yet. Link Freighter or Albedo instead.</Notice>
             </div>
           ) : (
             <div className="mt-5 flex flex-1 flex-col justify-end gap-4">
@@ -109,16 +110,20 @@ export function WalletSetup({ onDone }: { onDone?: () => void }) {
               <Wallet className="size-5" aria-hidden />
             </span>
             <div>
-              <p className="font-medium">Link a Freighter wallet</p>
+              <p className="font-medium">Link a Stellar wallet</p>
               <p className="text-sm text-muted">Already have a Stellar wallet? Use it instead.</p>
             </div>
           </div>
           <p className="mt-5 text-sm text-muted">
-            Freighter signs a one-time challenge to prove the wallet is yours. Nothing is sent and no fee is charged. Switch it to Testnet first.
+            Your wallet signs a one-time challenge to prove it is yours. Nothing is sent and no fee is charged. Freighter is a desktop extension (switch it
+            to Testnet first); Albedo opens in a new window and works in any browser, phones included.
           </p>
-          <div className="mt-5 flex flex-1 flex-col justify-end">
+          <div className="mt-5 grid flex-1 content-end gap-3 sm:grid-cols-2">
             <Button variant="secondary" onClick={() => void run("freighter")} busy={busy === "freighter"} disabled={busy !== null}>
-              <Wallet className="size-4" aria-hidden /> Link with Freighter
+              <Wallet className="size-4" aria-hidden /> Freighter
+            </Button>
+            <Button variant="secondary" onClick={() => void run("albedo")} busy={busy === "albedo"} disabled={busy !== null}>
+              <Globe className="size-4" aria-hidden /> Albedo
             </Button>
           </div>
         </Card>

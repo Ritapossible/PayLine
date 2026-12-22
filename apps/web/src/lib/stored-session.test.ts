@@ -11,7 +11,21 @@ describe("parseStored", () => {
 
   it("reads a wallet session saved before email sign-in existed", () => {
     const raw = JSON.stringify({ mode: "live", token: "t", account: G, expiresAt: NOW + 1 });
-    expect(parseStored(raw, NOW, false)).toEqual({ mode: "live", via: "stellar", token: "t", account: G, expiresAt: NOW + 1 });
+    expect(parseStored(raw, NOW, false)).toEqual({ mode: "live", via: "stellar", token: "t", account: G, expiresAt: NOW + 1, wallet: "freighter" });
+  });
+
+  it("remembers which wallet signs: Albedo, or Freighter for anything else", () => {
+    const albedo = JSON.stringify({ mode: "live", via: "stellar", token: "t", account: G, expiresAt: NOW + 1, wallet: "albedo" });
+    expect(parseStored(albedo, NOW, false)).toMatchObject({ via: "stellar", wallet: "albedo" });
+    const odd = JSON.stringify({ mode: "live", via: "stellar", token: "t", account: G, expiresAt: NOW + 1, wallet: "<script>" });
+    expect(parseStored(odd, NOW, false)).toMatchObject({ wallet: "freighter" });
+    expect(parseStored(JSON.stringify({ mode: "live", via: "privy", account: G, wallet: "albedo" }), NOW, true)).toEqual({
+      mode: "live",
+      via: "privy",
+      account: G,
+      wallet: "albedo",
+    });
+    expect(parseStored(JSON.stringify({ mode: "live", via: "privy", account: G, wallet: "other" }), NOW, true)).toEqual({ mode: "live", via: "privy", account: G });
   });
 
   it("drops an expired wallet session", () => {

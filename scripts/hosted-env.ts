@@ -80,6 +80,12 @@ write(
     RATE_FEED_CONTRACT_ID: need("RATE_FEED_CONTRACT_ID"),
     PROOF_SECRET: optional("PROOF_SECRET"),
     // Bank proofs stay off on the hosted demo: each zkTLS proof is a paid Reclaim verification.
+    // Nomba's public sandbox takes a transfer but can never report it paid. Without real Nomba
+    // credentials, the hosted demo marks an accepted transfer paid after two minutes, recorded as
+    // sandbox-assumed (never as a bank confirmation), so payslips and receipts reach "paid".
+    ...(optional("NOMBA_CLIENT_ID")
+      ? {}
+      : { SANDBOX_ASSUME_PAID_AFTER_SECONDS: optional("SANDBOX_ASSUME_PAID_AFTER_SECONDS") ?? "120", ANCHOR_ALLOW_SANDBOX_ASSUME_PAID: "true" }),
   },
   "The anchor (docker compose service anchor)",
 );

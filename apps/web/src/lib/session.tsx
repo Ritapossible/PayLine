@@ -8,7 +8,7 @@ import { guardRejections } from "./guard";
 import { msUntil, refreshDelay } from "./retry";
 import { checkChallenge } from "./sep10";
 import { SAMPLE_LABELS, SAMPLE_VIEWER, SampleSource } from "./sample";
-import { connectFreighter, signWithFreighter, WalletError } from "./wallet";
+import { connectWallet, signWithWallet, WalletError, type WalletKind } from "./wallet";
 import { createPasskey, getAssertion, fromB64url, signAuthEntries, toB64url } from "./passkey";
 import { usePrivyAuth } from "./privy";
 import { parseStored, SESSION_KEY as KEY, type Stored } from "./stored-session";
@@ -33,11 +33,14 @@ interface SessionValue {
   viewer: string | null;
   labelFor(payeeId: number): string | null;
   startSample(): void;
-  signInWithStellar(): Promise<void>;
+  /** Signs in with a Stellar wallet: Freighter (desktop extension) or Albedo (any browser, phones too). */
+  signInWithStellar(wallet?: WalletKind): Promise<void>;
+  /** The wallet that signs for this session's Stellar account; null for a passkey wallet or no account. */
+  wallet: WalletKind | null;
   /** Email or Google through PayLine's Privy app. Same account as the wallet once linked. */
   signInWithPrivy(): Promise<{ account: string | null }>;
   /** Links a Stellar wallet to an email or Google session, so it can approve money. */
-  linkStellarWallet(): Promise<Me>;
+  linkStellarWallet(wallet?: WalletKind): Promise<Me>;
   /**
    * Makes a passkey wallet for an email or Google session and links it, so a
    * fingerprint or face unlock can approve money with no extension. The
@@ -64,15 +67,15 @@ function stellarSubject(me: Me): string | null {
 }
 
 /**
- * Proves a Freighter wallet and returns the API's session token for it. The
+ * Proves a Stellar wallet and returns the API's session token for it. The
  * challenge is checked against the API's published signing key before the
  * wallet is asked to sign it.
  */
-async function walletToken(): Promise<{ account: string; token: string }> {
-  const account = await connectFreighter();
+async function walletToken(kind: WalletKind): Promise<{ account: string; token: string }> {
+  const account = await connectWallet(kind);
   const [challenge, serverKey] = await Promise.all([publicApi.stellarChallenge(account), publicApi.stellarSigningKey()]);
   checkChallenge(challenge.transaction, { serverKey, account, homeDomain: new URL(API_URL).host, networkPassphrase: challenge.network_passphrase });
-  const signed = await signWithFreighter(challenge.transaction, challenge.network_passphrase, account);
+  const signed = await signWithWallet(kind, challenge.transaction, challenge.network_passphrase, account);
   return { account, token: await publicApi.stellarToken(signed) };
 }
 
@@ -145,12 +148,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       ended,
       source,
       account: session?.mode === "live" ? session.account : null,
+      wallet: session?.mode !== "live" || !session.account || session.account.startsWith("C") ? null : (session.wallet ?? "freighter"),
       viewer: session?.mode === "live" ? session.account : session ? SAMPLE_VIEWER : null,
       labelFor: (payeeId) => (session?.mode === "sample" ? (SAMPLE_LABELS[payeeId] ?? null) : null),
       startSample: () => save({ mode: "sample" }),
-      async signInWithStellar() {
-        const { account, token } = await walletToken();
-        save({ mode: "live", via: "stellar", token, account, expiresAt: Date.now() + TOKEN_LIFETIME_MS });
+      async signInWithStellar(wallet: WalletKind = "freighter") {
+        const { account, token } = await walletToken(wallet);
+        save({ mode: "live", via: "stellar", token, account, expiresAt: Date.now() + TOKEN_LIFETIME_MS, wallet });
       },
       async signInWithPrivy() {
         await privy.login();
@@ -165,11 +169,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           throw error;
         }
       },
-      async linkStellarWallet() {
+      async linkStellarWallet(wallet: WalletKind = "freighter") {
         if (session?.mode !== "live" || !source) throw new Error("Sign in first.");
-        const { token } = await walletToken();
+        const { token } = await walletToken(wallet);
         const me = await source.linkSignInMethod(token);
-        if (session.via === "privy") save({ ...session, account: stellarSubject(me) });
+        if (session.via === "privy") save({ ...session, account: stellarSubject(me), wallet });
         return me;
       },
       async createPasskeyWallet(dailyLimitUsdc) {
@@ -214,14 +218,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           return { auth: await signAuthEntries(tx.xdr, tx.network_passphrase, wallet) };
         }
         if (session.account.startsWith("C")) throw new WalletError(PASSKEY_CANT_SIGN);
-        const signed = await signWithFreighter(tx.xdr, tx.network_passphrase, session.account);
+        const walletKind: WalletKind = session.wallet ?? "freighter";
+        const signed = await signWithWallet(walletKind, tx.xdr, tx.network_passphrase, session.account);
         if (!tx.fee_bump) return { envelope: signed };
         // Testnet's rent is above a plain transaction's fee cap: the same account pays for it in a
         // fee bump, which Freighter shows and signs as a second step. Nobody else pays.
         const inner = TransactionBuilder.fromXDR(signed, tx.network_passphrase);
         if (inner instanceof FeeBumpTransaction) throw new WalletError("Freighter returned a different transaction.");
         const bump = feeBump(inner, session.account, tx.network_passphrase);
-        return { envelope: await signWithFreighter(bump.toXDR(), tx.network_passphrase, session.account) };
+        return { envelope: await signWithWallet(walletKind, bump.toXDR(), tx.network_passphrase, session.account) };
       },
       signOut() {
         if (session?.mode === "live" && session.via === "privy") void privy.logout().catch(() => undefined);

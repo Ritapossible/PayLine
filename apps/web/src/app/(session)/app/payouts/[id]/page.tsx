@@ -5,8 +5,10 @@ import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ArrowLeft, Check, ExternalLink, RefreshCw, Wallet } from "lucide-react";
 import { Countdown, ErrorPanel, formatDate, InlineError, LoadingCard, RateLines, RefreshNote, SettlementLine, SignerFeedback, TxLink, useSignAndSubmit } from "@/components/app/common";
+import { BankReference } from "@/components/app/bank-reference";
 import { Button, Card, CopyButton, cx, Mono, Notice, PageHeader, Row, StatusBadge } from "@/components/ui";
-import { payWithFreighter } from "@/lib/pay";
+import { payFromWallet } from "@/lib/pay";
+import { WALLET_NAMES } from "@/lib/wallet";
 import { useData, useSession } from "@/lib/session";
 import { errorMessage } from "@/lib/source";
 import { usdc } from "@/lib/money";
@@ -45,12 +47,12 @@ function Timeline({ payout }: { payout: Payout }) {
 }
 
 /**
- * Pays the payout from the signed-in wallet: a Freighter account sends one USDC
+ * Pays the payout from the signed-in wallet: a Freighter or Albedo account sends one USDC
  * payment to the deposit address; a passkey wallet approves a USDC transfer that
  * the relayer sends. Either way the anchor sees the deposit by its address.
  */
 function PayFromWallet({ payout, onSent }: { payout: Payout; onSent: () => void }) {
-  const { session, source, account } = useSession();
+  const { session, source, account, wallet } = useSession();
   const signer = useSignAndSubmit();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -78,7 +80,7 @@ function PayFromWallet({ payout, onSent }: { payout: Payout; onSent: () => void 
           onSent();
         }
       } else {
-        setSentHash(await payWithFreighter({ from: account, depositAddress: payout.funding.deposit_address, amount: payout.funding.amount }));
+        setSentHash(await payFromWallet({ from: account, depositAddress: payout.funding.deposit_address, amount: payout.funding.amount, wallet: wallet ?? "freighter" }));
         onSent();
       }
     } catch (e) {
@@ -92,7 +94,7 @@ function PayFromWallet({ payout, onSent }: { payout: Payout; onSent: () => void 
     <div className="space-y-3">
       <Button onClick={() => void pay()} disabled={busy || signer.busy !== null}>
         <Wallet className="size-4" aria-hidden />
-        {busy ? "Waiting for your approval…" : passkey ? `Pay ${usdc(payout.funding.amount, true)} USDC with your passkey` : `Pay ${usdc(payout.funding.amount, true)} USDC in Freighter`}
+        {busy ? "Waiting for your approval…" : passkey ? `Pay ${usdc(payout.funding.amount, true)} USDC with your passkey` : `Pay ${usdc(payout.funding.amount, true)} USDC in ${WALLET_NAMES[wallet ?? "freighter"]}`}
       </Button>
       <SignerFeedback signer={signer} />
       <InlineError message={error} />
@@ -227,7 +229,7 @@ export default function PayoutDetail() {
                 <Row label="Name">{receipt.bank.account_name}</Row>
                 <Row label="Bank">{receipt.bank.name}</Row>
                 <Row label="Account">{receipt.bank.account_number}</Row>
-                <Row label="Bank reference">{receipt.bank_reference ? <Mono>{receipt.bank_reference}</Mono> : "Not yet"}</Row>
+                <Row label="Bank reference"><BankReference value={receipt.bank_reference} /></Row>
               </dl>
             </Card>
           )}

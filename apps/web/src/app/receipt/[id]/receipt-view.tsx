@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { AlertTriangle, ArrowUpRight, Bot, CheckCircle2, Printer, ShieldCheck } from "lucide-react";
 import { LogoMark } from "@/components/logo";
+import { BankReference } from "@/components/app/bank-reference";
 import { RateLines } from "@/components/app/rate-lines";
 import { Badge, Button, ButtonLink, Card, Mono, Row, StatusBadge } from "@/components/ui";
 import { SampleSource } from "@/lib/sample";
@@ -128,7 +129,7 @@ export function ReceiptView({ id }: { id: string }) {
                       <Explorer hash={receipt.refund_tx} sample={sample} />
                     </Row>
                   )}
-                  <Row label="Bank reference">{receipt.bank_reference ? <Mono>{receipt.bank_reference}</Mono> : "Not yet"}</Row>
+                  <Row label="Bank reference"><BankReference value={receipt.bank_reference} /></Row>
                   {receipt.on_chain.call && (
                     <Row label="Contract call">
                       <Mono>{receipt.on_chain.call}</Mono>

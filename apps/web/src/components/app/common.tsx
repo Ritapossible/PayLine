@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 import { AlertTriangle, Bot, ExternalLink, RefreshCw } from "lucide-react";
 import { Button, Card, CopyButton, cx, Mono, Notice, Skeleton } from "../ui";
 import { useData, useSession } from "@/lib/session";
+import { WALLET_NAMES } from "@/lib/wallet";
 import { shortAddress } from "@/lib/money";
 import { API_URL, DEV_BUILD, errorMessage, isForbidden } from "@/lib/source";
 export { RateLines } from "./rate-lines";
@@ -170,7 +171,7 @@ export function SignerFeedback({ signer, error }: { signer: { waiting: boolean; 
 }
 
 const PASSKEY_TREASURY =
-  "Your passkey wallet can't sign this. It signs only its own steps, such as your pay settings, and this transaction must be signed by its source account. Sign in with that account's own wallet (Freighter) to approve it.";
+  "Your passkey wallet can't sign this. It signs only its own steps, such as your pay settings, and this transaction must be signed by its source account. Sign in with that account's own wallet (Freighter or Albedo) to approve it.";
 
 /**
  * What the sign button says for the session's wallet, and why it can't sign
@@ -178,12 +179,12 @@ const PASSKEY_TREASURY =
  * whole transaction, so treasury and admin steps need their own wallet.
  */
 export function useSignerFor(tx?: Pick<PreparedTransaction, "sign_with"> | null): { label: string; blocked: string | null } {
-  const { session, account } = useSession();
+  const { session, account, wallet } = useSession();
   if (session?.mode !== "live") return { label: "Sign (sample)", blocked: null };
   if (!account) return { label: "Sign", blocked: "Link a Stellar wallet first. Approving money always needs your wallet's signature." };
   const passkey = account.startsWith("C");
   if (passkey && tx && tx.sign_with !== "auth_entries") return { label: "Approve with passkey", blocked: PASSKEY_TREASURY };
-  return { label: passkey ? "Approve with passkey" : "Sign in Freighter", blocked: null };
+  return { label: passkey ? "Approve with passkey" : `Sign in ${WALLET_NAMES[wallet ?? "freighter"]}`, blocked: null };
 }
 
 /**
@@ -192,10 +193,10 @@ export function useSignerFor(tx?: Pick<PreparedTransaction, "sign_with"> | null)
  * `own` steps (a payee's own destination) can also be approved by a passkey.
  */
 export function useSignVerb(kind: "transaction" | "own"): string {
-  const { session, account } = useSession();
+  const { session, account, wallet } = useSession();
   if (session?.mode !== "live") return "sample";
   if (account?.startsWith("C")) return kind === "own" ? "approve with passkey" : "sign with your Stellar wallet";
-  return "sign in Freighter";
+  return `sign in ${WALLET_NAMES[wallet ?? "freighter"]}`;
 }
 
 export function SignerNote({ source }: { source: string }) {

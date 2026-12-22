@@ -1,3 +1,5 @@
+import type { WalletKind } from "./wallet";
+
 /**
  * The dashboard session kept in sessionStorage. Stellar sessions carry the
  * API's own token, which expires; email and Google sessions keep no token at
@@ -5,8 +7,8 @@
  */
 export type Stored =
   | { mode: "sample" }
-  | { mode: "live"; via: "stellar"; token: string; account: string; expiresAt: number }
-  | { mode: "live"; via: "privy"; account: string | null };
+  | { mode: "live"; via: "stellar"; token: string; account: string; expiresAt: number; wallet: WalletKind }
+  | { mode: "live"; via: "privy"; account: string | null; wallet?: WalletKind };
 
 /** Where the dashboard session lives in sessionStorage. */
 export const SESSION_KEY = "payline.session";
@@ -44,7 +46,12 @@ export function parseStored(raw: string | null, now: number, privyConfigured: bo
   const account = value["account"];
   if (value["via"] === "privy") {
     if (!privyConfigured) return null;
-    return { mode: "live", via: "privy", account: typeof account === "string" ? account : null };
+    return {
+      mode: "live",
+      via: "privy",
+      account: typeof account === "string" ? account : null,
+      ...(value["wallet"] === "albedo" || value["wallet"] === "freighter" ? { wallet: value["wallet"] } : {}),
+    };
   }
   // Sessions saved before email sign-in existed have no "via": they are wallet sessions.
   if (value["via"] !== undefined && value["via"] !== "stellar") return null;
@@ -52,5 +59,7 @@ export function parseStored(raw: string | null, now: number, privyConfigured: bo
   const expiresAt = value["expiresAt"];
   if (typeof token !== "string" || typeof account !== "string" || typeof expiresAt !== "number") return null;
   if (expiresAt < now) return null;
-  return { mode: "live", via: "stellar", token, account, expiresAt };
+  // Sessions saved before Albedo existed signed with Freighter.
+  const wallet: WalletKind = value["wallet"] === "albedo" ? "albedo" : "freighter";
+  return { mode: "live", via: "stellar", token, account, expiresAt, wallet };
 }

@@ -31,11 +31,11 @@ The back end runs on a VPS (Docker Compose behind Caddy, [`DEPLOY.md`](DEPLOY.md
 
 ## Try it in two minutes
 
-1. Open [payline.r3ta.xyz](https://payline.r3ta.xyz) and sign in with **email or Google**, or with a **Stellar wallet** (Freighter on a computer).
+1. Open [payline.r3ta.xyz](https://payline.r3ta.xyz) and sign in with **email or Google**, or with a **Stellar wallet**: Freighter on a computer, or Albedo in any browser, phones included.
 2. Right after an email or Google sign-in, make a **passkey wallet**: a Stellar smart wallet you approve with your fingerprint, face or screen lock. No extension, and PayLine pays its network fees.
 3. Claim free testnet coins. The dashboard overview has a **Free testnet funds** card with both links:
-   - **Test XLM** (for a Freighter account's network fees): [Stellar Lab friendbot](https://lab.stellar.org/account/fund?$=network$id=testnet).
-   - **Test USDC** (the asset PayLine settles in): [Circle's faucet](https://faucet.circle.com), pick Stellar Testnet. A Freighter account first adds USDC issued by `GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5`; a passkey wallet needs no setup.
+   - **Test XLM** (for a Freighter or Albedo account's network fees): [Stellar Lab friendbot](https://lab.stellar.org/account/fund?$=network$id=testnet).
+   - **Test USDC** (the asset PayLine settles in): [Circle's faucet](https://faucet.circle.com), pick Stellar Testnet. A Freighter or Albedo account first adds USDC issued by `GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5`; a passkey wallet needs no setup.
 4. Send a payout to a Nigerian bank account, invite payees and run payroll, or press **Run the demo payroll** on [/demo](https://payline.r3ta.xyz/demo#payroll) to watch a real run without funding anything.
 
 Testnet coins have no value, and the bank leg is Nomba's sandbox: real API calls, no real naira.
@@ -171,7 +171,7 @@ Every contract flow above ran again on the evening of 21 December against the re
 | Public pages | Built: home, Personal, Business, Agents and Developers pages, and `/demo`, where people and agents can try PayLine with no sign-up |
 | Passkey wallets | Built: people who sign in with email or Google can make a passkey smart wallet right after sign-up and approve with a fingerprint, no extension. Built on OpenZeppelin `stellar-accounts` (MIT), with a treasury-level daily spending limit checked on chain. The treasury account and its limit ran live on testnet (`pnpm smoke:treasury-account`, 21 Dec); on 22 Dec a passkey wallet was made from a phone browser on the live site ([`b15d4337c5df...`](https://stellar.expert/explorer/testnet/tx/b15d4337c5dfaca9dd24af06f0f6f1e016c977b9048e7e6709172a06e4045506)). An employer treasury on a passkey wallet and API-key signers are not wired up ([`docs/TREASURY_ACCOUNT.md`](docs/TREASURY_ACCOUNT.md)) |
 | Live step on `/demo` | Live with the hosted API: a demo wallet pays a sandbox bank account over x402 for the visitor and the screen follows it on-chain |
-| Data on the hosted site | Live testnet data after sign-in: a Stellar wallet (Freighter), or email or Google through PayLine's Privy app. Approving money needs a Stellar wallet: Freighter, or a passkey wallet made on the site. "Explore with sample data" needs no sign-in |
+| Data on the hosted site | Live testnet data after sign-in: a Stellar wallet (Freighter or Albedo), or email or Google through PayLine's Privy app. Approving money needs a Stellar wallet: Freighter, Albedo, or a passkey wallet made on the site. On the hosted demo, Nomba's public sandbox cannot report a transfer paid, so the anchor marks an accepted transfer paid after two minutes and the receipt says "Sandbox: marked paid by PayLine, not confirmed by a bank" "Explore with sample data" needs no sign-in |
 
 **What's left:** redeploy the hosted contracts with the 7-day storage renewal once they can be uploaded (known limit 7), then run the demo payroll live again.
 
