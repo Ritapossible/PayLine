@@ -1,9 +1,9 @@
 // Makes the key for PayLine's own x402 facilitator on the server that will use it,
-// so the secret is never copied anywhere: it is written straight into the API's
+// (as root, because the secrets files are readable by root only), so the secret is never copied anywhere: it is written straight into the API's
 // env file, the account is funded with free testnet XLM by friendbot, and only
 // the public key is printed. Safe to run again: an existing key is kept.
 //
-//   docker compose run --rm -v ./secrets:/secrets api \
+//   docker compose run --rm --user root -v ./secrets:/secrets api \
 //     node --import tsx services/api/src/new-facilitator-key.ts /secrets/api.env
 import { appendFileSync, readFileSync } from "node:fs";
 import { Keypair } from "@stellar/stellar-sdk";

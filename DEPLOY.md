@@ -206,7 +206,7 @@ Make its key on the server, so the secret is never copied: it is written into
 
 ```sh
 cd /opt/payline/vps
-docker compose run --rm -v ./secrets:/secrets api node --import tsx services/api/src/new-facilitator-key.ts /secrets/api.env
+docker compose run --rm --user root -v ./secrets:/secrets api node --import tsx services/api/src/new-facilitator-key.ts /secrets/api.env
 docker compose up -d api
 ```
 
