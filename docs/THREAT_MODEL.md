@@ -25,7 +25,7 @@ Scope: the code on `main` as of 17 December 2026, run on Stellar testnet with th
 | Outside AI agent (x402 or MCP) | Paying a bank account with its own USDC, inside the caps | Anything else; it holds no account with us |
 | Payline API | Building unsigned transactions, quotes, webhooks, read-back of receipts | Signing for users: it never holds an employer's or payee's key |
 | Sandbox anchor (anchor and settler keys) | Holding deposits, writing payout receipts, marking bank outcomes, refunds | Changing receipt amounts or rates (the contract refuses it) |
-| Nomba sandbox, CBN rates API, CoinGecko and Reflector prices, Circle attestation API, x402.org facilitator, Privy | Their own answers, checked where we can | Deciding a final payout state on their word alone where a check is possible |
+| Nomba sandbox, CBN rates API, CoinGecko and Reflector prices, Circle attestation API, x402.org facilitator (when PayLine's own isn't configured), Privy | Their own answers, checked where we can | Deciding a final payout state on their word alone where a check is possible |
 | Anyone on the internet | Public reads, keyless quotes within rate limits | Everything else |
 
 ## Trust boundaries

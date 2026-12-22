@@ -14,7 +14,7 @@ Solo build for Stellar Hacks: Full Orbit. One payout engine with four ways in: t
 | Signed webhooks | Developers | Must | HMAC-SHA256, retries |
 | Dashboard: single payout + payroll run + payees + receipts | Businesses, individuals | Must | Passkey smart wallet |
 | Payee app: split, bank account, payslips | Employees, agent owners | Must | |
-| x402 payout endpoint | Agents | Must | x402.org facilitator |
+| x402 payout endpoint | Agents | Must | x402.org facilitator; PayLine's own since 22 Dec (testnet fees above x402.org's ceiling) |
 | Balance mode: API key as an on-chain-limited signer on the treasury | Developers | Should | Spending-limit policy via smart-account-kit |
 | MCP server | Agents | Should | Thin layer over the API; no wallet |
 | TypeScript SDK from OpenAPI | Developers | Should | Typed client + `verifyWebhook()` |
@@ -148,6 +148,6 @@ No new features after this point. Only the items in this plan and fixes.
 | Soroban limits cap payees per call low | Big payrolls need many calls | Several calls under one run id; document the measured limit |
 | Nomba's public sandbox changes or goes down | No sandbox bank leg | The `BankRail` interface takes another provider; Flutterwave if support enables transfers |
 | Passkey wallet library friction | Day lost on wallets | Freighter for the demo employer |
-| x402 facilitator on testnet unreliable | Agent demo breaks | Our own facilitator, as in CarePurse V1 |
+| x402 facilitator on testnet unreliable | Agent demo breaks | Our own facilitator: happened 22 Dec (fee ceiling), now runs inside the API |
 | Quote expires during signing | Run fails | 60-second buffer, visible timers, re-quote button |
 | Scope creep (four surfaces) | Core demo not polished | Scope freeze on 22 Dec. Cut order: post-quantum, naira in, docs page, SDK, MCP, balance mode, agent payees. REST API, dashboard, payroll and x402 stay. |

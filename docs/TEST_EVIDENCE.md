@@ -56,7 +56,7 @@ Each of these ran against testnet and the Nomba sandbox. Transaction links are i
 | `pnpm smoke:anchor` | Deposit to a muxed address, on-chain receipt, bank transfer, and refund after a refused transfer |
 | `pnpm smoke:api` | Stellar sign-in, then create, use and revoke an API key |
 | `pnpm smoke:payouts` | A payout through the REST API with a key: quote, deposit, receipt, bank transfer, refund |
-| `pnpm demo:agent` | An outside agent paying a bank account over x402, settled by the x402.org facilitator |
+| `pnpm demo:agent` | An outside agent paying a bank account over x402, settled by the configured facilitator (x402.org by default, PayLine's own with `X402_FACILITATOR_SECRET`) |
 | `pnpm bench:limit` | 66 payees fit one `run_payroll` call; production calls are capped at 50 |
 
 ## Not yet run live
