@@ -13,6 +13,7 @@ import { ngn, parseNgnInput } from "@/lib/money";
 import { DEMO_LIMITS, demoBanks, demoQuote, demoResolve } from "@/lib/sample";
 import { startSampleSession } from "@/lib/stored-session";
 import { SETTLEMENT_LABEL } from "@/lib/types";
+import { DemoPayroll } from "./demo-payroll";
 import { LiveDemo } from "./live-demo";
 
 type Resolved = ReturnType<typeof demoResolve>;
@@ -386,6 +387,17 @@ export function DemoClient() {
           </p>
           <div className="mt-10">
             <LiveDemo />
+          </div>
+        </Section>
+
+        <Section id="payroll" className="pt-0">
+          <SectionIntro
+            eyebrow="Live on testnet"
+            title={<>Run a real payroll</>}
+            body="A seeded team is paid in one Stellar transaction: every leg and every receipt, or nothing. No wallet needed; test USDC and a sandbox bank."
+          />
+          <div className="mt-10">
+            <DemoPayroll />
           </div>
         </Section>
 

@@ -1,6 +1,8 @@
 /**
  * Seeds the demo team through the payroll API, the same calls the dashboard
- * and payee app make: the employer invites, each owner registers a bank
+ * and payee app make: the employer invites (or, on a registry whose admin is
+ * not the treasury, the caller's `invite` signs the invite on chain with the
+ * admin key, which the API never holds), each owner registers a bank
  * account and accepts with their own split, and each transaction is signed by
  * the right person's key. Safe to run again: payees that exist are reused, and
  * a destination is only changed (by its owner) when it differs from the plan.
@@ -62,8 +64,13 @@ const NO_BANK = "0".repeat(64);
 
 export interface SeedOptions {
   readonly api: ApiCall;
-  /** The treasury, which is also the admin on testnet: it signs invites. */
+  /** The treasury. On the development registry it is also the admin and signs invites through the API. */
   readonly employer: Keypair;
+  /**
+   * Invites a payee on chain with the registry's admin key, for a registry
+   * whose admin is not the treasury (the hosted demo). Answers the new payee id.
+   */
+  readonly invite?: (payee: { readonly owner: string; readonly kind: "human" | "agent"; readonly agent: string | null }) => Promise<{ readonly payeeId: number; readonly url: string }>;
   readonly members: readonly TeamMember[];
   readonly log?: (line: string) => void;
   readonly sleep?: (ms: number) => Promise<void>;
@@ -136,11 +143,19 @@ export async function seedDemoTeam(o: SeedOptions): Promise<SeededMember[]> {
     // 1. Invite, unless a payee for this owner (and agent) is already there.
     let payee = existing.find((p) => !used.has(p.id) && p.owner === owner && p.kind === m.kind && (m.kind === "human" || p.agent === m.agent) && p.status !== "removed");
     if (!payee) {
-      const invite = await prepared(`${m.name}: invite`, "POST", "/v1/payees", employer, { owner, kind: m.kind, ...(m.agent ? { agent: m.agent } : {}) });
-      const landed = await signAndSend(`${m.name}: invite (employer signs)`, employer, o.employer, invite);
-      if (typeof landed.payee_id !== "number") fail(`${m.name}: the invite did not report a payee id`);
+      let payeeId: number;
+      if (o.invite) {
+        const landed = await o.invite({ owner, kind: m.kind, agent: m.agent ?? null });
+        log(`${m.name}: invite (admin signs on chain): ${landed.url}`);
+        payeeId = landed.payeeId;
+      } else {
+        const invite = await prepared(`${m.name}: invite`, "POST", "/v1/payees", employer, { owner, kind: m.kind, ...(m.agent ? { agent: m.agent } : {}) });
+        const landed = await signAndSend(`${m.name}: invite (employer signs)`, employer, o.employer, invite);
+        if (typeof landed.payee_id !== "number") fail(`${m.name}: the invite did not report a payee id`);
+        payeeId = landed.payee_id;
+      }
       changes.push("invited");
-      payee = { id: landed.payee_id, owner, kind: m.kind, agent: m.agent ?? null, status: "invited", destination: null };
+      payee = { id: payeeId, owner, kind: m.kind, agent: m.agent ?? null, status: "invited", destination: null };
     }
     used.add(payee.id);
 
@@ -159,7 +174,14 @@ export async function seedDemoTeam(o: SeedOptions): Promise<SeededMember[]> {
     }
     const destination = { naira_bps: m.nairaBps, usdc_wallet: m.usdcWallet, ...(bankRef === NO_BANK ? {} : { bank_ref: bankRef }) };
     if (payee.status === "invited") {
-      const accept = await prepared(`${m.name}: accept`, "POST", `/v1/payees/${payee.id}/accept`, ownerToken, destination);
+      // An invite made on chain may not be in the API's 30-second cache of contract reads yet.
+      let accept: Prepared | null = null;
+      for (let attempt = 0; accept === null; attempt++) {
+        const r = await o.api<Prepared>("POST", `/v1/payees/${payee.id}/accept`, ownerToken, destination);
+        if (r.status === 201 || r.status === 200) accept = r.body;
+        else if (r.status === 404 && o.invite && attempt < 8) await sleep(5000);
+        else fail(`${m.name}: accept answered ${r.status} ${JSON.stringify(r.body)}`);
+      }
       await signAndSend(`${m.name}: accept (owner signs)`, ownerToken, m.owner, accept);
       changes.push("accepted");
     } else {

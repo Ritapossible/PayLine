@@ -1,0 +1,72 @@
+# Payline's back end on one VPS: Postgres, the sandbox anchor, the API, the MCP
+# server and Caddy (HTTPS for api., anchor. and mcp.payline.r3ta.xyz).
+# Stellar testnet only. The web app stays on Vercel.
+#
+# Secrets are in ./secrets/*.env, written on the operator's machine by
+# `pnpm hosted:env` from .env.hosted and copied here; they are never in git or
+# the image. See DEPLOY.md, "VPS".
+#
+#   docker compose pull && docker compose up -d
+#
+# The image is built by GitHub Actions (.github/workflows/image.yml), not on
+# the VPS. To build here instead: docker compose build.
+name: payline
+
+x-service: &service
+  image: ghcr.io/ritapossible/payline:${PAYLINE_TAG:-main}
+  build: { context: ../.., dockerfile: Dockerfile }
+  restart: on-failure
+  environment:
+    NODE_ENV: production
+    STELLAR_NETWORK: testnet
+  logging: { driver: json-file, options: { max-size: 10m, max-file: "5" } }
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    env_file: ./secrets/postgres.env
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      retries: 20
+    # Only the services on this network reach it; no port is published.
+
+  anchor:
+    <<: *service
+    command: ["node", "--import", "tsx", "services/anchor/src/main.ts"]
+    env_file: ./secrets/anchor.env
+    depends_on: { postgres: { condition: service_healthy } }
+    mem_limit: 512m
+
+  api:
+    <<: *service
+    command: ["node", "--import", "tsx", "services/api/src/main.ts"]
+    env_file: ./secrets/api.env
+    depends_on: { postgres: { condition: service_healthy } }
+    mem_limit: 768m
+
+  mcp:
+    <<: *service
+    command: ["node", "--import", "tsx", "services/mcp/src/main.ts"]
+    env_file: ./secrets/mcp.env
+    depends_on: [api]
+    mem_limit: 256m
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [anchor, api, mcp]
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

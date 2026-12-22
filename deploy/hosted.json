@@ -1,0 +1,106 @@
+{
+  "network": "testnet",
+  "networkPassphrase": "Test SDF Network ; September 2015",
+  "horizonUrl": "https://horizon-testnet.stellar.org",
+  "rpcUrl": "https://soroban-testnet.stellar.org",
+  "usdc": {
+    "code": "USDC",
+    "issuer": "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+    "contractId": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA"
+  },
+  "accounts": {
+    "admin": "GB57GP75A6QCKKFNABINASPLS252MCL5ZQCDRNN3EKNFRXNPUWRNAJBN",
+    "treasury": "GCD5TSVZK3GUXROJZ7OSBED5MESUI2RW2AITJ5WCJ4UUMSH7LIDOY2NT",
+    "anchor": "GCKBPD5DCVUVBK66IYS5EYWZG7ZSIN5JZYFMJYNVHPULAHFY5EBMTXBA",
+    "settler": "GC2OCVDLOQBOIQDESDVNSCOBWSZAJFPCDOP7SNL2G5ZDSXAAAEO3YRL3",
+    "fees": "GD4M7V72KIOT5JDJXSJXHKLKV7JZMBNOY373KOJRHQ4QLKO26N7472EN",
+    "agent": "GDB5PZSDOM5ZLXFNOU3UFXVEL5RYEMWAGEI2KE2Y5HD7BHIQ3W6L3SUI",
+    "liveDemo": "GBP2TDXTLA2DMDGGSZL3Y2I3QPGKYV6IPJGR52GLSTT5WEKX5K55VZ6I",
+    "relayer": "GDA54TSANANNMB5NCUA2K2VN3W3ESZNGBCG6ZOVQMABSPJIXYBAZO2DM",
+    "passkeyRelayer": "GDY5JYESCODYFXHHZUR72AS5E6A373EAGNW56P36U6QGBYZASHQ6JE5W",
+    "rateFeed": "GCPVSOLR6YQBAFA54AMOTGCWSVJOXY7V33WYWALEGNJ7XCBIFHSKOUY3"
+  },
+  "rateFeed": {
+    "contractId": "CBYWJZ4JPEAL3KKFK2KIKUPFLBHLHU3Y7Q6DYXVYMFAABBG6KMRHMSLC",
+    "wasmHash": "9db219cf444ea03b98a3f762c4fd72ca52017737c76a67a7c07fe8c4fa132384",
+    "deployTx": "ae68a2b3bf8e2fefc9e1552700f61d9db3cc3f23ac9bcf6bdcb131e299c1bef3",
+    "deployedAt": "2026-12-22T10:10:08.832Z",
+    "publisher": "GCPVSOLR6YQBAFA54AMOTGCWSVJOXY7V33WYWALEGNJ7XCBIFHSKOUY3",
+    "base": "USD",
+    "asset": "NGN",
+    "decimals": 14,
+    "resolution": 600,
+    "source": "CoinGecko usd-coin in NGN and USD"
+  },
+  "registry": {
+    "contractId": "CCNZ52VEBRMEXLNKOUWJS7Q4O4K4Z6Y6V2L6BNMYPIWCJT5TJE2HHOZ3",
+    "wasmHash": "2d1567bd53b953e2be3f3bbf5c215405de6c0342c12316ae7fc7192c9f9d9515",
+    "deployTx": "ff5e46d582bfa6acd6429ab3718d36ab64b8fad864e4448fef9ae95cf5b5461d",
+    "deployedAt": "2026-12-22T10:10:23.601Z",
+    "feeBps": 50,
+    "roles": {
+      "admin": "GB57GP75A6QCKKFNABINASPLS252MCL5ZQCDRNN3EKNFRXNPUWRNAJBN",
+      "treasury": "GCD5TSVZK3GUXROJZ7OSBED5MESUI2RW2AITJ5WCJ4UUMSH7LIDOY2NT",
+      "token": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+      "anchor": "GCKBPD5DCVUVBK66IYS5EYWZG7ZSIN5JZYFMJYNVHPULAHFY5EBMTXBA",
+      "settler": "GC2OCVDLOQBOIQDESDVNSCOBWSZAJFPCDOP7SNL2G5ZDSXAAAEO3YRL3",
+      "feeTo": "GD4M7V72KIOT5JDJXSJXHKLKV7JZMBNOY373KOJRHQ4QLKO26N7472EN"
+    },
+    "rateGuard": {
+      "ngn": {
+        "contract": "CBYWJZ4JPEAL3KKFK2KIKUPFLBHLHU3Y7Q6DYXVYMFAABBG6KMRHMSLC",
+        "asset": "NGN",
+        "maxAge": 3600
+      },
+      "usdc": {
+        "contract": "CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63",
+        "asset": "USDC",
+        "maxAge": 1800
+      },
+      "maxReferenceDriftBps": 500,
+      "maxExecutedGapBps": 700,
+      "firstOracleRate": "13968504940"
+    }
+  },
+  "demo": {
+    "seededAt": "2026-12-22T10:11:53.352Z",
+    "team": [
+      {
+        "name": "ada",
+        "payeeId": 1,
+        "kind": "human",
+        "owner": "GBXQXGQTDTW73LOFKDQMBI4DX25ACCBMJ5OE5WJEXJK5TW7BLCIOPTKG",
+        "agent": null,
+        "nairaBps": 7000
+      },
+      {
+        "name": "tunde",
+        "payeeId": 2,
+        "kind": "human",
+        "owner": "GD2K75HMFSCZVGFIKT3GBTA2AVBQN7ZKMK2DOKYVTWJFE4HK6CRJH7YJ",
+        "agent": null,
+        "nairaBps": 10000
+      },
+      {
+        "name": "support_agent",
+        "payeeId": 3,
+        "kind": "agent",
+        "owner": "GBXQXGQTDTW73LOFKDQMBI4DX25ACCBMJ5OE5WJEXJK5TW7BLCIOPTKG",
+        "agent": "GCC6C6T3YG6IZCSG5GMW6ZGHADX4QITYAERDTZOLGAP44L2E2TEI66OV",
+        "nairaBps": 7000
+      }
+    ]
+  },
+  "demoPayroll": {
+    "ranAt": "2026-12-22T10:11:58.213Z",
+    "runId": "2030248567130830694",
+    "tx": "8e955024aa77f858420a9a599de2cd6cf9cd5a316fb4065fb187aa7eec147775",
+    "payees": 3,
+    "grossUsdcEach": "1.0000000",
+    "totalUsdc": "3.0150000",
+    "feeUsdc": "0.0150000",
+    "amountNgn": "3322.09",
+    "nairaLegs": "paying_bank (Nomba sandbox)",
+    "secondClick": "429 rate_limited until five minutes after the first run"
+  }
+}

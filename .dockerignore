@@ -11,3 +11,4 @@
 .data
 .agent-spend-log.json
 **/test_snapshots
+deploy/vps/secrets

@@ -12,3 +12,6 @@ dist/
 test_snapshots/
 *.tsbuildinfo
 packages/zk/build/
+
+# Server env files written by pnpm hosted:env
+deploy/vps/secrets/

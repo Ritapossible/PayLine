@@ -1,0 +1,18 @@
+# HTTPS certificates come from Let's Encrypt once each name's A record points
+# at this server. One proxy hop: the services run with *_TRUST_PROXY=1.
+api.payline.r3ta.xyz {
+	encode gzip
+	reverse_proxy api:8788
+}
+
+anchor.payline.r3ta.xyz {
+	encode gzip
+	reverse_proxy anchor:8787
+}
+
+mcp.payline.r3ta.xyz {
+	# MCP streams responses: no compression, no buffering.
+	reverse_proxy mcp:8789 {
+		flush_interval -1
+	}
+}

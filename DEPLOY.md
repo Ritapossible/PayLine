@@ -97,6 +97,88 @@ The anchor refuses to start against a registry without the rate guard.
 A new registry also needs a new `payline_bank_proof` (`pnpm deploy:bank-proof`),
 because the proof contract is bound to one registry.
 
+## VPS (Servarica, apps.r3ta.xyz)
+
+The hosted back end: one Ubuntu 24.04 server running Docker Compose from
+`deploy/vps/`: Postgres, the anchor, the API, the MCP server and Caddy (HTTPS).
+It uses the **hosted** deployment, which has its own keys and contracts
+(`.env.hosted`, `deploy/hosted.json`), not the development ones.
+
+**1. The hosted deployment (done on 22 Dec, on the operator's machine).**
+`PAYLINE_ENV=hosted pnpm setup:testnet` makes its keys, including a registry
+admin that never leaves this machine. `PAYLINE_ENV=hosted pnpm deploy:registry`
+deploys its registry and naira feed. To start over, run both again with a new
+`.env.hosted`.
+
+**2. DNS (Namecheap, Advanced DNS for r3ta.xyz).** Add three A records pointing at the server's IP:
+
+| Type | Host | Value |
+| --- | --- | --- |
+| A | `api.payline` | the VPS IP |
+| A | `anchor.payline` | the VPS IP |
+| A | `mcp.payline` | the VPS IP |
+
+Leave `payline` (the web app on Vercel) as it is. PayN's `api.payn` and
+`anchor.payn` point at the same IP later (PayN's DEPLOY.md).
+
+**3. The server, once.** As root:
+
+```sh
+apt-get update && apt-get install -y ca-certificates curl ufw
+curl -fsSL https://get.docker.com | sh
+fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile && echo '/swapfile none swap sw 0 0' >> /etc/fstab
+ufw allow OpenSSH && ufw allow 80/tcp && ufw allow 443 && ufw --force enable
+mkdir -p /opt/payline
+```
+
+**4. The files.** On the operator's machine, `PAYLINE_ENV=hosted pnpm hosted:env`
+writes `deploy/vps/secrets/` (owner-only, git-ignored): `postgres.env`,
+`anchor.env`, `api.env`, `mcp.env` and `vercel.env`. It sets the public URLs,
+`ANCHOR_API_CLIENTS`, the `*_TRUST_PROXY=1` hop for Caddy and the demo payroll
+key, and refuses to run if the hosted registry's admin is its treasury. Then copy
+the folder, secrets included, over SSH only:
+
+```sh
+scp -r deploy/vps root@<VPS IP>:/opt/payline/
+```
+
+**5. Start.** The image is built by GitHub Actions (`.github/workflows/image.yml`)
+and pushed to `ghcr.io/ritapossible/payline`. It holds no secret, so make the
+package public once (GitHub, your profile, Packages, `payline`, Package
+settings, Change visibility), then on the server:
+
+```sh
+cd /opt/payline/vps && docker compose pull && docker compose up -d
+docker compose ps && docker compose logs -f --tail 50 api anchor
+```
+
+Without a public package, `docker compose build` builds the same image on the
+server instead (a few minutes; the swap above is for this). Caddy gets
+certificates once DNS points at the server. Check:
+`curl https://api.payline.r3ta.xyz/health`,
+`curl https://anchor.payline.r3ta.xyz/.well-known/stellar.toml`,
+`curl https://api.payline.r3ta.xyz/v1/reserves`.
+
+**6. Seed the demo team on the hosted API**, from the operator's machine (the
+admin key signs the invites locally; owners accept through the API):
+
+```sh
+PAYLINE_ENV=hosted API_BASE_URL=https://api.payline.r3ta.xyz pnpm seed:demo
+curl https://api.payline.r3ta.xyz/v1/demo/payroll
+```
+
+**7. Vercel.** Paste `deploy/vps/secrets/vercel.env` into the project's
+Environment Variables (Production) and redeploy, since the `NEXT_PUBLIC_` values
+are read at build time. `LIVE_DEMO_PAYER_SECRET` is server-only.
+
+**Updates.** Push to `main`; when the Image workflow is green, on the server:
+`docker compose pull && docker compose up -d`. Database backups:
+`docker compose exec postgres pg_dump -U postgres payline | gzip > payline-$(date +%F).sql.gz`.
+
+**Top-ups.** The demo treasury holds about 60 test USDC and each demo run spends
+about 3. `PAYLINE_ENV=hosted pnpm setup:testnet` tops it up again (it buys test
+USDC with friendbot XLM); nothing on the server changes.
+
 ## Railway
 
 These are the steps in Railway's dashboard. One project, four services:
