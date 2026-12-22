@@ -40,11 +40,6 @@ export interface AnchorConfig {
    */
   readonly proofSecret?: string;
   /**
-   * Off unless set: publishes the naira's market price to Payline's SEP-40 feed
-   * (docs/ORACLE.md) with its own key, which can do nothing else.
-   */
-  readonly rateFeed?: { readonly publisher: Keypair; readonly contractId: string; readonly intervalMs: number };
-  /**
    * Off unless set: Nomba transfers go through Reclaim's zkTLS attestor, and
    * each accepted transfer's signed claim is checked on chain by
    * payline_bank_proof (docs/BANK_PROOF.md).
@@ -126,6 +121,13 @@ function apiClients(env: NodeJS.ProcessEnv): string[] {
 }
 
 export function readConfig(env: NodeJS.ProcessEnv = process.env): AnchorConfig {
+  // The naira price is published by the feed service (services/feed), never by the anchor: the anchor
+  // must not hold the key that writes the price its own quotes are checked against. In production
+  // (the server's containers) the key in the anchor's env is refused; development's single .env
+  // holds every key, so there it is only left unused.
+  if (env["RATE_FEED_SECRET"]?.trim() && env["NODE_ENV"] === "production") {
+    throw new ConfigError("RATE_FEED_SECRET must not be in the anchor's env: the feed service publishes the naira price (services/feed, compose service feed)");
+  }
   if ((env["STELLAR_NETWORK"] ?? "testnet") !== "testnet") throw new ConfigError("Payline runs on Stellar testnet only");
   const contractId = required(env, "PAYLINE_CONTRACT_ID");
   if (!StrKey.isValidContract(contractId)) throw new ConfigError("PAYLINE_CONTRACT_ID is not a contract address");
@@ -206,17 +208,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): AnchorConfig {
   if (proofSecret && proofSecret === bankRefSecret) throw new ConfigError("PROOF_SECRET must differ from BANK_REF_SECRET");
   const withProofs: AnchorConfig = proofSecret ? { ...config, proofSecret } : config;
 
-  const feedSecret = env["RATE_FEED_SECRET"]?.trim();
-  const feedId = env["RATE_FEED_CONTRACT_ID"]?.trim();
-  if (Boolean(feedSecret) !== Boolean(feedId)) throw new ConfigError("set both RATE_FEED_SECRET and RATE_FEED_CONTRACT_ID, or neither");
   let withFeed = withProofs;
-  if (feedSecret && feedId) {
-    if (!StrKey.isValidContract(feedId)) throw new ConfigError("RATE_FEED_CONTRACT_ID is not a contract address");
-    const publisher = secretKey(env, "RATE_FEED_SECRET");
-    const shared = [config.anchor, config.settler, config.sep10SigningKey].some((k) => k.publicKey() === publisher.publicKey());
-    if (shared) throw new ConfigError("RATE_FEED_SECRET must be its own key, not the anchor, settler or SEP-10 key");
-    withFeed = { ...withProofs, rateFeed: { publisher, contractId: feedId, intervalMs: integer(env, "RATE_FEED_INTERVAL_MS", 1_800_000, 60_000, 3_600_000) } };
-  }
   const orgToken = env["RECLAIM_ORG_SECRET"]?.trim();
   const proofContract = env["BANK_PROOF_CONTRACT_ID"]?.trim();
   if (Boolean(orgToken) !== Boolean(proofContract)) throw new ConfigError("set both RECLAIM_ORG_SECRET and BANK_PROOF_CONTRACT_ID, or neither");

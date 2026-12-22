@@ -15,7 +15,6 @@ import { CustomerService } from "./sep/customers.js";
 import { SepTransactions } from "./sep/transactions.js";
 import type { FastifyInstance } from "fastify";
 import { OracleCheck } from "./oracle-check.js";
-import { RatePublisher } from "./rate-publisher.js";
 import { BankProofSubmitter } from "./bank-proofs.js";
 import { reclaimProver } from "./reclaim-prover.js";
 import { requireCurrentRegistry } from "./registry-check.js";
@@ -37,8 +36,6 @@ export interface Runtime {
   /** SEP-6/24/31 transactions; quotes payments for SEP-6 withdrawals opened without an amount. */
   readonly sepTransactions: SepTransactions;
   readonly referenceRate: () => Promise<ReferenceRate>;
-  /** Publishes the naira's market price to Payline's feed, when RATE_FEED_* are set. */
-  readonly ratePublisher: RatePublisher | null;
   /** Puts zkTLS bank proofs on chain, when RECLAIM_ORG_SECRET and BANK_PROOF_CONTRACT_ID are set. */
   readonly bankProofs: BankProofSubmitter | null;
   /** Builds the HTTP server (SEP-10, SEP-38, payouts). Not listening until the caller says so. */
@@ -84,9 +81,6 @@ export async function createRuntime(config: AnchorConfig, log: (message: string)
   if (registry.token !== usdc.contractId(Networks.TESTNET)) mismatch.push("USDC_ISSUER does not match the contract's token");
   const guard = registry.rate_guard;
   if (!guard) mismatch.push("the contract has no rate guard: deploy the current payline_registry (pnpm deploy:registry)");
-  if (guard && config.rateFeed && config.rateFeed.contractId !== guard.ngn.contract) {
-    mismatch.push("RATE_FEED_CONTRACT_ID is not the naira feed the contract reads");
-  }
   if (mismatch.length || !guard) throw new Error(`refusing to start: ${mismatch.join("; ")}`);
 
   const nomba = new NombaRail(config.nomba ? { credentials: config.nomba } : {});
@@ -191,7 +185,6 @@ export async function createRuntime(config: AnchorConfig, log: (message: string)
     payroll,
     sepTransactions,
     referenceRate: rates,
-    ratePublisher: config.rateFeed ? new RatePublisher({ ...config.rateFeed, log }) : null,
     bankProofs: config.bankProof
       ? new BankProofSubmitter({ db, chain, contractId: config.bankProof.contractId, submitter: config.settler, log })
       : null,

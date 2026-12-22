@@ -1,5 +1,5 @@
-# Payline's back end on one VPS: Postgres, the sandbox anchor, the API, the MCP
-# server and Caddy (HTTPS for api., anchor. and mcp.payline.r3ta.xyz).
+# Payline's back end on one VPS: Postgres, the sandbox anchor, the naira feed
+# publisher, the API, the MCP server and Caddy (HTTPS for api., anchor. and mcp.payline.r3ta.xyz).
 # Stellar testnet only. The web app stays on Vercel.
 #
 # Secrets are in ./secrets/*.env, written on the operator's machine by
@@ -41,6 +41,16 @@ services:
     env_file: ./secrets/anchor.env
     depends_on: { postgres: { condition: service_healthy } }
     mem_limit: 512m
+
+  # Publishes the naira's market price (CoinGecko and Coinbase, only when they
+  # agree) to payline_rate_feed. Its own container, env file and key, apart from
+  # the anchor, so the anchor never holds the key that writes the price its
+  # quotes are checked against. No database, no port. docs/ORACLE.md.
+  feed:
+    <<: *service
+    command: ["node", "--import", "tsx", "services/feed/src/main.ts"]
+    env_file: ./secrets/feed.env
+    mem_limit: 128m
 
   api:
     <<: *service

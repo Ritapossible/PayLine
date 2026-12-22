@@ -1,7 +1,8 @@
-# One image for the three Payline services: the API, the sandbox anchor and the
-# MCP server. Stellar testnet only. The start command picks the service:
+# One image for the four Payline services: the API, the sandbox anchor, the
+# naira feed publisher and the MCP server. Stellar testnet only. The start command picks the service:
 #   API     node --import tsx services/api/src/main.ts      (default)
 #   anchor  node --import tsx services/anchor/src/main.ts
+#   feed    node --import tsx services/feed/src/main.ts
 #   MCP     node --import tsx services/mcp/src/main.ts
 # Every secret comes from the host's variables at run time, never from the image.
 # See DEPLOY.md.

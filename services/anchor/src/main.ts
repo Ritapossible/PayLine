@@ -60,7 +60,6 @@ if (!controller.signal.aborted) {
   const retention = new Retention(runtime.db, config.retentionDays, log);
   const stages: Stage[] = [
     { name: "deposits", run: () => pollDeposits({ db: runtime.db, horizon: runtime.horizon, anchorAccount, usdcIssuer: config.usdcIssuer, cursorName, log }) },
-    ...(runtime.ratePublisher ? [{ name: "rate_feed", run: () => runtime.ratePublisher?.tick() ?? Promise.resolve() }] : []),
     { name: "open_withdrawals", run: () => runtime.sepTransactions.quoteOpenDeposits() },
     { name: "settler", run: () => runtime.settler.tick() },
     { name: "payroll", run: () => runtime.payroll.tick() },

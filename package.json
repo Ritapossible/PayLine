@@ -23,6 +23,7 @@
     "smoke:anchor": "pnpm -F @payline/anchor smoke",
     "smoke:sep": "pnpm -F @payline/anchor smoke:sep",
     "anchor": "pnpm -F @payline/anchor start",
+    "feed": "pnpm -F @payline/feed start",
     "api": "pnpm -F @payline/api start",
     "smoke:api": "pnpm -F @payline/api smoke",
     "smoke:payouts": "pnpm -F @payline/api smoke:payouts",

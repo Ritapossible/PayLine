@@ -18,7 +18,7 @@ The guard needs naira per USDC. No public Stellar oracle carries the naira on te
 | Feed | Contract | Asset | What it says | Who publishes |
 |---|---|---|---|---|
 | USDC in US dollars | Reflector testnet CEX feed [`CCYOZJCO…RN63`](https://stellar.expert/explorer/testnet/contract/CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63) | `Other(USDC)` | US dollars per USDC, 14 decimals, every 5 minutes | Reflector's own nodes |
-| The naira in US dollars | `payline_rate_feed` [`CA2YX6FL…5OJ2`](https://stellar.expert/explorer/testnet/contract/CA2YX6FL5WLLXL7J2YOAYEZGX6KFMAEBY3EQ3EGQO72QWIAFBQJY5OJ2) | `Other(NGN)` | US dollars per naira, 14 decimals | Payline's rate-feed key, from CoinGecko's market price |
+| The naira in US dollars | `payline_rate_feed` [`CA2YX6FL…5OJ2`](https://stellar.expert/explorer/testnet/contract/CA2YX6FL5WLLXL7J2YOAYEZGX6KFMAEBY3EQ3EGQO72QWIAFBQJY5OJ2) | `Other(NGN)` | US dollars per naira, 14 decimals | Payline's rate-feed key, in its own service: the average of CoinGecko's and Coinbase's market price, only when they agree |
 
 Both answer the SEP-40 `lastprice(asset)` call with a price against a US dollar base, so the registry reads them through one client and could point at any other SEP-40 feed.
 
@@ -58,14 +58,18 @@ The API reports both as `rate_check_failed` (`503`).
 
 ### Publishing the naira price
 
-The anchor runs the publisher (`RatePublisher`) when `RATE_FEED_SECRET` and `RATE_FEED_CONTRACT_ID` are set: every `RATE_FEED_INTERVAL_MS` (thirty minutes by default; the registry deployed by this repo accepts a naira price up to two hours old) it fetches CoinGecko's `usd-coin` price in NGN and USD, checks both are in a sane range, and publishes US dollars per naira only if CoinGecko's own timestamp is newer than the last one. Failures are logged and retried next round; nothing in the payout path waits on it.
+The feed service (`services/feed`, compose service `feed`) publishes it. Since 22 Dec it runs apart from the anchor: its own process, container, env file and key. The anchor no longer publishes and, in production, refuses to start if `RATE_FEED_SECRET` is in its env, so a break-in on the anchor alone cannot write the price its quotes are checked against.
 
-The feed contract keeps the last 48 prices per asset, refuses a price of zero or less, and refuses a timestamp in the future or not newer than the last one. Only the publisher key can publish, and that key is refused at start if it is also the anchor, settler or SEP-10 key. It holds XLM only.
+Every `RATE_FEED_INTERVAL_MS` (thirty minutes by default; the registry deployed by this repo accepts a naira price up to two hours old) the service reads USDC's price in NGN and USD from two independent sources, CoinGecko and Coinbase, checks each is in a sane range, and compares them. If they are more than `RATE_FEED_MAX_SOURCE_GAP_BPS` apart (150 bps, 1.5%, by default) or either fails, nothing is published that round. Otherwise it publishes their average, in US dollars per naira, timed by CoinGecko's own timestamp, and only if that is newer than the last one sent (Coinbase gives no timestamp). So neither source alone sets the price. Failures are logged and retried next round; nothing in the payout path waits on it. On 22 Dec the two were 7 bps apart (CoinGecko ₦1,397.74, Coinbase ₦1,398.77 per USDC).
+
+At start the service reads the registry (`PAYLINE_CONTRACT_ID`) and refuses to run if the registry does not read this feed, or if the publisher key is the registry's anchor, settler or admin.
+
+The feed contract keeps the last 48 prices per asset, refuses a price of zero or less, and refuses a timestamp in the future or not newer than the last one. Only the publisher key can publish. It holds XLM only.
 
 ### What this does and does not prove
 
 - **It does** stop a quote that is more than the executed band (7% on new deployments, 5% on the 21 Dec one), or a CBN reference more than the drift band, from a market price from ever reaching a receipt, and it puts the market price on every receipt.
-- **The naira feed is published by Payline, so the guard checks PayLine against PayLine.** CoinGecko is independent of the CBN rate and of our quote engine, but the key that writes it is ours and runs in the anchor process, so a compromised anchor host could publish a matching bad price and a bad quote together, and payees could be shorted by up to the executed band on every leg. The two guards it still has: the USDC leg comes from Reflector, which we do not control, and every published price stays on chain for anyone to compare with CoinGecko's history. On mainnet the naira feed should be an independent oracle (Reflector's FX feed if it adds NGN, or a multi-publisher feed), which the registry can read without code changes. **An independent naira feed is required before mainnet**; until then, run the publisher with its own key on its own host, apart from the anchor.
+- **The naira feed is still published by PayLine.** Its price comes from two outside sources that must agree, and the key runs in its own service, apart from the anchor and its quote engine. A break-in on the anchor alone can no longer publish a matching bad price, and one bad or manipulated source is refused rather than published. But the key is still ours: whoever controls the feed service and the anchor together (on the hosted demo they share one VPS) could publish a bad price and a matching bad quote, and short payees by up to the executed band on every leg. The guards it still has: the USDC leg comes from Reflector, which we do not control, and every published price stays on chain for anyone to compare with CoinGecko's and Coinbase's history. On mainnet the naira feed should be an independent oracle (Reflector's FX feed if it adds NGN, or a multi-publisher feed with a median), which the registry can read without code changes. **An independent naira feed is required before mainnet**; until then, run the feed service on a different host from the anchor.
 - **The bands are still wide.** 7% (executed) and 5% (reference) leave room for the sandbox's 1% spread, the CBN's official rate sitting apart from the market price, and the CBN rate lagging the market by a day or more. A licensed partner with its own market feed would narrow them.
 
 ## Proof of reserves
@@ -102,7 +106,7 @@ On 21 Dec, after the live runs, it read one open receipt owing 1.0849726 USDC (�
 ### What this does and does not prove
 
 - **It does** show, from chain data alone, that the anchor account's *whole* USDC balance is at least the USDC it took in for naira legs not yet marked paid or refunded.
-- **It does not** show that this USDC is set aside for those legs: `held_usdc` is the anchor's entire balance, which also holds its fees, float and anything else. So `covered` is a weak floor, not segregated reserves, despite the name.
+- **It does not** show that this USDC is set aside for those legs: `held_usdc` is the anchor's entire balance, which also holds its fees, float and anything else. So `covered` is a weak floor, not segregated reserves, despite the name; `/judge` says "the anchor's balance is at least what it owes (not ring-fenced)" rather than "covered".
 - **"Paid" is the settler's word by default.** A leg stops being owed when the settler key calls `mark_bank_paid` or `mark_refunded`; a compromised settler could mark legs paid and shrink `owed_usdc`. If the registry admin has called `set_bank_proof`, `mark_bank_paid` needs a final zkTLS bank proof first ([BANK_PROOF.md](BANK_PROOF.md)); that is off by default, and Nomba's sandbox never reports a final status.
 - **It does not** prove the naira side: that the anchor's bank partner holds naira to pay with, or which account a leg was paid to.
 

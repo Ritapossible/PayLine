@@ -23,6 +23,7 @@ import { loadEnvFile, readConfig } from "../src/config.js";
 import { LOCK_WORKER, migrate } from "../src/db/index.js";
 import { initDepositCursor, pollDeposits } from "../src/deposits.js";
 import { createRuntime } from "../src/runtime.js";
+import { smokeFeed } from "./feed.js";
 
 loadEnvFile(resolve(dirname(fileURLToPath(import.meta.url)), "../../.."));
 
@@ -49,8 +50,10 @@ const BASE = `http://127.0.0.1:${address.port}`;
 const USDC_ASSET = `stellar:USDC:${config.usdcIssuer}`;
 const horizon = new Horizon.Server(HORIZON_URL);
 
+const feed = smokeFeed(log);
+
 async function work(): Promise<void> {
-  await runtime.ratePublisher?.tick();
+  await feed.tick();
   await pollDeposits({ db: runtime.db, horizon: runtime.horizon, anchorAccount: config.anchor.publicKey(), usdcIssuer: config.usdcIssuer, log });
   await runtime.sepTransactions.quoteOpenDeposits();
   await runtime.settler.tick();

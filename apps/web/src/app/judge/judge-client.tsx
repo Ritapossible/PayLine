@@ -170,7 +170,11 @@ function ReservesPanel({ check, onRun }: { check: Check<ReservesResult>; onRun: 
         <div className="flex items-center gap-3">
           <Mark ok={r ? r.covered : check.state === "failed" ? false : null} running={check.state === "running"} />
           <p className="font-medium">
-            {r ? (r.covered ? "Every open naira payout is covered by USDC the anchor holds" : "The anchor holds less USDC than it owes") : "Does the anchor hold what it owes?"}
+            {r
+              ? r.covered
+                ? "The anchor's balance is at least what it owes (not ring-fenced)"
+                : "The anchor's balance is below what it owes"
+              : "Is the anchor's balance at least what it owes?"}
           </p>
         </div>
         <Button variant="secondary" size="sm" onClick={onRun} busy={check.state === "running"} disabled={check.state === "running"}>
@@ -179,7 +183,7 @@ function ReservesPanel({ check, onRun }: { check: Check<ReservesResult>; onRun: 
       </div>
       {check.state === "failed" && <p className="mt-3 text-sm text-bad">{check.message}</p>}
       <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Figure label="Anchor holds" value={r ? `${r.heldUsdc} USDC` : "…"} />
+        <Figure label="Anchor's whole balance" value={r ? `${r.heldUsdc} USDC` : "…"} />
         <Figure label="Owed on open receipts" value={r ? `${r.owedUsdc} USDC` : "…"} note={r ? `₦${r.owedNgn} across ${r.openReceipts} open ${r.openReceipts === 1 ? "receipt" : "receipts"}` : undefined} />
         <Figure
           label="Oracle rate, naira per USDC"
@@ -189,7 +193,10 @@ function ReservesPanel({ check, onRun }: { check: Check<ReservesResult>; onRun: 
         <Figure label="Read at ledger" value={r ? r.latestLedger.toLocaleString("en") : "…"} note={r ? shortTime(r.checkedAt) : undefined} />
       </div>
       <p className="mt-5 text-sm text-muted">
-        The contract adds a naira leg to what is owed when it writes the receipt and removes it when the bank pays or the USDC is refunded, so the figure cannot be edited by the anchor. Every naira receipt must also sit within 5% of the oracle rate, both the CBN reference and the quote, or the contract refuses it. The naira feed is published by PayLine from CoinGecko on testnet; USDC in dollars comes from Reflector.
+        The contract adds a naira leg to what is owed when it writes the receipt and removes it when the bank pays or the USDC is refunded, so the figure cannot be edited by the anchor. This is a floor, not ring-fenced reserves: the balance is all the USDC the anchor account holds, its fees and float included, so it does not show that USDC is set aside for these payouts.
+      </p>
+      <p className="mt-3 text-sm text-muted">
+        Every naira receipt must also sit within 5% of the oracle rate, both the CBN reference and the quote, or the contract refuses it. USDC in dollars comes from Reflector, which PayLine does not control. No public Stellar oracle carries the naira yet, so the naira price is PayLine&apos;s own feed: a separate publisher service with its own key, apart from the anchor, writes the average of CoinGecko and Coinbase, and only when the two agree within 1.5%. An independent naira oracle is needed before mainnet.
       </p>
     </Card>
   );
@@ -346,7 +353,7 @@ export function JudgeClient() {
           </div>
           <div className="mt-8 max-w-3xl">
             <Notice>
-              {SETTLEMENT_LABEL}. Test USDC on Stellar testnet; naira goes to the Nomba sandbox, which accepts transfers but never reports a final status, so no real money moves.
+              {SETTLEMENT_LABEL}. Test USDC on Stellar testnet; naira goes to the Nomba sandbox, which accepts a transfer but never confirms it. So the hosted demo marks an accepted transfer paid after two minutes and records it as sandbox-assumed (bank reference <Mono>sandbox-assumed-…</Mono>), never as a bank confirmation. No real money moves.
             </Notice>
           </div>
         </Section>

@@ -23,6 +23,7 @@ import { initDepositCursor, pollDeposits } from "../src/deposits.js";
 import { createRuntime } from "../src/runtime.js";
 import { getPayout, type PayoutRow, type PayoutStatus } from "../src/store.js";
 import { ReceiptStatus, mergeDeploy, payoutSource, submitClassic } from "@payline/stellar";
+import { smokeFeed } from "./feed.js";
 
 loadEnvFile(resolve(dirname(fileURLToPath(import.meta.url)), "../../.."));
 
@@ -41,8 +42,10 @@ const lock = await runtime.db.connect();
 const { rows: locked } = await lock.query<{ ok: boolean }>("select pg_try_advisory_lock($1) as ok", [LOCK_WORKER]);
 assert(locked[0]?.ok, "another anchor worker is running; stop it first");
 
+const feed = smokeFeed(log);
+
 async function work(): Promise<void> {
-  await runtime.ratePublisher?.tick();
+  await feed.tick();
   await pollDeposits({ db: runtime.db, horizon: runtime.horizon, anchorAccount: config.anchor.publicKey(), usdcIssuer: config.usdcIssuer, log });
   await runtime.sepTransactions.quoteOpenDeposits();
   await runtime.settler.tick();

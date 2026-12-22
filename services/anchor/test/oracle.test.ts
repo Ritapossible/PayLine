@@ -4,13 +4,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Asset, Keypair, type Transaction, type xdr } from "@stellar/stellar-sdk";
 import type { Bank, BankRail, ResolvedAccount, TransferRequest, TransferResult } from "@payline/bank-rail";
 import { parseUnits, type ReferenceRate } from "@payline/shared";
-import type { NairaPrice } from "@payline/stellar";
 import { loadEnvFile } from "../src/config.js";
 import { createDb, migrate, type Db } from "../src/db/index.js";
 import { SimulationRefused, type Chain } from "../src/chain.js";
 import { OracleCheck } from "../src/oracle-check.js";
 import { QuoteService } from "../src/quotes.js";
-import { RatePublisher } from "../src/rate-publisher.js";
 import { Settler } from "../src/settler.js";
 import { getPayout, transition } from "../src/store.js";
 
@@ -63,50 +61,6 @@ describe("the anchor's oracle check before a quote", () => {
 
   it("will not run with a margin as wide as a band", () => {
     expect(() => new OracleCheck({ bands, marginBps: 500, read: () => Promise.resolve({ rate: CBN }) })).toThrow(/margin/);
-  });
-});
-
-describe("publishing the naira price", () => {
-  const price = (observedAt: number): NairaPrice => ({ usdPerNaira: 71_800_000_000n, nairaPerUsd: 13_927_576_601n, observedAt });
-
-  it("publishes once per interval, only prices newer than the last, and survives a failed round", async () => {
-    let now = 1_000_000_000;
-    let observed = 999_000;
-    let failFetch = false;
-    const sent: { observedAt: number; nowSeconds: number }[] = [];
-    const logs: string[] = [];
-    const publisher = new RatePublisher({
-      publisher: Keypair.random(),
-      contractId: "CBNM2GO7XL2QZQUQRPIXTKCWBGCJO2O7G45O4EGGU76Q2TFDXFN5HUDP",
-      intervalMs: 600_000,
-      now: () => now,
-      log: (m) => logs.push(m),
-      fetchPrice: () => (failFetch ? Promise.reject(new Error("CoinGecko answered 429")) : Promise.resolve(price(observed))),
-      publish: (p, nowSeconds) => {
-        sent.push({ observedAt: p.observedAt, nowSeconds });
-        return Promise.resolve("ab".repeat(32));
-      },
-    });
-    await publisher.tick();
-    expect(sent).toEqual([{ observedAt: 999_000, nowSeconds: 1_000_000 }]);
-    now += 60_000;
-    observed += 60;
-    await publisher.tick();
-    expect(sent).toHaveLength(1);
-
-    now += 600_000;
-    await publisher.tick();
-    expect(sent).toHaveLength(2);
-    // The market has not moved since: nothing to send.
-    now += 600_000;
-    await publisher.tick();
-    expect(sent).toHaveLength(2);
-
-    now += 600_000;
-    failFetch = true;
-    await publisher.tick();
-    expect(sent).toHaveLength(2);
-    expect(logs.at(-1)).toMatch(/not published: CoinGecko answered 429/);
   });
 });
 

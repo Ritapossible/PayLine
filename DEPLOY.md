@@ -12,10 +12,11 @@ and every service refuses to start with anything else.
 | Service | Start command | Health | Needs |
 | --- | --- | --- | --- |
 | anchor | `node --import tsx services/anchor/src/main.ts` | `GET /health` | Postgres, Horizon and Soroban RPC (testnet) |
+| feed | `node --import tsx services/feed/src/main.ts` | its log (`naira price … published`) and the feed's age on `/judge` | Soroban RPC (testnet), CoinGecko and Coinbase |
 | api | `node --import tsx services/api/src/main.ts` | `GET /health` | Postgres, the anchor, Soroban RPC (testnet), the x402 facilitator |
 | mcp | `node --import tsx services/mcp/src/main.ts` | `GET /health` | the API |
 
-All three come from one image, built from the `Dockerfile` at the root. The
+All four come from one image, built from the `Dockerfile` at the root. The
 start command picks the service; the image's default is the API. The image holds
 no secret: `.dockerignore` keeps `.env` out, and every secret is set as a
 variable on the host.
@@ -58,8 +59,8 @@ process exit the same way.
 >    (`BANK_PROOF_CONTRACT_ID`).
 > 4. `pnpm deploy:treasury-kit`: the passkey wallet parts (`TREASURY_KIT_*`).
 > 5. Put the new IDs in the host's variables: `PAYLINE_CONTRACT_ID` on the API and
->    the anchor, `RATE_FEED_CONTRACT_ID` (with `RATE_FEED_SECRET`) and
->    `BANK_PROOF_CONTRACT_ID` on the anchor, and the `TREASURY_KIT_*` IDs on the
+>    the anchor, `RATE_FEED_CONTRACT_ID` (with `RATE_FEED_SECRET`) on the feed
+>    service, `BANK_PROOF_CONTRACT_ID` on the anchor, and the `TREASURY_KIT_*` IDs on the
 >    API. Never edit `deploy/testnet.json` by hand: the scripts keep it.
 > 6. Run the smokes again against the new IDs: `pnpm smoke:registry`,
 >    `pnpm smoke:treasury-account`, then `pnpm smoke:payroll` and
@@ -90,9 +91,11 @@ process exit the same way.
 When the contract is redeployed, put the new ID in `PAYLINE_CONTRACT_ID` on
 both the anchor and the API. Since 21 Dec the registry checks naira rates
 against an oracle: `pnpm deploy:registry` also deploys the naira feed (once)
-and saves `RATE_FEED_CONTRACT_ID`. Set it and `RATE_FEED_SECRET` on the anchor,
-which publishes the naira price every ten minutes; without them the price goes
-stale within an hour and the contract refuses naira legs (`docs/ORACLE.md`).
+and saves `RATE_FEED_CONTRACT_ID`. Set it and `RATE_FEED_SECRET` on the feed
+service (see "### feed" below), which publishes the naira price every thirty
+minutes; without it the price goes stale within two hours and the contract
+refuses naira legs (`docs/ORACLE.md`). Never set `RATE_FEED_SECRET` on the
+anchor: in production the anchor refuses to start with it.
 The anchor refuses to start against a registry without the rate guard.
 A new registry also needs a new `payline_bank_proof` (`pnpm deploy:bank-proof`),
 because the proof contract is bound to one registry.
@@ -133,7 +136,7 @@ mkdir -p /opt/payline
 
 **4. The files.** On the operator's machine, `PAYLINE_ENV=hosted pnpm hosted:env`
 writes `deploy/vps/secrets/` (owner-only, git-ignored): `postgres.env`,
-`anchor.env`, `api.env`, `mcp.env` and `vercel.env`. It sets the public URLs,
+`anchor.env`, `feed.env`, `api.env`, `mcp.env` and `vercel.env`. It sets the public URLs,
 `ANCHOR_API_CLIENTS`, the `*_TRUST_PROXY=1` hop for Caddy and the demo payroll
 key, and refuses to run if the hosted registry's admin is its treasury. Then copy
 the folder, secrets included, over SSH only:
@@ -348,9 +351,7 @@ step on `/demo`, goes on the web host as a server-only variable (no
 | `NOMBA_ACCOUNT_ID` | no | no | Nomba sandbox |
 | `SANDBOX_ASSUME_PAID_AFTER_SECONDS` | no | no | Sandbox only. Refused when the Nomba keys are set, and on a public https `ANCHOR_BASE_URL` unless `ANCHOR_ALLOW_SANDBOX_ASSUME_PAID=true` |
 | `ANCHOR_ALLOW_SANDBOX_ASSUME_PAID` | with the above on a host | no | `true` confirms that a public demo anchor may treat accepted sandbox transfers as paid |
-| `RATE_FEED_SECRET` | yes, for naira payouts | yes | Publishes the naira's market price to Payline's SEP-40 feed. Its own key (refused if it is the anchor, settler or SEP-10 key): it holds XLM only and can do nothing but publish. Without it the feed goes stale within an hour and the contract refuses every naira leg (`docs/ORACLE.md`) |
-| `RATE_FEED_CONTRACT_ID` | with `RATE_FEED_SECRET` | no | The `payline_rate_feed` contract from `pnpm deploy:registry`; must be the naira feed the registry reads, or the anchor refuses to start |
-| `RATE_FEED_INTERVAL_MS` | no | no | How often the naira price is published (default 1800000, thirty minutes; each publish pays storage rent, and the registry accepts a naira price up to two hours old) |
+| `RATE_FEED_SECRET` | never | yes | Belongs to the feed service only. With `NODE_ENV=production` (the image) the anchor refuses to start if it is set |
 | `RECLAIM_ORG_SECRET` | no | yes | zkTLS bank proofs, off when empty: a Reclaim Builder organisation token (`rorg_…`). Set it with `BANK_PROOF_CONTRACT_ID` or not at all. Anchor server only; the host needs outbound access to `wss://attestor.reclaimprotocol.org` (`docs/BANK_PROOF.md`) |
 | `BANK_PROOF_CONTRACT_ID` | with `RECLAIM_ORG_SECRET` | no | The `payline_bank_proof` contract from `pnpm deploy:bank-proof`; the anchor refuses to start if it reads another registry or proves another endpoint |
 | `PROOF_SECRET` | no | yes | Private receipts, off when empty: the anchor commits each paid payout to the contract's private-receipt tree under a holder derived from it (32+ bytes, not `BANK_REF_SECRET`). Set it only on a contract deployed with `commit_receipt`, and never change it once receipts are committed (`PRIVATE_RECEIPTS.md`) |
@@ -424,6 +425,22 @@ step on `/demo`, goes on the web host as a server-only variable (no
 | `MCP_TRUST_PROXY` | yes on a host | no | `1` behind Railway's proxy. Also takes `false` or `true` |
 
 The MCP server holds no key and no database.
+
+### feed
+
+The naira price publisher, apart from the anchor: its own container, env file
+and key. It reads USDC's price in naira and dollars from CoinGecko and Coinbase
+and publishes their average to `payline_rate_feed`, only when the two are within
+`RATE_FEED_MAX_SOURCE_GAP_BPS`. No database, no port, no other key.
+
+| Variable | Required | Secret | Value |
+| --- | --- | --- | --- |
+| `RATE_FEED_SECRET` | yes | yes | The feed's publisher key. Its own key: refused if it equals any anchor, settler, SEP-10, treasury, registry admin or facilitator key in the same env, or the registry's anchor, settler or admin. It holds XLM only and can do nothing but publish. Without this service running the feed goes stale within two hours and the contract refuses every naira leg (`docs/ORACLE.md`) |
+| `RATE_FEED_CONTRACT_ID` | yes | no | The `payline_rate_feed` contract from `pnpm deploy:registry` |
+| `PAYLINE_CONTRACT_ID` | yes on a host | no | The registry. At start the service checks the registry reads this feed and refuses to start if not |
+| `RATE_FEED_INTERVAL_MS` | no | no | How often the price is published (default 1800000, thirty minutes; each publish pays storage rent, and the registry accepts a naira price up to two hours old) |
+| `RATE_FEED_MAX_SOURCE_GAP_BPS` | no | no | How far apart CoinGecko and Coinbase may be before nothing is published (default 150, 1.5%; from 10 to 400, inside the registry's 500 bps bands) |
+| `STELLAR_NETWORK` | no | no | `testnet` (set by the image) |
 
 ### web
 

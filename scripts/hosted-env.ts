@@ -4,6 +4,7 @@
  *
  *   deploy/vps/secrets/postgres.env   database passwords (made once, kept)
  *   deploy/vps/secrets/anchor.env     the anchor
+ *   deploy/vps/secrets/feed.env       the naira feed publisher (its key only)
  *   deploy/vps/secrets/api.env        the API, with the demo payroll on
  *   deploy/vps/secrets/mcp.env        the MCP server (no secrets)
  *   deploy/vps/secrets/vercel.env     the web app's variables, to paste into Vercel
@@ -76,8 +77,6 @@ write(
     SEP10_SIGNING_SECRET: need("SEP10_SIGNING_SECRET"),
     SEP10_JWT_SECRET: need("SEP10_JWT_SECRET"),
     BANK_REF_SECRET: need("BANK_REF_SECRET"),
-    RATE_FEED_SECRET: need("RATE_FEED_SECRET"),
-    RATE_FEED_CONTRACT_ID: need("RATE_FEED_CONTRACT_ID"),
     PROOF_SECRET: optional("PROOF_SECRET"),
     // Bank proofs stay off on the hosted demo: each zkTLS proof is a paid Reclaim verification.
     // Nomba's public sandbox takes a transfer but can never report it paid. Without real Nomba
@@ -88,6 +87,19 @@ write(
       : { SANDBOX_ASSUME_PAID_AFTER_SECONDS: optional("SANDBOX_ASSUME_PAID_AFTER_SECONDS") ?? "120", ANCHOR_ALLOW_SANDBOX_ASSUME_PAID: "true" }),
   },
   "The anchor (docker compose service anchor)",
+);
+
+// The naira feed's key lives only here, in its own container: never in the anchor's env (it refuses it).
+write(
+  "feed.env",
+  {
+    RATE_FEED_SECRET: need("RATE_FEED_SECRET"),
+    RATE_FEED_CONTRACT_ID: need("RATE_FEED_CONTRACT_ID"),
+    PAYLINE_CONTRACT_ID: need("PAYLINE_CONTRACT_ID"),
+    RATE_FEED_INTERVAL_MS: optional("RATE_FEED_INTERVAL_MS"),
+    RATE_FEED_MAX_SOURCE_GAP_BPS: optional("RATE_FEED_MAX_SOURCE_GAP_BPS"),
+  },
+  "The naira feed publisher (docker compose service feed); its one key can only publish prices",
 );
 
 write(

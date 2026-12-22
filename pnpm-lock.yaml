@@ -262,6 +262,19 @@ importers:
         specifier: 2.9.1
         version: 2.9.1
 
+  services/feed:
+    dependencies:
+      '@payline/stellar':
+        specifier: workspace:*
+        version: link:../../packages/stellar
+      '@stellar/stellar-sdk':
+        specifier: ^17.5.0
+        version: 17.5.0
+    devDependencies:
+      tsx:
+        specifier: ^4.23.16
+        version: 4.23.16
+
   services/mcp:
     dependencies:
       '@modelcontextprotocol/sdk':
@@ -5618,9 +5631,9 @@ snapshots:
       '@ethersproject/properties': 5.8.0
       '@ethersproject/strings': 5.8.0
 
-  '@exodus/bytes@1.16.0(@noble/hashes@2.5.0)':
+  '@exodus/bytes@1.16.0(@noble/hashes@2.5.1)':
     optionalDependencies:
-      '@noble/hashes': 2.5.0
+      '@noble/hashes': 2.5.1
 
   '@fastify/ajv-compiler@4.0.9':
     dependencies:
@@ -6380,7 +6393,7 @@ snapshots:
     dependencies:
       '@noble/ciphers': 2.5.0
       '@noble/curves': 2.5.1
-      '@noble/hashes': 2.5.0
+      '@noble/hashes': 2.5.1
       '@noble/post-quantum': 0.7.1
       '@peculiar/asn1-cms': 3.1.1(@peculiar/asn1-schema@3.1.1(asn1js@4.1.0))(asn1js@4.1.0)
       '@peculiar/asn1-ecc': 3.1.1(@peculiar/asn1-schema@3.1.1(asn1js@4.1.0))(asn1js@4.1.0)
@@ -7410,9 +7423,9 @@ snapshots:
 
   '@stellar/stellar-sdk@17.5.0':
     dependencies:
-      '@exodus/bytes': 1.16.0(@noble/hashes@2.5.0)
+      '@exodus/bytes': 1.16.0(@noble/hashes@2.5.1)
       '@noble/ed25519': 3.3.0
-      '@noble/hashes': 2.5.0
+      '@noble/hashes': 2.5.1
       '@stellar/js-xdr': 5.0.0
       '@types/json-schema': 7.0.15
       axios: 1.20.0

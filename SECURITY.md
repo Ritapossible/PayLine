@@ -74,7 +74,7 @@ The contracts limit what each key can do, but several facts on chain are still o
 
 It cannot touch payees, destinations, payroll legs, the treasury's money, the fee, the oracle guard, or a receipt's amounts and rates once written (receipts are append-only; only the bank outcome is added, once).
 
-**Rate-feed publisher.** Publishes the naira price the oracle guard compares against. It runs from the anchor host today, so the guard checks PayLine against PayLine (`docs/ORACLE.md`): a compromised anchor host could publish a matching bad price and quote, and short payees by up to the executed band (700 bps on new deployments, 500 bps on the 21 Dec one) per leg. An independent naira feed is required before mainnet.
+**Rate-feed publisher.** Publishes the naira price the oracle guard compares against. Since 22 Dec it is its own service with its own key, apart from the anchor (which refuses the key in production), and it publishes only the average of CoinGecko and Coinbase when they agree within 1.5% (`docs/ORACLE.md`). A break-in on the anchor alone, or one bad price source, can no longer move the price. The key is still PayLine's: control of both the feed service and the anchor (one VPS on the hosted demo) could publish a matching bad price and quote, and short payees by up to the executed band (700 bps on new deployments, 500 bps on the 21 Dec one) per leg. An independent naira feed is required before mainnet.
 
 **Bank-proof attestor** (Reclaim's key, fixed at deploy). A proof shows the bank accepted (or settled) a transfer of the receipt's amount with the receipt's reference. It does **not** show which account received the naira (`docs/BANK_PROOF.md`). A dishonest attestor could sign a false claim.
 

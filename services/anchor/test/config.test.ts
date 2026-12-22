@@ -36,14 +36,12 @@ describe("anchor config for a deployment", () => {
     expect(() => readConfig({ ...base(), PROOF_SECRET: hex })).toThrow(/differ from BANK_REF_SECRET/);
   });
 
-  it("publishes the naira price only with both feed settings and a key of its own", () => {
-    expect(readConfig(base()).rateFeed).toBeUndefined();
+  it("never holds the naira feed's key on a server: the feed service publishes the price", () => {
     const feed = { RATE_FEED_SECRET: Keypair.random().secret(), RATE_FEED_CONTRACT_ID: "CBNM2GO7XL2QZQUQRPIXTKCWBGCJO2O7G45O4EGGU76Q2TFDXFN5HUDP" };
-    expect(readConfig({ ...base(), ...feed }).rateFeed).toMatchObject({ contractId: feed.RATE_FEED_CONTRACT_ID, intervalMs: 1_800_000 });
-    expect(() => readConfig({ ...base(), RATE_FEED_SECRET: feed.RATE_FEED_SECRET })).toThrow(/both/);
-    expect(() => readConfig({ ...base(), ...feed, RATE_FEED_CONTRACT_ID: "nope" })).toThrow(/contract address/);
-    const env = base();
-    expect(() => readConfig({ ...env, ...feed, RATE_FEED_SECRET: env["SETTLER_SECRET"] })).toThrow(/its own key/);
+    expect(() => readConfig({ ...base(), ...feed, NODE_ENV: "production" })).toThrow(/must not be in the anchor's env/);
+    // Development's single .env holds every key; the anchor just leaves it unused.
+    expect(() => readConfig({ ...base(), ...feed })).not.toThrow();
+    expect(readConfig({ ...base(), ...feed })).not.toHaveProperty("rateFeed");
   });
 
   it("proves bank transfers only with both a Reclaim org token and the proof contract", () => {

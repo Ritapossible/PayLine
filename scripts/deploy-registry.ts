@@ -25,7 +25,7 @@ import {
   REFLECTOR_TESTNET_CEX,
   ROOT,
   deployWasm,
-  fetchNairaPrice,
+  fetchAgreedNairaPrice,
   mergeDeploy,
   oracleAsset,
   publishNairaPrice,
@@ -40,7 +40,7 @@ import { EnvFile } from "./lib/env-file.js";
 const WASM_DIR = resolve(ROOT, "contracts/target/wasm32v1-none/release");
 const FEE_BPS = 50; // 0.5%, shown on every receipt as its own line
 /**
- * The naira feed is published every 30 minutes (RATE_FEED_INTERVAL_MS on the anchor). Each publish
+ * The naira feed is published every 30 minutes (RATE_FEED_INTERVAL_MS on the feed service). Each publish
  * pays testnet storage rent, which was over 100 XLM a time in December 2026, and the naira's
  * market price moves slowly, so every 10 minutes cost more than it bought.
  */
@@ -117,7 +117,7 @@ async function main(): Promise<void> {
         asset: "NGN",
         decimals: FEED_DECIMALS,
         resolution: FEED_RESOLUTION,
-        source: "CoinGecko usd-coin in NGN and USD",
+        source: "average of CoinGecko and Coinbase USDC in NGN and USD, published only when they agree",
       },
     });
     console.log(`payline_rate_feed ${feedId}`);
@@ -125,7 +125,7 @@ async function main(): Promise<void> {
 
   // The registry refuses naira legs until both feeds have a fresh price.
   // CoinGecko refreshes every few minutes; the feed only takes newer prices.
-  const price = await fetchNairaPrice();
+  const price = await fetchAgreedNairaPrice();
   const published = BigInt((await read(treasury.publicKey(), feedId, "last_timestamp")) as bigint | number);
   if (BigInt(price.observedAt) > published) {
     const publishTx = await publishNairaPrice(publisher, feedId, price, Math.floor(Date.now() / 1000));
