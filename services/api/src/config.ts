@@ -65,6 +65,21 @@ export interface ApiConfig {
    * /v1/passkey-wallet routes) until PASSKEY_RELAYER_SECRET is set.
    */
   readonly passkey?: PasskeyConfig;
+  /**
+   * The hosted demo payroll (POST /v1/demo/payroll): the registry's treasury,
+   * which must not be its admin. Off (no /v1/demo routes) until
+   * API_DEMO_PAYROLL_SECRET is set.
+   */
+  readonly demoPayroll?: DemoPayrollConfig;
+}
+
+export interface DemoPayrollConfig {
+  readonly treasury: Keypair;
+  /** Gross pay per payee, in USDC stroops. */
+  readonly grossUsdc: bigint;
+  readonly maxPayees: number;
+  readonly minIntervalMs: number;
+  readonly maxRunsPerDay: number;
 }
 
 export interface PasskeyConfig {
@@ -100,7 +115,10 @@ export class ConfigError extends Error {
 
 /** Loads the repository's .env (if present) without overriding variables already set. */
 export function loadEnvFile(root: string): void {
-  const file = resolve(root, ".env");
+  // PAYLINE_ENV=hosted reads .env.hosted: the hosted demo's own keys and contracts, kept apart from development's.
+  const name = process.env["PAYLINE_ENV"]?.trim();
+  if (name && !/^[a-z][a-z0-9-]{0,30}$/.test(name)) throw new Error("PAYLINE_ENV must be a short lowercase name such as hosted");
+  const file = resolve(root, name ? `.env.${name}` : ".env");
   if (existsSync(file)) process.loadEnvFile(file);
 }
 
@@ -230,6 +248,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
   const privyAppId = env["PRIVY_APP_ID"]?.trim();
   const cctp = readCctpConfig(env);
   const passkey = readPasskeyConfig(env);
+  const demoPayroll = readDemoPayrollConfig(env);
   const proofSecret = env["PROOF_SECRET"]?.trim();
   if (proofSecret && Buffer.byteLength(proofSecret) < 32) throw new ConfigError("PROOF_SECRET must be at least 32 bytes");
   const dbConnectTimeoutMs = millis(env, "DATABASE_CONNECT_TIMEOUT_MS", 10_000, 500, 120_000);
@@ -260,7 +279,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     webhookSecret,
     webhookAllowPrivate: allowPrivate === "true",
   };
-  return { ...config, ...(privyAppId ? { privyAppId } : {}), ...(cctp ? { cctp } : {}), ...(proofSecret ? { proofSecret } : {}), ...(passkey ? { passkey } : {}) };
+  return { ...config, ...(privyAppId ? { privyAppId } : {}), ...(cctp ? { cctp } : {}), ...(proofSecret ? { proofSecret } : {}), ...(passkey ? { passkey } : {}), ...(demoPayroll ? { demoPayroll } : {}) };
 }
 
 export function readCctpConfig(env: NodeJS.ProcessEnv): CctpConfig | undefined {
@@ -277,6 +296,29 @@ export function readCctpConfig(env: NodeJS.ProcessEnv): CctpConfig | undefined {
   const finalityRaw = env["CCTP_MIN_FINALITY"]?.trim() || "2000";
   if (finalityRaw !== "1000" && finalityRaw !== "2000") throw new ConfigError("CCTP_MIN_FINALITY must be 2000 (Standard) or 1000 (Fast)");
   return { relayer: Keypair.fromSecret(relayer), irisUrl, maxFeeUnits, minFinality: Number(finalityRaw) };
+}
+
+export function readDemoPayrollConfig(env: NodeJS.ProcessEnv): DemoPayrollConfig | undefined {
+  const secret = env["API_DEMO_PAYROLL_SECRET"]?.trim();
+  if (!secret) return undefined;
+  if (!StrKey.isValidEd25519SecretSeed(secret)) throw new ConfigError("API_DEMO_PAYROLL_SECRET is not a Stellar secret key");
+  const grossRaw = env["API_DEMO_PAYROLL_GROSS_USDC"]?.trim() || "1";
+  const gross = /^([0-9]{1,4})(?:\.([0-9]{1,7}))?$/.exec(grossRaw);
+  const grossUsdc = gross ? BigInt(gross[1] ?? "0") * 10_000_000n + BigInt((gross[2] ?? "").padEnd(7, "0")) : 0n;
+  if (grossUsdc <= 0n || grossUsdc > 100n * 10_000_000n) throw new ConfigError("API_DEMO_PAYROLL_GROSS_USDC must be a USDC amount above 0 and at most 100");
+  const whole = (name: string, fallback: number, min: number, max: number): number => {
+    const raw = env[name]?.trim() || String(fallback);
+    const value = Number(raw);
+    if (!/^[0-9]+$/.test(raw) || value < min || value > max) throw new ConfigError(`${name} must be a whole number from ${min} to ${max}`);
+    return value;
+  };
+  return {
+    treasury: Keypair.fromSecret(secret),
+    grossUsdc,
+    maxPayees: whole("API_DEMO_PAYROLL_MAX_PAYEES", 3, 1, 10),
+    minIntervalMs: whole("API_DEMO_PAYROLL_MIN_INTERVAL_SECONDS", 300, 30, 86_400) * 1000,
+    maxRunsPerDay: whole("API_DEMO_PAYROLL_MAX_RUNS_PER_DAY", 24, 1, 500),
+  };
 }
 
 export function readPasskeyConfig(env: NodeJS.ProcessEnv): PasskeyConfig | undefined {

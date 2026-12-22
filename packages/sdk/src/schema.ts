@@ -851,6 +851,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/demo/payroll": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The hosted demo payroll's treasury, balance and next allowed run (120 a minute per caller)
+         * @description Only on the hosted demo (API_DEMO_PAYROLL_SECRET set). The demo treasury is the registry's
+         *     treasury, never its admin, and holds a small testnet balance.
+         */
+        get: operations["getDemoPayroll"];
+        put?: never;
+        /**
+         * Runs the demo payroll for the seeded team, signed by the server (3 a minute per caller)
+         * @description No sign-in and no body: the server pays the first ready demo payees a fixed gross each, in one
+         *     `run_payroll` call it signs with the demo treasury, and answers with the run as it landed.
+         *     Runs are spaced out (API_DEMO_PAYROLL_MIN_INTERVAL_SECONDS) and capped per 24 hours
+         *     (API_DEMO_PAYROLL_MAX_RUNS_PER_DAY) across every caller; over either, 429. The answer carries
+         *     amounts, statuses and transaction links, never names, wallets or bank details.
+         */
+        post: operations["runDemoPayroll"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/x402/payouts": {
         parameters: {
             query?: never;
@@ -1046,7 +1075,7 @@ export interface components {
         };
         Error: {
             /** @enum {string} */
-            code: "invalid_request" | "unauthorized" | "invalid_key" | "forbidden" | "not_found" | "quote_expired" | "identity_in_use" | "identity_conflict" | "idempotency_conflict" | "quote_used" | "reference_used" | "account_not_found" | "invalid_amount" | "over_payment_limit" | "over_daily_limit" | "over_key_limit" | "over_wallet_limit" | "payer_busy" | "too_many_keys" | "too_many_endpoints" | "too_many_funding_intents" | "burn_already_linked" | "invalid_claim" | "receipt_not_paid" | "receipt_not_committed" | "claim_not_provable" | "private_proofs_unavailable" | "rate_check_failed" | "rate_limited" | "relayer_budget_exceeded" | "upstream_error" | "bank_unavailable" | "anchor_unavailable" | "anchor_busy" | "sign_in_unavailable" | "chain_unavailable" | "destination_changed" | "transaction_expired" | "transaction_mismatch" | "payee_not_ready" | "treasury_short" | "bank_account_unknown" | "x402_unavailable" | "internal";
+            code: "invalid_request" | "unauthorized" | "invalid_key" | "forbidden" | "not_found" | "quote_expired" | "identity_in_use" | "identity_conflict" | "idempotency_conflict" | "quote_used" | "reference_used" | "account_not_found" | "invalid_amount" | "over_payment_limit" | "over_daily_limit" | "over_key_limit" | "over_wallet_limit" | "payer_busy" | "too_many_keys" | "too_many_endpoints" | "too_many_funding_intents" | "burn_already_linked" | "invalid_claim" | "receipt_not_paid" | "receipt_not_committed" | "demo_not_ready" | "claim_not_provable" | "private_proofs_unavailable" | "rate_check_failed" | "rate_limited" | "relayer_budget_exceeded" | "upstream_error" | "bank_unavailable" | "anchor_unavailable" | "anchor_busy" | "sign_in_unavailable" | "chain_unavailable" | "destination_changed" | "transaction_expired" | "transaction_mismatch" | "payee_not_ready" | "treasury_short" | "bank_account_unknown" | "x402_unavailable" | "internal";
             message: string;
             network?: components["schemas"]["Network"];
         };
@@ -3158,6 +3187,98 @@ export interface operations {
                 };
             };
             429: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    getDemoPayroll: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The demo payroll's state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        treasury: string;
+                        /** Format: uri */
+                        treasury_url: string;
+                        usdc_balance: components["schemas"]["Usdc"];
+                        gross_usdc_per_payee: components["schemas"]["Usdc"];
+                        /** @description Payees the next run pays. */
+                        ready_payees: number;
+                        /** @description Runs in the last 24 hours. */
+                        runs_today: number;
+                        max_runs_per_day: number;
+                        /**
+                         * Format: date-time
+                         * @description Null when a run is allowed now.
+                         */
+                        next_run_at: string | null;
+                    };
+                };
+            };
+            409: components["responses"]["Error"];
+            429: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    runDemoPayroll: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run, after its transactions were sent. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        id: string;
+                        run_id: string;
+                        status: components["schemas"]["PayrollRunStatus"];
+                        reference_rate: components["schemas"]["Rate"];
+                        totals: {
+                            gross_usdc: components["schemas"]["Usdc"];
+                            fee_usdc: components["schemas"]["Usdc"];
+                            total_usdc: components["schemas"]["Usdc"];
+                            naira_leg_usdc: components["schemas"]["Usdc"];
+                            usdc_leg_usdc: components["schemas"]["Usdc"];
+                            amount_ngn: components["schemas"]["Ngn"];
+                        };
+                        legs: {
+                            payee_id: number;
+                            status: components["schemas"]["PayrollLegStatus"];
+                            naira_bps: number;
+                            gross_usdc: components["schemas"]["Usdc"];
+                        }[];
+                        transactions: {
+                            /** @enum {string} */
+                            status: "prepared" | "submitting" | "pending" | "succeeded" | "failed" | "expired";
+                            hash: string;
+                            /** Format: uri */
+                            url: string | null;
+                        }[];
+                        /** Format: date-time */
+                        created_at: string;
+                        network: components["schemas"]["Network"];
+                    };
+                };
+            };
+            409: components["responses"]["Error"];
+            429: components["responses"]["Error"];
+            502: components["responses"]["Error"];
             503: components["responses"]["Error"];
         };
     };

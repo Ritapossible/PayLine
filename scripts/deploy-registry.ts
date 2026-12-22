@@ -11,8 +11,11 @@
  *   by RATE_FEED_SECRET from CoinGecko's market price. No public Stellar
  *   oracle carries NGN on testnet.
  *
- * Testnet roles: the treasury account is both admin and treasury for the
- * demo employer. Real employers use their own passkey smart account.
+ * Roles: the admin is REGISTRY_ADMIN_SECRET when it is set (the hosted demo,
+ * PAYLINE_ENV=hosted), so the treasury's key can sign payroll on a server
+ * without being able to invite payees; otherwise, in development, the
+ * treasury account is both admin and treasury. Real employers use their own
+ * passkey smart account.
  */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -29,6 +32,8 @@ import {
   rateGuard,
   read,
   type RateGuard,
+  ENV_FILE,
+  paylineEnv,
 } from "@payline/stellar";
 import { EnvFile } from "./lib/env-file.js";
 
@@ -76,12 +81,15 @@ async function deployFeed(deployer: Keypair, publisher: string): Promise<{ contr
 }
 
 async function main(): Promise<void> {
-  const env = new EnvFile(resolve(ROOT, ".env"));
+  const env = new EnvFile(ENV_FILE);
   const publicKey = (name: string) => Keypair.fromSecret(env.require(name)).publicKey();
   const treasury = Keypair.fromSecret(env.require("TREASURY_SECRET"));
+  const adminSecret = env.get("REGISTRY_ADMIN_SECRET");
+  const admin = adminSecret === undefined ? treasury : Keypair.fromSecret(adminSecret);
+  if (paylineEnv() !== null && admin === treasury) throw new Error(`REGISTRY_ADMIN_SECRET is not set in ${ENV_FILE}; run pnpm setup:testnet with the same PAYLINE_ENV first`);
   const publisher = Keypair.fromSecret(env.require("RATE_FEED_SECRET"));
   const roles = {
-    admin: treasury.publicKey(),
+    admin: admin.publicKey(),
     treasury: treasury.publicKey(),
     token: env.require("USDC_CONTRACT_ID"),
     anchor: publicKey("ANCHOR_SECRET"),

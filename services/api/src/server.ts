@@ -10,6 +10,8 @@ import { registerFundingRoutes } from "./routes-funding.js";
 import type { FundingService } from "./funding.js";
 import { registerPasskeyRoutes } from "./routes-passkey.js";
 import type { PasskeyWalletService } from "./passkey-wallets.js";
+import type { DemoPayrollService } from "./demo-payroll.js";
+import { registerDemoRoutes } from "./routes-demo.js";
 import { registerPayrollRoutes } from "./routes-payroll.js";
 import type { PayrollService } from "./payroll.js";
 import { registerPayoutRoutes, type PayoutRoutesOptions } from "./routes-payouts.js";
@@ -43,6 +45,8 @@ export interface ServerOptions {
   readonly webhooks?: WebhookService;
   /** Treasury funding over Circle CCTP; its routes are left out when absent. */
   readonly funding?: FundingService;
+  /** The hosted demo payroll (POST /v1/demo/payroll); its routes are left out when absent. */
+  readonly demoPayroll?: DemoPayrollService;
   /** Passkey wallets for email and Google sign-ins; needs `payroll`. Its routes are left out when absent. */
   readonly passkeyWallets?: PasskeyWalletService;
   /** Proof of reserves and the oracle rate, read from the contract; the route is left out when absent. */
@@ -303,6 +307,7 @@ export function buildServer(o: ServerOptions): FastifyInstance {
     registerPublicRoutes(app, { banks: o.payouts.banks, payouts: o.payouts.payouts, limiter });
   }
   if (o.reserves) registerReservesRoutes(app, { ...o.reserves, limiter });
+  if (o.demoPayroll) registerDemoRoutes(app, { demo: o.demoPayroll, limiter });
   if (o.payroll) registerPayrollRoutes(app, { db: o.db, auth: o.auth, payroll: o.payroll, limiter, ...(o.payouts ? { contractId: o.payouts.contractId } : {}) });
   if (o.passkeyWallets && o.payroll) registerPasskeyRoutes(app, { auth: o.auth, wallets: o.passkeyWallets, payroll: o.payroll, limiter });
   if (o.webhooks) registerWebhookRoutes(app, { auth: o.auth, webhooks: o.webhooks });

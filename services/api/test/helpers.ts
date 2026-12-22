@@ -1,3 +1,4 @@
+import { DemoPayrollService, type DemoPayrollOptions } from "../src/demo-payroll.js";
 import { ChainUnavailable, type ChainReceipt, type ReceiptReader } from "../src/chain-receipts.js";
 import type { PrivateProofOptions } from "../src/private-receipts.js";
 import { dirname, resolve } from "node:path";
@@ -193,6 +194,8 @@ export async function harness(
     trustProxy?: number | readonly string[];
     privateProofs?: Omit<PrivateProofOptions, "contractId">;
     relayerDailyFeeStroops?: bigint;
+    /** Turns on POST /v1/demo/payroll, signed by the fake registry's treasury. */
+    demoPayroll?: Partial<Pick<DemoPayrollOptions, "grossUsdc" | "maxPayees" | "minIntervalMs" | "maxRunsPerDay">>;
   } = {},
 ): Promise<Harness> {
   const db = createDb(url ?? "");
@@ -304,6 +307,22 @@ export async function harness(
       },
     },
     ...(options.passkey === false ? {} : { passkeyWallets }),
+    ...(options.demoPayroll
+      ? {
+          demoPayroll: new DemoPayrollService({
+            db,
+            payroll,
+            treasury: registry.treasury,
+            contractId: CONTRACT_ID,
+            networkPassphrase: Networks.TESTNET,
+            grossUsdc: 10_000_000n,
+            maxPayees: 3,
+            minIntervalMs: 300_000,
+            maxRunsPerDay: 24,
+            ...options.demoPayroll,
+          }),
+        }
+      : {}),
     // Tests share one app and one caller IP, so keyless limits are generous unless a test sets its own.
     ...(options.trustProxy !== undefined ? { trustProxy: options.trustProxy } : {}),
     limiter: new RateLimiter({ limits: { ...GENEROUS, ...options.limits } }),

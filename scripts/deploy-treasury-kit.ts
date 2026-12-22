@@ -16,14 +16,14 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { Keypair } from "@stellar/stellar-sdk";
-import { ROOT, deployWasm, mergeDeploy, uploadWasm } from "@payline/stellar";
+import { ROOT, deployWasm, mergeDeploy, uploadWasm, ENV_FILE } from "@payline/stellar";
 import { EnvFile } from "./lib/env-file.js";
 
 const RELEASE = resolve(ROOT, "contracts/treasury_account/target/wasm32v1-none/release");
 const wasm = (name: string) => readFileSync(resolve(RELEASE, `${name}.wasm`));
 
 async function main(): Promise<void> {
-  const env = new EnvFile(resolve(ROOT, ".env"));
+  const env = new EnvFile(ENV_FILE);
   const feePayer = Keypair.fromSecret(env.require("TREASURY_SECRET"));
 
   const deployed: Record<string, string> = {};

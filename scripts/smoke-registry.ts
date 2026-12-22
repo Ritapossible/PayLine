@@ -8,10 +8,9 @@
  * bank_ref is the HMAC of a placeholder account that is never paid.
  * Transaction hashes are saved under "smoke" in deploy/testnet.json.
  */
-import { resolve } from "node:path";
 import { Keypair, Operation, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { bankRef, fetchCbnUsdRate, formatUnits, parseUsdc } from "@payline/shared";
-import { ROOT, mergeDeploy } from "@payline/stellar";
+import { mergeDeploy, ENV_FILE } from "@payline/stellar";
 import { EnvFile } from "./lib/env-file.js";
 import { destination, optionAddress, payeeKind, payrollLeg, payrollSource, scv } from "@payline/stellar";
 import { call, invoke, read } from "@payline/stellar";
@@ -35,7 +34,7 @@ async function ensureOwner(env: EnvFile): Promise<Keypair> {
 }
 
 async function main(): Promise<void> {
-  const env = new EnvFile(resolve(ROOT, ".env"));
+  const env = new EnvFile(ENV_FILE);
   const contractId = env.require("PAYLINE_CONTRACT_ID");
   const treasury = Keypair.fromSecret(env.require("TREASURY_SECRET"));
   const owner = await ensureOwner(env);

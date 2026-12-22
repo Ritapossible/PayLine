@@ -178,6 +178,10 @@ These stay on your machine and are never set on a server: `TREASURY_SECRET`
 (the employer's treasury signs payroll itself), `FEES_SECRET`,
 `AGENT_DEMO_SECRET` and the `DEMO_*` keys.
 
+A second exception, on the API only: `API_DEMO_PAYROLL_SECRET`, the treasury of the
+**hosted** registry (its own keys and contracts, made with `PAYLINE_ENV=hosted`),
+which is never its admin and holds a small testnet balance. See the variable below.
+
 One exception: `LIVE_DEMO_PAYER_SECRET`, the small test wallet behind the live
 step on `/demo`, goes on the web host as a server-only variable (no
 `NEXT_PUBLIC_` prefix), never on the API. See "Live demo on /demo" below.
@@ -266,6 +270,12 @@ step on `/demo`, goes on the web host as a server-only variable (no
 | `TREASURY_KIT_SPENDING_POLICY` | with the relayer | no | The spending-limit policy contract from `pnpm deploy:treasury-kit` |
 | `TREASURY_KIT_ACCOUNT_WASM_HASH` | with the relayer | no | The wallet code hash (64 hex) from `pnpm deploy:treasury-kit` |
 | `PASSKEY_RELAYER_DAILY_XLM_PER_USER` | no | no | Most XLM the passkey relayer spends on network fees for one person's calls per rolling 24 hours (default 10). Further calls answer `429 relayer_budget_exceeded` |
+| `API_DEMO_PAYROLL_SECRET` | for the hosted demo | **yes** | `S...` secret of the **hosted** registry's treasury (`TREASURY_SECRET` in `.env.hosted`), which turns on `POST /v1/demo/payroll`. The API refuses to start if this key is also the registry's admin, so it can only pay payees whose owners chose their destinations, never invite one. Never the development treasury. Empty: no `/v1/demo` routes |
+| `API_DEMO_PAYROLL_GROSS_USDC` | no | no | Gross USDC each demo payee is paid per run (default 1, at most 100) |
+| `API_DEMO_PAYROLL_MAX_PAYEES` | no | no | Payees per demo run, the first ready ones by id (default 3, 1 to 10) |
+| `API_DEMO_PAYROLL_MIN_INTERVAL_SECONDS` | no | no | Shortest gap between two demo runs, across every caller (default 300) |
+| `API_DEMO_PAYROLL_MAX_RUNS_PER_DAY` | no | no | Most demo runs in any 24 hours, across every caller (default 24) |
+| `PAYLINE_ENV` | no | no | Local tooling only, never on a server: `hosted` makes the scripts and a locally started service read `.env.hosted` and write `deploy/hosted.json`, the hosted demo's own keys and contracts. Unset: `.env` and `deploy/testnet.json` |
 | `PROOF_SECRET` | no | yes | Exactly the anchor's `PROOF_SECRET`. Turns on `GET /v1/receipts/{id}/private-proof`, which builds a Groth16 proof from `packages/zk/artifacts` (answers 503 when empty) |
 
 ### mcp

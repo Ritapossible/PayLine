@@ -21,14 +21,13 @@
  * agent wallet (pnpm setup:testnet). Saves the proof under "agent" in
  * deploy/testnet.json.
  */
-import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { MuxedAccount } from "@stellar/stellar-sdk";
 import { x402Client, x402HTTPClient } from "@x402/core/client";
 import type { PaymentRequired } from "@x402/core/types";
 import { createEd25519Signer } from "@x402/stellar";
 import { ExactStellarScheme } from "@x402/stellar/exact/client";
-import { ROOT, mergeDeploy } from "@payline/stellar";
+import { mergeDeploy, ENV_FILE } from "@payline/stellar";
 import { EnvFile } from "./lib/env-file.js";
 
 const NETWORK = "stellar:testnet";
@@ -38,7 +37,7 @@ const AMOUNT_NGN = "1500";
 /** The most this agent will pay for one payout, whatever a server asks for. */
 const AGENT_MAX_USD = "$5";
 
-const env = new EnvFile(resolve(ROOT, ".env"));
+const env = new EnvFile(ENV_FILE);
 const base = (env.get("API_BASE_URL") ?? `http://localhost:${env.get("API_PORT") ?? "8788"}`).replace(/\/+$/, "");
 const signer = createEd25519Signer(env.require("AGENT_DEMO_SECRET"), NETWORK);
 

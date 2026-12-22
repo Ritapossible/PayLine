@@ -58,7 +58,10 @@ export class ConfigError extends Error {
 
 /** Loads the repository's .env (if present) without overriding variables already set. */
 export function loadEnvFile(root: string): void {
-  const file = resolve(root, ".env");
+  // PAYLINE_ENV=hosted reads .env.hosted: the hosted demo's own keys and contracts, kept apart from development's.
+  const name = process.env["PAYLINE_ENV"]?.trim();
+  if (name && !/^[a-z][a-z0-9-]{0,30}$/.test(name)) throw new Error("PAYLINE_ENV must be a short lowercase name such as hosted");
+  const file = resolve(root, name ? `.env.${name}` : ".env");
   if (existsSync(file)) process.loadEnvFile(file);
 }
 

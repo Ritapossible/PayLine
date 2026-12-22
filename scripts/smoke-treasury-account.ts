@@ -24,13 +24,11 @@
  * Transaction hashes are saved under "treasurySmoke" in deploy/testnet.json.
  */
 import { createHash, generateKeyPairSync, randomBytes, sign as nodeSign } from "node:crypto";
-import { resolve } from "node:path";
 import { Address, Contract, Keypair, nativeToScVal, scValToNative, type xdr } from "@stellar/stellar-sdk";
 import { formatUnits } from "@payline/shared";
 import {
   LEDGERS_PER_DAY,
   NETWORK_PASSPHRASE,
-  ROOT,
   apiKeySigner,
   deployTreasuryAccount,
   mergeDeploy,
@@ -43,6 +41,7 @@ import {
   server,
   treasuryConstructorArgs,
   type TreasurySigner,
+  ENV_FILE,
 } from "@payline/stellar";
 import { invoke } from "@payline/stellar";
 import { EnvFile } from "./lib/env-file.js";
@@ -84,7 +83,7 @@ function softwarePasskey(verifier: string): TreasurySigner {
 }
 
 async function main(): Promise<void> {
-  const env = new EnvFile(resolve(ROOT, ".env"));
+  const env = new EnvFile(ENV_FILE);
   const feePayer = Keypair.fromSecret(env.require("TREASURY_SECRET"));
   const usdc = env.require("USDC_CONTRACT_ID");
   const registry = env.require("PAYLINE_CONTRACT_ID");

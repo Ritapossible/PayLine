@@ -14,7 +14,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Address, Keypair, StrKey, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import { EnvFile } from "./lib/env-file.js";
-import { SimulationFailed, call, deployWasm, invoke, type ResourceReport } from "@payline/stellar";
+import { SimulationFailed, call, deployWasm, invoke, type ResourceReport, ENV_FILE } from "@payline/stellar";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const WASM = resolve(ROOT, "contracts/target/wasm32v1-none/release/payroll_bench.wasm");
@@ -66,7 +66,7 @@ async function attempt(
 }
 
 async function main(): Promise<void> {
-  const env = new EnvFile(resolve(ROOT, ".env"));
+  const env = new EnvFile(ENV_FILE);
   const treasury = Keypair.fromSecret(env.require("TREASURY_SECRET"));
   const anchor = Keypair.fromSecret(env.require("ANCHOR_SECRET")).publicKey();
   const usdcContractId = env.require("USDC_CONTRACT_ID");

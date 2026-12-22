@@ -79,6 +79,8 @@ function bytesOf(v: xdr.ScVal | undefined): Buffer {
 
 export class FakeRegistry implements Registry, WalletChain {
   readonly treasury = Keypair.random();
+  /** The admin, when a test wants it apart from the treasury (as on the hosted registry); otherwise the treasury. */
+  admin: Keypair | null = null;
   /** Pays for calls that passkey wallets sign; never a signer on them. */
   readonly relayer = Keypair.random();
   readonly wallets = new Map<string, FakeWallet>();
@@ -104,7 +106,7 @@ export class FakeRegistry implements Registry, WalletChain {
   config(): Promise<RegistryConfig> {
     if (this.failing) return Promise.reject(new ChainUnavailable("rpc down"));
     const t = this.treasury.publicKey();
-    return Promise.resolve({ admin: t, treasury: t, token: USDC_SAC, anchor: this.anchorAccount, settler: this.anchorAccount, feeTo: this.feeTo, feeBps: 50 });
+    return Promise.resolve({ admin: (this.admin ?? this.treasury).publicKey(), treasury: t, token: USDC_SAC, anchor: this.anchorAccount, settler: this.anchorAccount, feeTo: this.feeTo, feeBps: 50 });
   }
 
   /** An older payline_registry, deployed before bank_proof and expected_usdc_wallet. */
@@ -345,7 +347,7 @@ export class FakeRegistry implements Registry, WalletChain {
     }
     switch (method) {
       case "invite_payee": {
-        if (source !== t) throw new Error("invite_payee must come from the admin");
+        if (source !== (this.admin ?? this.treasury).publicKey()) throw new Error("invite_payee must come from the admin");
         const [owner, kind, agent] = args as [string, number, string | null];
         if (!((kind === 1 && agent !== null && agent !== owner) || (kind === 0 && agent === null))) this.#refuse(RegistryError.InvalidPayee);
         if (dryRun) return this.#nextId;

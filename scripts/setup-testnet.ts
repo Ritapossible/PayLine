@@ -13,9 +13,9 @@
  * which is safe to commit.
  */
 import { randomBytes } from "node:crypto";
-import { resolve } from "node:path";
 import { formatUsdc, parseUsdc } from "@payline/shared";
-import { DEPLOY_FILE, ROOT, mergeDeploy } from "@payline/stellar";
+import { basename } from "node:path";
+import { DEPLOY_FILE, ENV_FILE, mergeDeploy, paylineEnv } from "@payline/stellar";
 import { EnvFile } from "./lib/env-file.js";
 import {
   Asset,
@@ -35,7 +35,7 @@ import {
 const RPC_URL = "https://soroban-testnet.stellar.org";
 
 interface Role {
-  readonly name: "treasury" | "anchor" | "settler" | "fees" | "agent" | "liveDemo" | "relayer" | "passkeyRelayer" | "rateFeed";
+  readonly name: "admin" | "treasury" | "anchor" | "settler" | "fees" | "agent" | "liveDemo" | "relayer" | "passkeyRelayer" | "rateFeed";
   readonly envKey: string;
   /** USDC this account should hold; null means it needs no USDC trustline. */
   readonly usdcTarget: string | null;
@@ -59,12 +59,34 @@ const ROLES: readonly Role[] = [
   { name: "rateFeed", envKey: "RATE_FEED_SECRET", usdcTarget: null },
 ];
 
+/**
+ * The roles for this deployment. A named one (PAYLINE_ENV=hosted) also gets
+ * its own registry admin (REGISTRY_ADMIN_SECRET), which stays on this machine,
+ * so the treasury can sign payroll on a server without being able to invite
+ * payees. TREASURY_USDC_TARGET and ANCHOR_USDC_TARGET in the env file override
+ * the USDC targets (the hosted demo's treasury holds little).
+ */
+function rolesFor(env: EnvFile): Role[] {
+  const named = paylineEnv() !== null;
+  const target = (name: string, fallback: string) => {
+    const value = env.get(name);
+    if (value !== undefined && !/^[0-9]{1,6}$/.test(value)) throw new Error(`${name} must be a whole USDC amount`);
+    return value ?? fallback;
+  };
+  const roles = ROLES.map((r) =>
+    r.name === "treasury" ? { ...r, usdcTarget: target("TREASURY_USDC_TARGET", named ? "50" : "2000") }
+    : r.name === "anchor" ? { ...r, usdcTarget: target("ANCHOR_USDC_TARGET", named ? "100" : "1000") }
+    : r,
+  );
+  return named ? [{ name: "admin", envKey: "REGISTRY_ADMIN_SECRET", usdcTarget: null }, ...roles] : roles;
+}
+
 function keypairFor(env: EnvFile, role: Role): Keypair {
   const existing = env.get(role.envKey);
   if (existing !== undefined) return Keypair.fromSecret(existing);
   const created = Keypair.random();
   env.set(role.envKey, created.secret());
-  console.log(`  created a new ${role.name} keypair (secret saved to .env)`);
+  console.log(`  created a new ${role.name} keypair (secret saved to ${basename(ENV_FILE)})`);
   return created;
 }
 
@@ -116,10 +138,10 @@ async function ensureUsdc(role: Role, keypair: Keypair, target: string): Promise
 }
 
 async function main(): Promise<void> {
-  const env = new EnvFile(resolve(ROOT, ".env"));
+  const env = new EnvFile(ENV_FILE);
   const accounts: Record<string, string> = {};
 
-  for (const role of ROLES) {
+  for (const role of rolesFor(env)) {
     console.log(`${role.name}:`);
     const keypair = keypairFor(env, role);
     accounts[role.name] = keypair.publicKey();
@@ -130,45 +152,45 @@ async function main(): Promise<void> {
 
   if (env.get("BANK_REF_SECRET") === undefined) {
     env.set("BANK_REF_SECRET", randomBytes(32).toString("hex"));
-    console.log("created BANK_REF_SECRET (saved to .env)");
+    console.log(`created BANK_REF_SECRET (saved to ${basename(ENV_FILE)})`);
   }
   // SEP-10: the anchor signs login challenges with its own key (never funded,
   // never holds money) and signs tokens with a separate secret.
   if (env.get("SEP10_SIGNING_SECRET") === undefined) {
     env.set("SEP10_SIGNING_SECRET", Keypair.random().secret());
-    console.log("created SEP10_SIGNING_SECRET (saved to .env)");
+    console.log(`created SEP10_SIGNING_SECRET (saved to ${basename(ENV_FILE)})`);
   }
   if (env.get("SEP10_JWT_SECRET") === undefined) {
     env.set("SEP10_JWT_SECRET", randomBytes(32).toString("hex"));
-    console.log("created SEP10_JWT_SECRET (saved to .env)");
+    console.log(`created SEP10_JWT_SECRET (saved to ${basename(ENV_FILE)})`);
   }
   // The API has its own Stellar sign-in key and token secret, apart from the anchor's.
   if (env.get("API_SEP10_SIGNING_SECRET") === undefined) {
     env.set("API_SEP10_SIGNING_SECRET", Keypair.random().secret());
-    console.log("created API_SEP10_SIGNING_SECRET (saved to .env)");
+    console.log(`created API_SEP10_SIGNING_SECRET (saved to ${basename(ENV_FILE)})`);
   }
   if (env.get("API_SESSION_SECRET") === undefined) {
     env.set("API_SESSION_SECRET", randomBytes(32).toString("hex"));
-    console.log("created API_SESSION_SECRET (saved to .env)");
+    console.log(`created API_SESSION_SECRET (saved to ${basename(ENV_FILE)})`);
   }
   // The API signs in to the anchor (SEP-10) with its own key. It never holds money.
   if (env.get("API_ANCHOR_CLIENT_SECRET") === undefined) {
     env.set("API_ANCHOR_CLIENT_SECRET", Keypair.random().secret());
-    console.log("created API_ANCHOR_CLIENT_SECRET (saved to .env)");
+    console.log(`created API_ANCHOR_CLIENT_SECRET (saved to ${basename(ENV_FILE)})`);
   }
   if (env.get("API_ACCOUNT_REF_SECRET") === undefined) {
     env.set("API_ACCOUNT_REF_SECRET", randomBytes(32).toString("hex"));
-    console.log("created API_ACCOUNT_REF_SECRET (saved to .env)");
+    console.log(`created API_ACCOUNT_REF_SECRET (saved to ${basename(ENV_FILE)})`);
   }
   // Webhook endpoint secrets are derived from this key, so none is stored in the database.
   if (env.get("API_WEBHOOK_SECRET") === undefined) {
     env.set("API_WEBHOOK_SECRET", randomBytes(32).toString("hex"));
-    console.log("created API_WEBHOOK_SECRET (saved to .env)");
+    console.log(`created API_WEBHOOK_SECRET (saved to ${basename(ENV_FILE)})`);
   }
   // Private receipts: the anchor and the API share it. Never change it once receipts are committed.
   if (env.get("PROOF_SECRET") === undefined) {
     env.set("PROOF_SECRET", randomBytes(32).toString("hex"));
-    console.log("created PROOF_SECRET (saved to .env)");
+    console.log(`created PROOF_SECRET (saved to ${basename(ENV_FILE)})`);
   }
 
   const usdcContractId = USDC.contractId(NETWORK_PASSPHRASE);

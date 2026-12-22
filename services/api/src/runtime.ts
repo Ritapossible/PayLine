@@ -12,13 +12,14 @@ import { AnchorClient } from "./anchor.js";
 import { CachedReceiptReader, RpcReceiptReader } from "./chain-receipts.js";
 import { Authenticator } from "./auth.js";
 import { Banks } from "./banks.js";
-import type { ApiConfig } from "./config.js";
+import { ConfigError, type ApiConfig } from "./config.js";
+import { DemoPayrollService } from "./demo-payroll.js";
 import { createDb, LOCK_RELAYER, withAdvisoryLock, type Db } from "./db.js";
 import { FundingService } from "./funding.js";
 import { PayoutService } from "./payouts.js";
 import { PayrollService } from "./payroll.js";
 import { PasskeyWalletService } from "./passkey-wallets.js";
-import { RpcRegistry, requireCurrentRegistry } from "./registry.js";
+import { RpcRegistry, requireCurrentRegistry, type Registry } from "./registry.js";
 import { PrivyVerifier } from "./privy.js";
 import { buildServer } from "./server.js";
 import { WebhookService } from "./webhooks.js";
@@ -59,7 +60,7 @@ export interface Runtime {
   readonly webhooks: WebhookService;
   readonly payroll: PayrollService;
   readonly funding?: FundingService;
-  /** Refuses (throws) when PAYLINE_CONTRACT_ID is an older payline_registry than this API needs. */
+  /** Refuses (throws) when PAYLINE_CONTRACT_ID is an older payline_registry than this API needs, or the demo payroll key could do more than pay. */
   checkRegistry(): Promise<void>;
   http(logger: boolean): FastifyInstance;
 }
@@ -185,6 +186,10 @@ export async function createRuntime(config: ApiConfig, options: RuntimeOptions =
       })
     : undefined;
 
+  const demoPayroll = config.demoPayroll
+    ? new DemoPayrollService({ db, payroll, contractId: config.contractId, networkPassphrase: Networks.TESTNET, ...config.demoPayroll })
+    : undefined;
+
   const webhooks = new WebhookService({ db, secretKey: config.webhookSecret, allowPrivate: config.webhookAllowPrivate });
 
   const funding = config.cctp
@@ -205,7 +210,10 @@ export async function createRuntime(config: ApiConfig, options: RuntimeOptions =
     webhooks,
     payroll,
     ...(funding ? { funding } : {}),
-    checkRegistry: () => requireCurrentRegistry(registry, log),
+    checkRegistry: async () => {
+      await requireCurrentRegistry(registry, log);
+      if (config.demoPayroll) await requireDemoTreasury(registry, config.demoPayroll.treasury.publicKey());
+    },
     http: (logger) =>
       buildServer({
         db,
@@ -224,10 +232,24 @@ export async function createRuntime(config: ApiConfig, options: RuntimeOptions =
         reserves: { reader: chainReceipts, contractId: config.contractId },
         ...(funding ? { funding } : {}),
         ...(passkeyWallets ? { passkeyWallets } : {}),
+        ...(demoPayroll ? { demoPayroll } : {}),
         ...(options.worker ? { worker: options.worker } : {}),
         logger,
       }),
   };
+}
+
+/**
+ * The demo payroll key must be the registry's treasury and must not be its
+ * admin: the API then holds a key that can only pay payees whose owners chose
+ * their destinations, never invite one. Refuses to start otherwise.
+ */
+export async function requireDemoTreasury(registry: Pick<Registry, "config">, account: string): Promise<void> {
+  const config = await registry.config();
+  if (config.treasury !== account) throw new ConfigError(`API_DEMO_PAYROLL_SECRET is ${account}, not the registry's treasury ${config.treasury}`);
+  if (config.admin === account) {
+    throw new ConfigError("API_DEMO_PAYROLL_SECRET is also the registry's admin; deploy the hosted registry with a separate admin (REGISTRY_ADMIN_SECRET) before turning the demo payroll on");
+  }
 }
 
 /**

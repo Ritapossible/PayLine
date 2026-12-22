@@ -11,7 +11,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { Address, Keypair } from "@stellar/stellar-sdk";
 import { NOMBA_TRANSFER_ENDPOINT } from "@payline/bank-rail";
-import { ROOT, bankProofConstructorArgs, deployWasm, mergeDeploy, read } from "@payline/stellar";
+import { ROOT, bankProofConstructorArgs, deployWasm, mergeDeploy, read, ENV_FILE } from "@payline/stellar";
 import { EnvFile } from "./lib/env-file.js";
 
 const WASM = resolve(ROOT, "contracts/target/wasm32v1-none/release/payline_bank_proof.wasm");
@@ -23,7 +23,7 @@ const WASM = resolve(ROOT, "contracts/target/wasm32v1-none/release/payline_bank_
 const RECLAIM_ATTESTORS = ["0x244897572368eadf65bfbc5aec98d8e5443a9072"];
 
 async function main(): Promise<void> {
-  const env = new EnvFile(resolve(ROOT, ".env"));
+  const env = new EnvFile(ENV_FILE);
   const deployer = Keypair.fromSecret(env.require("TREASURY_SECRET"));
   const registry = env.require("PAYLINE_CONTRACT_ID");
 

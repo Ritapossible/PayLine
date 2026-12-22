@@ -1317,6 +1317,95 @@ paths:
         "429": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 
+  /v1/demo/payroll:
+    get:
+      tags: [Payroll]
+      operationId: getDemoPayroll
+      summary: The hosted demo payroll's treasury, balance and next allowed run (120 a minute per caller)
+      description: |
+        Only on the hosted demo (API_DEMO_PAYROLL_SECRET set). The demo treasury is the registry's
+        treasury, never its admin, and holds a small testnet balance.
+      security: []
+      responses:
+        "200":
+          description: The demo payroll's state.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [treasury, treasury_url, usdc_balance, gross_usdc_per_payee, ready_payees, runs_today, max_runs_per_day, next_run_at]
+                properties:
+                  treasury: { type: string }
+                  treasury_url: { type: string, format: uri }
+                  usdc_balance: { $ref: "#/components/schemas/Usdc" }
+                  gross_usdc_per_payee: { $ref: "#/components/schemas/Usdc" }
+                  ready_payees: { type: integer, description: Payees the next run pays. }
+                  runs_today: { type: integer, description: Runs in the last 24 hours. }
+                  max_runs_per_day: { type: integer }
+                  next_run_at: { type: [string, "null"], format: date-time, description: Null when a run is allowed now. }
+        "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [Payroll]
+      operationId: runDemoPayroll
+      summary: Runs the demo payroll for the seeded team, signed by the server (3 a minute per caller)
+      description: |
+        No sign-in and no body: the server pays the first ready demo payees a fixed gross each, in one
+        `run_payroll` call it signs with the demo treasury, and answers with the run as it landed.
+        Runs are spaced out (API_DEMO_PAYROLL_MIN_INTERVAL_SECONDS) and capped per 24 hours
+        (API_DEMO_PAYROLL_MAX_RUNS_PER_DAY) across every caller; over either, 429. The answer carries
+        amounts, statuses and transaction links, never names, wallets or bank details.
+      security: []
+      responses:
+        "201":
+          description: The run, after its transactions were sent.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, run_id, status, reference_rate, totals, legs, transactions, created_at, network]
+                properties:
+                  id: { type: string }
+                  run_id: { type: string }
+                  status: { $ref: "#/components/schemas/PayrollRunStatus" }
+                  reference_rate: { $ref: "#/components/schemas/Rate" }
+                  totals:
+                    type: object
+                    required: [gross_usdc, fee_usdc, total_usdc, naira_leg_usdc, usdc_leg_usdc, amount_ngn]
+                    properties:
+                      gross_usdc: { $ref: "#/components/schemas/Usdc" }
+                      fee_usdc: { $ref: "#/components/schemas/Usdc" }
+                      total_usdc: { $ref: "#/components/schemas/Usdc" }
+                      naira_leg_usdc: { $ref: "#/components/schemas/Usdc" }
+                      usdc_leg_usdc: { $ref: "#/components/schemas/Usdc" }
+                      amount_ngn: { $ref: "#/components/schemas/Ngn" }
+                  legs:
+                    type: array
+                    items:
+                      type: object
+                      required: [payee_id, status, naira_bps, gross_usdc]
+                      properties:
+                        payee_id: { type: integer }
+                        status: { $ref: "#/components/schemas/PayrollLegStatus" }
+                        naira_bps: { type: integer }
+                        gross_usdc: { $ref: "#/components/schemas/Usdc" }
+                  transactions:
+                    type: array
+                    items:
+                      type: object
+                      required: [status, hash, url]
+                      properties:
+                        status: { type: string, enum: [prepared, submitting, pending, succeeded, failed, expired] }
+                        hash: { type: string }
+                        url: { type: [string, "null"], format: uri }
+                  created_at: { type: string, format: date-time }
+                  network: { $ref: "#/components/schemas/Network" }
+        "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
   /v1/x402/payouts:
     post:
       tags: [Agents]
@@ -1591,6 +1680,7 @@ components:
             - invalid_claim
             - receipt_not_paid
             - receipt_not_committed
+            - demo_not_ready
             - claim_not_provable
             - private_proofs_unavailable
             - rate_check_failed
