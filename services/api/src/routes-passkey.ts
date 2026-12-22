@@ -99,7 +99,7 @@ export function registerPasskeyRoutes(app: FastifyInstance, o: PasskeyRoutesOpti
         clientDataJson: b.client_data_json,
         signature: b.signature,
         dailyLimitUsdc: b.daily_limit_usdc,
-      });
+      }, request.ip);
       return reply.status(201).send(walletBody(wallet));
     },
   );

@@ -163,4 +163,13 @@ describe("passkey relayer fee limits", () => {
     expect(() => readPasskeyConfig(kit({ PASSKEY_RELAYER_MAX_FEE_XLM: "0" }))).toThrow(/PASSKEY_RELAYER_MAX_FEE_XLM/);
     expect(() => readPasskeyConfig(kit({ PASSKEY_RELAYER_MAX_FEE_XLM: "lots" }))).toThrow(ConfigError);
   });
+
+  it("caps the relayer for everyone: 2,000 XLM a day, 150 XLM a wallet, 3 wallets per IP, unless told otherwise", () => {
+    expect(readPasskeyConfig(kit())).toMatchObject({ totalDailyFeeStroops: 20_000_000_000n, walletDeployMaxFeeStroops: 1_500_000_000n, walletsPerIpDaily: 3 });
+    expect(
+      readPasskeyConfig(kit({ PASSKEY_RELAYER_DAILY_XLM_TOTAL: "5000", PASSKEY_WALLET_DEPLOY_MAX_XLM: "200", PASSKEY_WALLETS_PER_IP_PER_DAY: "10" })),
+    ).toMatchObject({ totalDailyFeeStroops: 50_000_000_000n, walletDeployMaxFeeStroops: 2_000_000_000n, walletsPerIpDaily: 10 });
+    expect(() => readPasskeyConfig(kit({ PASSKEY_WALLETS_PER_IP_PER_DAY: "0" }))).toThrow(/PASSKEY_WALLETS_PER_IP_PER_DAY/);
+    expect(() => readPasskeyConfig(kit({ PASSKEY_RELAYER_DAILY_XLM_TOTAL: "-1" }))).toThrow(/PASSKEY_RELAYER_DAILY_XLM_TOTAL/);
+  });
 });

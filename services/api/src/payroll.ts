@@ -18,6 +18,7 @@ import { big, withTransaction, type Db, type Queryable } from "./db.js";
 import { ApiError } from "./errors.js";
 import { recordEvent } from "./events.js";
 import { fromAnchor, type Payout } from "./payouts.js";
+import type { RelayerBudget } from "./relayer-budget.js";
 import { runBody } from "./routes-payroll.js";
 import {
   ContractRefused,
@@ -168,7 +169,8 @@ export interface PayrollServiceOptions {
    * rolling 24 hours, in stroops. Each sponsored send counts its maximum fee
    * before it goes out; over the budget it is refused (relayer_budget_exceeded).
    */
-  readonly relayerDailyFeeStroops?: bigint;
+  /** Counts every fee the passkey relayer pays; without it, sponsored calls are not limited. */
+  readonly relayerBudget?: RelayerBudget;
   readonly now?: () => Date;
   readonly log?: (message: string) => void;
 }
@@ -385,7 +387,7 @@ export class PayrollService {
   readonly #passphrase: string;
   readonly #now: () => Date;
   readonly #log: (message: string) => void;
-  readonly #relayerBudget: bigint | undefined;
+  readonly #relayerBudget: RelayerBudget | undefined;
   /** Payee and destination reads for listing, shared by every caller for a short while. */
   readonly #chainReads = new Map<string, { at: number; value: Promise<unknown> }>();
   readonly #anchorRuns = new Map<string, { at: number; legs: AnchorPayrollLeg[] }>();
@@ -399,7 +401,7 @@ export class PayrollService {
     this.#passphrase = o.networkPassphrase ?? Networks.TESTNET;
     this.#now = o.now ?? (() => new Date());
     this.#log = o.log ?? (() => undefined);
-    this.#relayerBudget = o.relayerDailyFeeStroops;
+    this.#relayerBudget = o.relayerBudget;
   }
 
   /** USDC and XLM an address holds on testnet. */
@@ -1263,24 +1265,11 @@ export class PayrollService {
     return this.getTransaction(session, id);
   }
 
-  /** Counts a sponsored send's maximum fee against the person's 24-hour budget, under a lock per person. */
+  /** Counts a sponsored send's maximum fee against the person's and the relayer's 24-hour budgets. */
   async #chargeRelayer(session: Session, txId: string, envelope: string): Promise<void> {
-    const budget = this.#relayerBudget;
-    if (budget === undefined) return;
-    const parsed = TransactionBuilder.fromXDR(envelope, this.#passphrase);
-    const fee = BigInt(parsed.fee);
-    const since = new Date(this.#now().getTime() - 24 * 60 * 60_000);
-    await withTransaction(this.#db, async (client) => {
-      await client.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`relayer-fee:${session.userId}`]);
-      const used = await client.query<{ total: string }>("select coalesce(sum(stroops), 0)::text as total from relayer_fees where user_id = $1 and created_at > $2", [
-        session.userId,
-        since,
-      ]);
-      if (BigInt(used.rows[0]?.total ?? "0") + fee > budget) {
-        throw new ApiError("relayer_budget_exceeded", "PayLine's relayer has paid this account's network fees up to its daily budget; try again tomorrow");
-      }
-      await client.query("insert into relayer_fees (user_id, prepared_tx_id, stroops, created_at) values ($1, $2, $3, $4)", [session.userId, txId, fee, this.#now()]);
-    });
+    if (!this.#relayerBudget) return;
+    const stroops = BigInt(TransactionBuilder.fromXDR(envelope, this.#passphrase).fee);
+    await this.#relayerBudget.charge({ purpose: "call", userId: session.userId, preparedTxId: txId, stroops });
   }
 
   async #record(tx: PreparedTx, result: SubmitResult): Promise<void> {

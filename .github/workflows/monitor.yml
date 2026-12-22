@@ -1,0 +1,29 @@
+name: monitor
+
+# Checks the hosted testnet deployment every hour from public data (no keys):
+# /health of the API, anchor and MCP server, payouts waiting for a person,
+# reserves, the price oracle, and the XLM left in every account that pays fees.
+# A failing run is the alert: GitHub emails the repository owner.
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: monitor
+  cancel-in-progress: true
+
+jobs:
+  hosted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check the hosted deployment
+        run: node scripts/monitor.ts

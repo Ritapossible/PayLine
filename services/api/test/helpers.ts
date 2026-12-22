@@ -19,6 +19,7 @@ import { BankRailError } from "@payline/bank-rail";
 import { AnchorClient } from "../src/anchor.js";
 import { Banks } from "../src/banks.js";
 import { PayoutService } from "../src/payouts.js";
+import { RelayerBudget, type RelayerLimits } from "../src/relayer-budget.js";
 import { ANCHOR_HOME, ANCHOR_URL, FakeAnchor, USDC_ASSET, USDC_ISSUER } from "./fake-anchor.js";
 import { Asset } from "@stellar/stellar-sdk";
 import { x402ResourceServer } from "@x402/core/server";
@@ -193,7 +194,8 @@ export async function harness(
     limits?: Partial<Record<LimitGroup, number>>;
     trustProxy?: number | readonly string[];
     privateProofs?: Omit<PrivateProofOptions, "contractId">;
-    relayerDailyFeeStroops?: bigint;
+    /** The passkey relayer's limits; generous unless a test sets its own. */
+    relayer?: Partial<RelayerLimits>;
     /** Turns on POST /v1/demo/payroll, signed by the fake registry's treasury. */
     demoPayroll?: Partial<Pick<DemoPayrollOptions, "grossUsdc" | "maxPayees" | "minIntervalMs" | "maxRunsPerDay">>;
   } = {},
@@ -250,21 +252,30 @@ export async function harness(
   const registry = new FakeRegistry();
   registry.now = now;
   receipts.registry = registry;
+  const relayerBudget = new RelayerBudget({
+    db,
+    limits: { perUserDailyStroops: 1_000_000_000_000n, totalDailyStroops: 10_000_000_000_000n, walletsPerIpDaily: 1000, ...options.relayer },
+    now,
+  });
   const payroll = new PayrollService({
     db,
     registry,
     receipts,
     anchor: client,
     referenceRate: () => Promise.resolve({ rate: 13_970_317_000n, rateDate: "2026-12-14" }),
-    ...(options.relayerDailyFeeStroops === undefined ? {} : { relayerDailyFeeStroops: options.relayerDailyFeeStroops }),
+    relayerBudget,
     now,
   });
   const passkeyWallets = new PasskeyWalletService({
     db,
     chain: registry,
+    budget: relayerBudget,
     config: {
       dailyFeeStroopsPerUser: 100_000_000n,
       maxFeeStroopsPerCall: 20_000_000n,
+      totalDailyFeeStroops: 10_000_000_000_000n,
+      walletDeployMaxFeeStroops: 1_500_000_000n,
+      walletsPerIpDaily: 1000,
       relayer: registry.relayer,
       webauthnVerifier: PASSKEY_KIT.webauthnVerifier,
       thresholdPolicy: PASSKEY_KIT.thresholdPolicy,

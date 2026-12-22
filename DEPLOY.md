@@ -179,6 +179,19 @@ are read at build time. `LIVE_DEMO_PAYER_SECRET` is server-only.
 about 3. `PAYLINE_ENV=hosted pnpm setup:testnet` tops it up again (it buys test
 USDC with friendbot XLM); nothing on the server changes.
 
+## Monitoring
+
+`.github/workflows/monitor.yml` runs `node scripts/monitor.ts` every hour. It reads only public data,
+needs no keys, and fails the run (GitHub then emails the repository owner) when:
+
+- the API, anchor or MCP server's `/health` does not answer `200` with `ok: true`;
+- the anchor has a payout, payroll leg or deposit waiting for a person, or its worker is stale;
+- `/v1/reserves` shows the anchor holding less USDC than it owes, or the price oracle has no fresh naira price;
+- an account that pays fees holds less XLM than it needs (relayer 2,000, rate feed publisher 3,000,
+  settler 500, treasury 500, anchor 200). Top these up with testnet XLM from friendbot.
+
+Run it by hand with `node scripts/monitor.ts` (Node 22.18 or later), or from the Actions tab.
+
 ## Railway
 
 These are the steps in Railway's dashboard. One project, four services:
@@ -353,6 +366,9 @@ step on `/demo`, goes on the web host as a server-only variable (no
 | `TREASURY_KIT_ACCOUNT_WASM_HASH` | with the relayer | no | The wallet code hash (64 hex) from `pnpm deploy:treasury-kit` |
 | `PASSKEY_RELAYER_DAILY_XLM_PER_USER` | no | no | Most XLM the passkey relayer spends on network fees for one person's calls per rolling 24 hours (default 10). Further calls answer `429 relayer_budget_exceeded` |
 | `PASSKEY_RELAYER_MAX_FEE_XLM` | no | no | Most XLM the passkey relayer pays for any one call (default 2). A dearer call is not sent and fails with `network_fee_too_high`. While testnet rent is high, a wallet's first settings change after creation renews its code for 30 days and costs about 110 XLM, so the hosted API uses 150 (and a daily budget of 400) |
+| `PASSKEY_RELAYER_DAILY_XLM_TOTAL` | no | no | Most XLM the passkey relayer spends in total, for everyone, per rolling 24 hours: sponsored calls and wallet deploys (default 2000). Over it, calls answer `429 relayer_budget_exceeded` and new wallets wait. Keeps throwaway sign-ups from draining the relayer |
+| `PASSKEY_WALLET_DEPLOY_MAX_XLM` | no | no | Most XLM the relayer pays to deploy one passkey wallet (default 150). The deploy is simulated first; a dearer one is not sent and fails with `network_fee_too_high`. Each deploy counts this amount against the daily total |
+| `PASSKEY_WALLETS_PER_IP_PER_DAY` | no | no | New passkey wallets per caller IP per rolling 24 hours (default 3); more answer `429 rate_limited`. Behind Caddy, `API_TRUST_PROXY=1` (set by `pnpm hosted:env`) lets the API see the visitor's IP |
 | `API_DEMO_PAYROLL_SECRET` | for the hosted demo | **yes** | `S...` secret of the **hosted** registry's treasury (`TREASURY_SECRET` in `.env.hosted`), which turns on `POST /v1/demo/payroll`. The API refuses to start if this key is also the registry's admin, so it can only pay payees whose owners chose their destinations, never invite one. Never the development treasury. Empty: no `/v1/demo` routes |
 | `API_DEMO_PAYROLL_GROSS_USDC` | no | no | Gross USDC each demo payee is paid per run (default 1, at most 100) |
 | `API_DEMO_PAYROLL_MAX_PAYEES` | no | no | Payees per demo run, the first ready ones by id (default 3, 1 to 10) |

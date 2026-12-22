@@ -18,6 +18,8 @@ import { linkIdentity, type Session } from "./accounts.js";
 import type { PasskeyConfig } from "./config.js";
 import type { Db } from "./db.js";
 import { ApiError } from "./errors.js";
+import { NetworkFeeTooHigh } from "./chain-receipts.js";
+import type { RelayerBudget } from "./relayer-budget.js";
 import type { WalletChain, WalletSettings } from "./registry.js";
 import { AssertionError, p256Key, verifyAssertion } from "./webauthn.js";
 
@@ -76,10 +78,13 @@ export class PasskeyWalletService {
   readonly #allowedOrigin: (origin: string) => boolean;
   readonly #now: () => Date;
   readonly #log: (message: string) => void;
+  readonly #budget: RelayerBudget | undefined;
 
   constructor(o: {
     db: Db;
     chain: WalletChain;
+    /** Counts each deploy's fee against the relayer's daily total and the caller's IP. */
+    budget?: RelayerBudget;
     config: PasskeyConfig;
     /** The payline_registry contract: the wallet's payroll rule covers calls on it. */
     registryContractId: string;
@@ -97,6 +102,7 @@ export class PasskeyWalletService {
     this.#allowedOrigin = o.allowedOrigin;
     this.#now = o.now ?? (() => new Date());
     this.#log = o.log ?? (() => undefined);
+    this.#budget = o.budget;
   }
 
   /** A single-use challenge for the passkey to sign, valid five minutes. */
@@ -126,7 +132,8 @@ export class PasskeyWalletService {
    * Checks the passkey's signature over a challenge from `challenge()`, then
    * deploys a wallet owned by that passkey and links it to this account.
    */
-  async create(session: Session, input: CreateWalletInput): Promise<PasskeyWallet> {
+  /** `ip` is the caller's address: new wallets per IP per day are limited, since each costs the relayer a deploy. */
+  async create(session: Session, input: CreateWalletInput, ip: string): Promise<PasskeyWallet> {
     const limit = dailyLimit(input.dailyLimitUsdc);
     const publicKey = b64url("public_key", input.publicKey, 200);
     const credentialId = b64url("credential_id", input.credentialId, 1400);
@@ -162,6 +169,15 @@ export class PasskeyWalletService {
     }
 
     await this.#reserve(session, credentialId.toString("base64url"), publicKey.toString("hex"));
+    // The deploy's fee is counted before it is spent, at most walletDeployMaxFeeStroops.
+    const maxFee = this.#config.walletDeployMaxFeeStroops;
+    let charge: string | null = null;
+    try {
+      charge = this.#budget ? await this.#budget.charge({ purpose: "wallet_deploy", userId: session.userId, ip, stroops: maxFee }) : null;
+    } catch (error) {
+      await this.#db.query("delete from passkey_wallets where user_id = $1 and status = 'creating'", [session.userId]);
+      throw error;
+    }
     let deployed: { contractId: string; hash: string };
     try {
       deployed = await this.#chain.deployWallet(
@@ -175,10 +191,15 @@ export class PasskeyWalletService {
           spendingLimit: limit,
           periodLedgers: LEDGERS_PER_DAY,
         }),
+        maxFee,
       );
     } catch (error) {
       await this.#db.query("delete from passkey_wallets where user_id = $1 and status = 'creating'", [session.userId]);
+      if (charge) await this.#budget?.release(charge);
       this.#log(`passkey wallet for ${session.userId}: deploy failed: ${String(error)}`);
+      if (error instanceof NetworkFeeTooHigh) {
+        throw new ApiError("network_fee_too_high", `Stellar testnet's fee to create a wallet (${error.feeStroops / 10_000_000n} XLM) is above what PayLine pays right now. Nothing was sent; try again later.`);
+      }
       throw new ApiError("chain_unavailable", "the wallet could not be created on Stellar testnet just now; try again");
     }
     const rules = await this.#chain.walletRules(deployed.contractId);

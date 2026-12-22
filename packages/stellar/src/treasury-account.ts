@@ -14,6 +14,7 @@
  */
 import { Buffer } from "buffer";
 import { authEntryAddress, authEntrySignaturePayload, withAuthSignature } from "./auth-entry.js";
+import { signForNetwork } from "./fee-bump.js";
 import {
   Address,
   Contract,
@@ -375,10 +376,23 @@ export function contractErrorCodes(events: readonly xdr.DiagnosticEvent[]): numb
   return found;
 }
 
-async function submit(n: Network, operation: xdr.Operation): Promise<SentTreasuryTx> {
+/** The simulated network fee is above what the caller will pay. Nothing was sent. */
+export class FeeAboveLimit extends Error {
+  override readonly name = "FeeAboveLimit";
+  constructor(
+    readonly feeStroops: bigint,
+    readonly limitStroops: bigint,
+  ) {
+    super(`the network fee ${feeStroops} stroops is above the limit of ${limitStroops}; nothing was sent`);
+  }
+}
+
+async function submit(n: Network, operation: xdr.Operation, maxFeeStroops?: bigint): Promise<SentTreasuryTx> {
   const { raw, simulation } = await simulate(n, operation);
-  const tx = rpc.assembleTransaction(raw, simulation).build();
-  tx.sign(n.feePayer);
+  const fee = BigInt(simulation.minResourceFee) + BigInt(raw.fee);
+  if (maxFeeStroops !== undefined && fee > maxFeeStroops) throw new FeeAboveLimit(fee, maxFeeStroops);
+  // Above a plain transaction's fee cap it goes out in a fee bump the fee payer pays.
+  const tx = signForNetwork(raw, simulation, n.feePayer, n.networkPassphrase);
   const sent = await n.server.sendTransaction(tx);
   if (sent.status === "ERROR") throw new Error(`the network refused the transaction ${sent.hash}`);
   const final = await n.server.pollTransaction(sent.hash, { attempts: 30, sleepStrategy: () => 1_000 });
@@ -406,7 +420,7 @@ export async function readContract(
  * `pnpm deploy:treasury-kit`). Returns the new account's contract ID.
  */
 export async function deployTreasuryAccount(
-  n: Network & { accountWasmHash: string; constructorArgs: xdr.ScVal[] },
+  n: Network & { accountWasmHash: string; constructorArgs: xdr.ScVal[]; /** Refuse before sending above this fee. */ maxFeeStroops?: bigint },
 ): Promise<{ contractId: string; hash: string }> {
   const salt = new Uint8Array(32);
   globalThis.crypto.getRandomValues(salt);
@@ -418,6 +432,7 @@ export async function deployTreasuryAccount(
       salt: Buffer.from(salt),
       constructorArgs: n.constructorArgs,
     }),
+    n.maxFeeStroops,
   );
   if (!created.returnValue) throw new Error("contract creation returned no address");
   return { contractId: Address.fromScVal(created.returnValue).toString(), hash: created.hash };

@@ -255,8 +255,55 @@ describe.skipIf(!url)("passkey wallets", () => {
     expect((await call<TxBody>("POST", `/v1/transactions/${accept.body.id}/submit`, token, { auth })).body.status).toBe("succeeded");
   });
 
+  it("caps the relayer's spend for everyone: wallets per IP, a fee cap per deploy, and a daily total", async () => {
+    // Each deploy reserves 150 XLM (walletDeployMaxFeeStroops); each sponsored call here costs at most 100 stroops.
+    const limited = await harness({ relayer: { walletsPerIpDaily: 1, totalDailyStroops: 1_500_000_000n + 150n } });
+    try {
+      const at = async <T = Record<string, unknown>>(method: "GET" | "POST" | "PUT", path: string, token: string, payload?: unknown) => {
+        const res = await limited.app.inject({ method, url: path, headers: bearer(token), ...(payload === undefined ? {} : { payload: payload as object }) });
+        return { status: res.statusCode, body: res.json<T & { code?: string; message?: string }>() };
+      };
+      const make = async (who: string) => {
+        const token = await limited.privyToken(who);
+        const key = softPasskey();
+        const c = (await at<{ challenge: string }>("POST", "/v1/passkey-wallet/challenge", token)).body.challenge;
+        return { token, key, res: await at<WalletBody>("POST", "/v1/passkey-wallet", token, createBody(key, c)) };
+      };
+
+      // A deploy whose fee is above the cap is refused before anything is sent, and its reservation is given back.
+      limited.registry.deployFee = 2_000_000_000n;
+      const tooDear = await make("did:privy:cap01");
+      expect(tooDear.res.status).toBe(503);
+      expect(tooDear.res.body).toMatchObject({ code: "network_fee_too_high", message: expect.stringContaining("200 XLM") as unknown });
+      expect((await limited.db.query("select 1 from relayer_fees")).rowCount).toBe(0);
+      limited.registry.deployFee = 1_230_000_000n;
+
+      const first = await make("did:privy:cap01");
+      expect(first.res.status).toBe(201);
+      // One wallet per IP per day: a second account from the same network waits, and keeps nothing half-made.
+      const second = await make("did:privy:cap02");
+      expect(second.res.status).toBe(429);
+      expect(second.res.body.code).toBe("rate_limited");
+      expect((await limited.db.query("select 1 from passkey_wallets where status <> 'ready'")).rowCount).toBe(0);
+
+      // The daily total covers sponsored calls too: 150 stroops left, so one call of up to 100, not two.
+      const wallet = first.res.body;
+      const send = async () => {
+        const payeeId = limited.registry.seedPayee(wallet.contract_id, null);
+        const prepared = await at<TxBody>("POST", `/v1/payees/${payeeId}/accept`, first.token, { naira_bps: 0, usdc_wallet: wallet.contract_id });
+        return at<TxBody>("POST", `/v1/transactions/${prepared.body.id}/submit`, first.token, { auth: await signAuth(prepared.body, wallet, first.key) });
+      };
+      expect((await send()).body.status).toBe("succeeded");
+      const over = await send();
+      expect(over.status).toBe(429);
+      expect(over.body).toMatchObject({ code: "relayer_budget_exceeded", message: expect.stringContaining("for everyone") as unknown });
+    } finally {
+      await limited.close();
+    }
+  });
+
   it("limits what the relayer pays per person: calls per minute and a daily fee budget", async () => {
-    const limited = await harness({ relayerDailyFeeStroops: 250n, limits: { prepare: 4 } });
+    const limited = await harness({ relayer: { perUserDailyStroops: 250n }, limits: { prepare: 4 } });
     try {
       const at = async <T = Record<string, unknown>>(method: "GET" | "POST" | "PUT", path: string, token: string, payload?: unknown) => {
         const res = await limited.app.inject({ method, url: path, headers: bearer(token), ...(payload === undefined ? {} : { payload: payload as object }) });

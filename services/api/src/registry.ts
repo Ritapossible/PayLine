@@ -3,7 +3,7 @@
 // no key that can sign for the treasury, the admin or any payee owner, so
 // nothing here can move money or change a destination on its own.
 import { Account, Asset, BASE_FEE, Contract, FeeBumpTransaction, Networks, Operation, StrKey, TransactionBuilder, rpc, scValToNative, type Keypair, type Transaction, xdr } from "@stellar/stellar-sdk";
-import { RegistryError, assembleForNetwork, authEntryAddress, innerOf, signForNetwork, deployTreasuryAccount, parseTreasuryConfig, registryErrorCode, scv, withAuthSignature, type TreasuryRules } from "@payline/stellar";
+import { FeeAboveLimit, RegistryError, assembleForNetwork, authEntryAddress, innerOf, signForNetwork, deployTreasuryAccount, parseTreasuryConfig, registryErrorCode, scv, withAuthSignature, type TreasuryRules } from "@payline/stellar";
 import { ChainUnavailable, NetworkFeeTooHigh } from "./chain-receipts.js";
 
 /** The all-zero account the Stellar SDK uses for read-only simulations. It never signs. */
@@ -130,7 +130,8 @@ export interface WalletSettings {
 /** Deploys and reads passkey wallets (treasury smart accounts). */
 export interface WalletChain {
   /** Deploys one wallet from the uploaded code and returns its address. */
-  deployWallet(accountWasmHash: string, constructorArgs: xdr.ScVal[]): Promise<{ contractId: string; hash: string }>;
+  /** Deploys a passkey wallet, the relayer paying at most `maxFeeStroops` (refused before sending above it). */
+  deployWallet(accountWasmHash: string, constructorArgs: xdr.ScVal[], maxFeeStroops: bigint): Promise<{ contractId: string; hash: string }>;
   walletRules(contractId: string): Promise<TreasuryRules>;
   walletSettings(contractId: string): Promise<WalletSettings>;
 }
@@ -429,12 +430,13 @@ export class RpcRegistry implements Registry, WalletChain {
     return sent.then((s) => ("status" in s ? s : this.#poll(s.hash, s.tx)));
   }
 
-  deployWallet(accountWasmHash: string, constructorArgs: xdr.ScVal[]): Promise<{ contractId: string; hash: string }> {
+  deployWallet(accountWasmHash: string, constructorArgs: xdr.ScVal[], maxFeeStroops: bigint): Promise<{ contractId: string; hash: string }> {
     const relayer = this.#relayerKey();
     return this.#alone(async () => {
       try {
-        return await deployTreasuryAccount({ server: this.#server, networkPassphrase: this.#passphrase, feePayer: relayer, accountWasmHash, constructorArgs });
+        return await deployTreasuryAccount({ server: this.#server, networkPassphrase: this.#passphrase, feePayer: relayer, accountWasmHash, constructorArgs, maxFeeStroops });
       } catch (error) {
+        if (error instanceof FeeAboveLimit) throw new NetworkFeeTooHigh(error.feeStroops);
         throw new ChainUnavailable(`deploying the passkey wallet failed: ${(error as Error).message}`);
       }
     });

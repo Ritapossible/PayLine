@@ -148,6 +148,7 @@ export class FakeRegistry implements Registry, WalletChain {
   reset(): void {
     this.feeTooHigh = null;
     this.overCap = false;
+    this.deployFee = 1_230_000_000n;
     this.payees.clear();
     this.destinations.clear();
     this.balances.clear();
@@ -283,7 +284,11 @@ export class FakeRegistry implements Registry, WalletChain {
 
   // ------------------------------------------------------------ WalletChain
 
-  async deployWallet(_accountWasmHash: string, args: xdr.ScVal[]): Promise<{ contractId: string; hash: string }> {
+  /** Set to make wallet deploys cost this many stroops (refused above the caller's limit). */
+  deployFee = 1_230_000_000n;
+
+  async deployWallet(_accountWasmHash: string, args: xdr.ScVal[], maxFeeStroops: bigint): Promise<{ contractId: string; hash: string }> {
+    if (this.deployFee > maxFeeStroops) throw new NetworkFeeTooHigh(this.deployFee);
     if (this.failing || this.failDeploy) throw new ChainUnavailable("rpc down");
     const [owner, , , , , limit] = args;
     const keyData = owner?.type === "scvVec" ? bytesOf(owner.vec?.[2]) : undefined;

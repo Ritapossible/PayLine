@@ -17,6 +17,7 @@ import { DemoPayrollService } from "./demo-payroll.js";
 import { createDb, LOCK_RELAYER, withAdvisoryLock, type Db } from "./db.js";
 import { FundingService } from "./funding.js";
 import { PayoutService } from "./payouts.js";
+import { RelayerBudget } from "./relayer-budget.js";
 import { PayrollService } from "./payroll.js";
 import { PasskeyWalletService } from "./passkey-wallets.js";
 import { RpcRegistry, requireCurrentRegistry, type Registry } from "./registry.js";
@@ -170,13 +171,23 @@ export async function createRuntime(config: ApiConfig, options: RuntimeOptions =
         }
       : {}),
   });
+  const relayerBudget = config.passkey
+    ? new RelayerBudget({
+        db,
+        limits: {
+          perUserDailyStroops: config.passkey.dailyFeeStroopsPerUser,
+          totalDailyStroops: config.passkey.totalDailyFeeStroops,
+          walletsPerIpDaily: config.passkey.walletsPerIpDaily,
+        },
+      })
+    : undefined;
   const payroll = new PayrollService({
     db,
     registry,
     receipts,
     anchor,
     referenceRate: cachedRate(() => fetchCbnUsdRate(), 10 * 60_000),
-    ...(config.passkey ? { relayerDailyFeeStroops: config.passkey.dailyFeeStroopsPerUser } : {}),
+    ...(relayerBudget ? { relayerBudget } : {}),
     log,
   });
 
@@ -184,6 +195,7 @@ export async function createRuntime(config: ApiConfig, options: RuntimeOptions =
     ? new PasskeyWalletService({
         db,
         chain: registry,
+        ...(relayerBudget ? { budget: relayerBudget } : {}),
         config: config.passkey,
         registryContractId: config.contractId,
         usdcIssuer: config.usdcIssuer,

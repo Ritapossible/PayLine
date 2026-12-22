@@ -87,6 +87,12 @@ export interface PasskeyConfig {
   readonly dailyFeeStroopsPerUser: bigint;
   /** Most XLM fees the relayer pays for any one call, in stroops. */
   readonly maxFeeStroopsPerCall: bigint;
+  /** Most XLM fees the relayer pays in total, for everyone, per rolling 24 hours, in stroops. */
+  readonly totalDailyFeeStroops: bigint;
+  /** Most XLM the relayer pays to deploy one passkey wallet, in stroops. */
+  readonly walletDeployMaxFeeStroops: bigint;
+  /** New passkey wallets per IP address per rolling 24 hours. */
+  readonly walletsPerIpDaily: number;
   /**
    * Deploys passkey wallets and pays the network fee for calls they sign. Holds
    * XLM only: it is no signer on any wallet and cannot approve anything.
@@ -169,6 +175,13 @@ function millis(env: NodeJS.ProcessEnv, name: string, fallback: number, min: num
   const raw = env[name]?.trim() || String(fallback);
   const value = Number(raw);
   if (!/^[0-9]+$/.test(raw) || value < min || value > max) throw new ConfigError(`${name} must be ${min} to ${max} milliseconds`);
+  return value;
+}
+
+function wholeNumber(env: NodeJS.ProcessEnv, name: string, fallback: number, min: number, max: number): number {
+  const raw = env[name]?.trim() || String(fallback);
+  const value = Number(raw);
+  if (!/^[0-9]+$/.test(raw) || value < min || value > max) throw new ConfigError(`${name} must be a whole number from ${min} to ${max}`);
   return value;
 }
 
@@ -343,6 +356,9 @@ export function readPasskeyConfig(env: NodeJS.ProcessEnv): PasskeyConfig | undef
   return {
     dailyFeeStroopsPerUser: xlm("PASSKEY_RELAYER_DAILY_XLM_PER_USER", "10"),
     maxFeeStroopsPerCall: xlm("PASSKEY_RELAYER_MAX_FEE_XLM", "2"),
+    totalDailyFeeStroops: xlm("PASSKEY_RELAYER_DAILY_XLM_TOTAL", "2000"),
+    walletDeployMaxFeeStroops: xlm("PASSKEY_WALLET_DEPLOY_MAX_XLM", "150"),
+    walletsPerIpDaily: wholeNumber(env, "PASSKEY_WALLETS_PER_IP_PER_DAY", 3, 1, 1000),
     relayer: Keypair.fromSecret(relayer),
     webauthnVerifier: contract("TREASURY_KIT_WEBAUTHN_VERIFIER"),
     thresholdPolicy: contract("TREASURY_KIT_THRESHOLD_POLICY"),
