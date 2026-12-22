@@ -168,6 +168,19 @@ Bulk payouts and crypto payroll already exist (Stellar Disbursement Platform, To
 8. A failed payroll bank leg refunds the payee's own wallet, never the employer. A failed single payout returns the USDC to the refund wallet the payer named.
 9. One `run_payroll` call pays every leg and writes every receipt in one transaction, so each call (up to 50 payees) is all or nothing.
 
+### Known limits of this testnet build
+
+These came out of the 21 Dec pre-hosting audit. They are acceptable for a testnet demo and must be closed before mainnet.
+
+1. **One employer per deployment.** Payroll runs only for the employer that holds the registry's treasury key. How an employer's balance is held (per-employer balances or a funded account per employer) is not decided yet.
+2. **A bank proof doesn't name the beneficiary.** The zkTLS proof shows Nomba accepted a transfer of the receipt's amount with the receipt's reference, not which account received the naira ([docs/BANK_PROOF.md](docs/BANK_PROOF.md)).
+3. **The settler is trusted.** It writes single-payout receipts and marks receipts paid or refunded; the contract can't see the bank, so nothing on chain checks those payouts (unless the bank-proof gate is turned on, which covers marking paid only).
+4. **Payline publishes its own naira rate.** The oracle guard compares quotes with a naira feed Payline publishes from CoinGecko, so it checks Payline against Payline ([docs/ORACLE.md](docs/ORACLE.md)). An independent feed is needed.
+5. **The ZK receipt keys come from a one-contribution setup.** Whoever saw that entropy could forge proofs; a launch needs a multi-party ceremony and a redeploy ([PRIVATE_RECEIPTS.md](PRIVATE_RECEIPTS.md)).
+6. **Personal data isn't encrypted per column.** Names and bank account numbers in the API's and anchor's databases rely on the database and disk being protected; they are not encrypted field by field.
+
+The full trust model, key by key, is in [`SECURITY.md`](SECURITY.md).
+
 How to report a vulnerability, what is in scope and the risks we already accept are in [`SECURITY.md`](SECURITY.md). Assets, trust boundaries, threats and their mitigations are in [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md), and what has been tested, live and in CI, is in [`docs/TEST_EVIDENCE.md`](docs/TEST_EVIDENCE.md).
 
 ## Regulation and the mainnet path
