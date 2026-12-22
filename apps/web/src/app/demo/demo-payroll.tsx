@@ -62,7 +62,7 @@ export function DemoPayroll() {
   const tx = run?.transactions.find((t) => t.url);
 
   return (
-    <Card id="demo-payroll" className="scroll-mt-24 p-6 sm:p-8">
+    <Card className="p-6 sm:p-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="flex items-center gap-2 text-lg font-semibold">
           <Users className="size-5" aria-hidden /> Run the demo payroll

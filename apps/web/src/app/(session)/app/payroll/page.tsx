@@ -27,7 +27,7 @@ function NotEmployer() {
             <ButtonLink href="/app/me" variant="secondary">
               Open My pay
             </ButtonLink>
-            <ButtonLink href="/demo#demo-payroll" variant="secondary">
+            <ButtonLink href="/demo#payroll" variant="secondary">
               <Play className="size-4" aria-hidden /> Watch a real payroll run
             </ButtonLink>
           </div>

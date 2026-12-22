@@ -53,7 +53,7 @@ export function FaucetCard({ account }: { account: string | null }) {
             <span className="mt-1 block text-muted">
               Your passkey wallet&apos;s address starts with C. If the faucet won&apos;t take it, claim the USDC to any Stellar testnet account (G…) and send it
               on to this address, or try PayLine with{" "}
-              <Link href="/demo#demo-payroll" className="font-medium text-ink hover:underline">
+              <Link href="/demo#payroll" className="font-medium text-ink hover:underline">
                 the demo payroll
               </Link>
               , which needs no USDC of your own.
