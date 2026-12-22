@@ -14,7 +14,7 @@ export function FaucetCard({ account }: { account: string | null }) {
   const contractWallet = account?.startsWith("C") ?? false;
   return (
     <Card className="p-4 sm:p-5">
-      <p className="flex items-center gap-2 text-xs font-medium uppercase tracking-[0.12em] text-muted">
+      <p className="flex items-center gap-2 text-sm font-medium text-muted">
         <Droplets className="size-3.5" aria-hidden /> Free testnet funds
       </p>
       <p className="mt-2 text-sm text-muted">

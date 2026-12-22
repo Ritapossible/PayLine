@@ -85,7 +85,7 @@ function DestinationEditor({ payee, viewer, onDone, onCancel }: { payee: Payee; 
         <div className="space-y-3">
           <p className="text-sm font-medium">Bank account for the naira</p>
           {bank ? (
-            <div className="flex items-center gap-3 rounded-2xl bg-ok-soft px-4 py-3 text-sm text-ok">
+            <div className="flex items-center gap-3 rounded-xl bg-ok-soft px-4 py-3 text-sm text-ok">
               <BadgeCheck className="size-5 shrink-0" aria-hidden />
               <span className="flex-1">
                 <b className="font-semibold">{bank.account_name}</b> · {bank.bank_name} {bank.account_number}

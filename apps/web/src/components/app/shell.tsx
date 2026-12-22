@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
-import { Code2, FileText, KeyRound, LayoutGrid, Link2, LogOut, Menu, Send, Sparkles, Users, Wallet, WalletCards, X } from "lucide-react";
+import { Code2, FileText, KeyRound, LayoutGrid, Link2, LogOut, Menu, Send, Users, Wallet, WalletCards, X } from "lucide-react";
 import { Logo } from "../logo";
 import { cx, Mono } from "../ui";
 import { useData, useSession } from "@/lib/session";
@@ -117,7 +117,7 @@ function AccountCard() {
     }
   }
   return (
-    <div className="rounded-3xl border border-line bg-card p-3.5">
+    <div className="rounded-[var(--radius-card)] border border-line bg-card p-3.5">
       <div className="flex items-center gap-3">
         <div className="bg-ink text-white grid size-9 shrink-0 place-items-center rounded-full text-xs font-semibold text-white">
           {(me.data?.organization.name ?? "P").slice(0, 1)}
@@ -155,12 +155,12 @@ function AccountCard() {
           disabled={leaving !== null}
           onClick={() => void leave(true)}
           title="Ends your sessions on every phone and computer, this one included"
-          className="mt-1.5 w-full py-1 text-[11px] text-muted underline-offset-2 hover:text-ink hover:underline disabled:opacity-60"
+          className="mt-1.5 w-full py-1 text-xs text-muted underline-offset-2 hover:text-ink hover:underline disabled:opacity-60"
         >
           {leaving === "everywhere" ? "Signing out everywhere…" : "Sign out on every device"}
         </button>
       )}
-      {leaveError && <p className="mt-1.5 text-center text-[11px] text-red-600">{leaveError}</p>}
+      {leaveError && <p className="mt-1.5 text-center text-xs text-red-600">{leaveError}</p>}
     </div>
   );
 }
@@ -208,8 +208,8 @@ export function AppShell({ children }: { children: ReactNode }) {
             </div>
             <div className="ml-auto flex items-center gap-2 text-xs">
               {sample && (
-                <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-warn-soft px-3 py-1 font-medium text-warn">
-                  <Sparkles className="size-3.5" aria-hidden /> Sample data<span className="hidden lg:inline"> · nothing here is on-chain</span>
+                <span className="inline-flex items-center gap-2 whitespace-nowrap rounded-full border border-line bg-card px-3 py-1 text-muted">
+                  <span className="size-1.5 rounded-full bg-warn" aria-hidden /> Sample data<span className="hidden lg:inline"> · nothing here is on-chain</span>
                 </span>
               )}
               {!sample && (

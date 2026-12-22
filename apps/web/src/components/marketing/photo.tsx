@@ -83,8 +83,8 @@ export function HeroPhoto({ photo, children, position = "center" }: { photo: Pho
 /** The white fact card that sits under a photo. */
 export function PhotoFact({ label, value, detail }: { label: string; value: string; detail: string }) {
   return (
-    <div className="w-full rounded-2xl border border-line bg-card px-5 py-4 sm:w-80">
-      <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted">{label}</p>
+    <div className="w-full rounded-xl border border-line bg-card px-5 py-4 sm:w-80">
+      <p className="text-sm font-medium text-muted">{label}</p>
       <p className="mt-1.5 text-2xl font-semibold tracking-tight">{value}</p>
       <p className="mt-1 text-sm text-muted">{detail}</p>
     </div>

@@ -35,7 +35,7 @@ function PaidCard({ summary }: { summary: PayoutSummary }) {
   const { paid } = summary;
   return (
     <Card className="p-4 sm:p-5">
-      <p className="text-xs font-medium uppercase tracking-[0.12em] text-muted">Paid to banks</p>
+      <p className="text-sm font-medium text-muted">Paid to banks</p>
       <p className="tabular mt-2 text-lg font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-2xl">{ngn(paid.amount_ngn)}</p>
       <p className="mt-1 text-sm text-muted">
         {paid.count} {paid.count === 1 ? "payout" : "payouts"}
@@ -108,7 +108,7 @@ function PayeeOverview({ me, payouts, summary, payees }: { me: Me; payouts: Payo
         <PaidCard summary={summary} />
         <Link href="/app/me" className="group">
           <Card className="flex h-full flex-col justify-between p-4 transition-colors sm:p-5 group-hover:border-ink/30">
-            <p className="flex items-center gap-2 text-xs font-medium uppercase tracking-[0.12em] text-muted">
+            <p className="flex items-center gap-2 text-sm font-medium text-muted">
               <Wallet className="size-3.5" aria-hidden /> My pay
             </p>
             <p className="mt-2 text-sm">
@@ -120,7 +120,7 @@ function PayeeOverview({ me, payouts, summary, payees }: { me: Me; payouts: Payo
           </Card>
         </Link>
         <Card className="p-4 sm:p-5">
-          <p className="flex items-center gap-2 text-xs font-medium uppercase tracking-[0.12em] text-muted">
+          <p className="flex items-center gap-2 text-sm font-medium text-muted">
             <Lock className="size-3.5" aria-hidden /> How payroll works
           </p>
           <p className="mt-2 text-sm text-muted">
@@ -185,9 +185,9 @@ function EmployerOverview({
       <RefreshNote error={refreshError} />
 
       <div className="grid gap-4 lg:grid-cols-[1.25fr_1fr]">
-        <div className="dot-grid relative overflow-hidden rounded-[var(--radius-card)] bg-ink p-7 text-white">
+        <div className="relative overflow-hidden rounded-[var(--radius-card)] bg-ink p-7 text-white">
           <div className="relative">
-            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-white/60">Treasury balance</p>
+            <p className="text-sm font-medium text-white/60">Treasury balance</p>
             <p className="tabular mt-3 text-4xl font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-5xl">
               {usdc(treasury.usdc_balance)} <span className="text-2xl text-white/60">USDC</span>
             </p>
@@ -211,7 +211,7 @@ function EmployerOverview({
         <div className="grid grid-cols-2 gap-4">
           <PaidCard summary={summary} />
           <Card className="p-4 sm:p-5">
-            <p className="text-xs font-medium uppercase tracking-[0.12em] text-muted">Active payees</p>
+            <p className="text-sm font-medium text-muted">Active payees</p>
             <p className="tabular mt-2 text-lg font-semibold tracking-tight sm:text-2xl">{active}</p>
             <p className="mt-1 text-sm text-muted">{payees.length - active} invited</p>
           </Card>

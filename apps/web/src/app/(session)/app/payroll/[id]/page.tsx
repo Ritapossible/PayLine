@@ -150,7 +150,7 @@ export default function PayrollRunPage() {
           })}
         </div>
         {expired && run.status !== "completed" && (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-warn-soft px-4 py-3 text-sm text-warn">
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-warn-soft px-4 py-3 text-sm text-warn">
             <span>These quotes have expired, so the contract would refuse this run. Preview it again for fresh quotes; nothing was paid.</span>
             <Button variant="secondary" size="sm" onClick={() => void fresh.refresh()} busy={fresh.busy}>
               <RefreshCw className="size-3.5" aria-hidden /> Get fresh quotes
@@ -178,7 +178,7 @@ export default function PayrollRunPage() {
                       <p className="tabular font-medium">{ngn(l.amount_ngn)}</p>
                       <p className="text-xs text-muted">
                         {usdc(l.naira_leg_usdc)} USDC at ₦{l.executed_rate ? rate(l.executed_rate) : "—"}
-                        {l.gap_bps !== null && ` · ${l.gap_bps} bps under CBN`}
+                        {l.gap_bps !== null && <> · <span className="font-mono text-teal-ink">{l.gap_bps} bps</span> under CBN</>}
                       </p>
                       {l.bank && (
                         <p className="text-xs text-muted">

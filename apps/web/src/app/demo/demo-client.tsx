@@ -129,7 +129,7 @@ function PeopleDemo() {
         </Button>
 
         {resolved && (
-          <div className="mt-4 flex items-center gap-2 rounded-2xl bg-ok-soft px-4 py-3 text-sm text-ok">
+          <div className="mt-4 flex items-center gap-2 rounded-xl bg-ok-soft px-4 py-3 text-sm text-ok">
             <CheckCircle2 className="size-4 shrink-0" aria-hidden />
             <span>
               Nomba&apos;s sandbox named <strong className="font-semibold">{resolved.account_name}</strong> for this account.
@@ -161,7 +161,7 @@ function PeopleDemo() {
         )}
 
         {quote && (
-          <div className="mt-8 rounded-3xl border border-line bg-canvas/60 p-5">
+          <div className="mt-8 rounded-[var(--radius-card)] border border-line bg-canvas/60 p-5">
             <div className="mb-2 flex items-center justify-between">
               <p className="font-semibold">Your quote</p>
               {!done && <Countdown until={quote.expires_at} />}
@@ -185,9 +185,9 @@ function PeopleDemo() {
         )}
       </Card>
 
-      <div className="dot-grid relative overflow-hidden rounded-[var(--radius-card)] bg-ink p-6 text-white sm:p-8 lg:sticky lg:top-28">
+      <div className="relative overflow-hidden rounded-[var(--radius-card)] bg-ink p-6 text-white sm:p-8 lg:sticky lg:top-28">
         <div className="relative">
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-white/60">What happens next</p>
+          <p className="text-sm font-medium text-white/60">What happens next</p>
           <ol className="mt-6 space-y-5">
             {STEPS.map((s, i) => {
               const state = progress >= i ? "done" : progress + 1 === i && busy === "pay" ? "active" : "todo";
@@ -213,8 +213,8 @@ function PeopleDemo() {
           </ol>
 
           {done && quote ? (
-            <div className="mt-8 rounded-2xl bg-white p-5 text-ink">
-              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted">Paid to bank (sample)</p>
+            <div className="mt-8 rounded-xl bg-white p-5 text-ink">
+              <p className="text-sm font-medium text-muted">Paid to bank (sample)</p>
               <p className="mt-2 text-3xl font-semibold tracking-tight">{ngn(quote.amount_ngn)}</p>
               <p className="mt-1 text-sm text-muted">
                 to {quote.bank.account_name} · {quote.bank.name} {quote.bank.account_number}
@@ -276,7 +276,7 @@ function AgentDemo() {
             <Play className="size-4" aria-hidden /> Run the request
           </Button>
         </div>
-        <div className="mt-5 overflow-hidden rounded-2xl bg-ink text-white">
+        <div className="mt-5 overflow-hidden rounded-xl bg-ink text-white">
           <div className="flex items-center justify-between border-b border-white/10 px-4 py-2">
             <span className="font-mono text-xs text-white/50">GET</span>
             <span className="[&_button]:text-white/60 [&_button:hover]:bg-white/10 [&_button:hover]:text-white">
@@ -289,7 +289,7 @@ function AgentDemo() {
       </Card>
 
       <Card className="p-6 sm:p-8">
-        <div className="grid size-11 place-items-center rounded-2xl bg-canvas">
+        <div className="grid size-11 place-items-center rounded-xl bg-canvas">
           <Bot className="size-5" aria-hidden />
         </div>
         <p className="mt-5 text-lg font-semibold">Point your agent here</p>

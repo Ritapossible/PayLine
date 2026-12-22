@@ -64,7 +64,7 @@ export function Card({ className, children, ...rest }: ComponentProps<"div">) {
 }
 
 export function Eyebrow({ children, className }: { children: ReactNode; className?: string }) {
-  return <p className={cx("text-xs font-semibold uppercase tracking-[0.16em] text-umber", className)}>{children}</p>;
+  return <p className={cx("text-sm font-medium text-umber", className)}>{children}</p>;
 }
 
 type Tone = "neutral" | "ok" | "warn" | "bad" | "info" | "dark";
@@ -73,7 +73,7 @@ const TONES: Record<Tone, string> = {
   ok: "bg-ok-soft text-ok border-ok/15",
   warn: "bg-warn-soft text-warn border-warn/15",
   bad: "bg-bad-soft text-bad border-bad/15",
-  info: "bg-info-soft text-[#2c5fb3] border-sky/20",
+  info: "bg-info-soft text-[#2c5fb3] border-[#2c5fb3]/15",
   dark: "bg-ink text-white border-ink",
 };
 
@@ -184,7 +184,7 @@ export function Select({ className, children, ...rest }: ComponentProps<"select"
 export function Stat({ label, value, sub, className }: { label: string; value: ReactNode; sub?: ReactNode; className?: string }) {
   return (
     <div className={className}>
-      <p className="text-xs font-medium uppercase tracking-[0.12em] text-muted">{label}</p>
+      <p className="text-sm font-medium text-muted">{label}</p>
       <p className="tabular mt-1.5 text-xl font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-2xl">{value}</p>
       {sub && <p className="mt-1 text-sm text-muted">{sub}</p>}
     </div>
@@ -232,7 +232,7 @@ export function Skeleton({ className }: { className?: string }) {
 export function EmptyState({ icon, title, children, action }: { icon?: ReactNode; title: string; children?: ReactNode; action?: ReactNode }) {
   return (
     <div className="flex flex-col items-center px-6 py-14 text-center">
-      {icon && <div className="mb-4 grid size-12 place-items-center rounded-2xl bg-canvas text-muted">{icon}</div>}
+      {icon && <div className="mb-4 grid size-12 place-items-center rounded-xl bg-canvas text-muted">{icon}</div>}
       <p className="font-medium">{title}</p>
       {children && <p className="mt-1 max-w-sm text-sm text-muted">{children}</p>}
       {action && <div className="mt-5">{action}</div>}
@@ -242,7 +242,7 @@ export function EmptyState({ icon, title, children, action }: { icon?: ReactNode
 
 export function Notice({ tone = "info", children }: { tone?: "info" | "warn" | "bad" | "ok"; children: ReactNode }) {
   const tones = { info: "bg-info-soft text-[#24508f]", warn: "bg-warn-soft text-warn", bad: "bg-bad-soft text-bad", ok: "bg-ok-soft text-ok" };
-  return <div className={cx("rounded-2xl px-4 py-3 text-sm leading-relaxed", tones[tone])}>{children}</div>;
+  return <div className={cx("rounded-xl px-4 py-3 text-sm leading-relaxed", tones[tone])}>{children}</div>;
 }
 
 export function Table({ head, children }: { head: ReactNode[]; children: ReactNode }) {
@@ -258,7 +258,7 @@ export function Table({ head, children }: { head: ReactNode[]; children: ReactNo
         <thead>
           <tr className="border-b border-line text-left">
             {head.map((h, i) => (
-              <th key={i} className={cx("px-5 py-3 text-[0.7rem] font-semibold uppercase tracking-[0.12em] text-muted", i === head.length - 1 && "text-right")}>
+              <th key={i} className={cx("px-5 py-3 text-xs font-medium text-muted", i === head.length - 1 && "text-right")}>
                 {h}
               </th>
             ))}

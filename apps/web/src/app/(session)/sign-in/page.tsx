@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
-import { ArrowLeft, Globe, Mail, ShieldCheck, Sparkles, Wallet } from "lucide-react";
+import { ArrowLeft, Eye, Globe, Mail, ShieldCheck, Wallet } from "lucide-react";
 import { LogoMark } from "@/components/logo";
 import { Button, Card, Eyebrow, Notice } from "@/components/ui";
 import { PRIVY_APP_ID, usePrivyAuth } from "@/lib/privy";
@@ -130,7 +130,7 @@ function SignInPage() {
             </>
           )}
 
-          <div className="my-8 flex items-center gap-4 text-xs uppercase tracking-[0.14em] text-faint">
+          <div className="my-8 flex items-center gap-4 text-xs text-faint">
             <span className="h-px flex-1 bg-line" /> or <span className="h-px flex-1 bg-line" />
           </div>
 
@@ -140,10 +140,10 @@ function SignInPage() {
               startSample();
               router.replace("/app");
             }}
-            className="group flex w-full items-center gap-4 rounded-2xl border border-dashed border-line-strong bg-card/60 p-4 text-left transition-colors hover:border-ink/40 hover:bg-card"
+            className="group flex w-full items-center gap-4 rounded-xl border border-dashed border-line-strong bg-card/60 p-4 text-left transition-colors hover:border-ink/40 hover:bg-card"
           >
             <span className="grid size-10 place-items-center rounded-xl bg-canvas">
-              <Sparkles className="size-4" aria-hidden />
+              <Eye className="size-4" aria-hidden />
             </span>
             <span className="flex-1">
               <span className="block font-medium">Explore with sample data</span>
@@ -163,7 +163,7 @@ function SignInPage() {
       </div>
 
       <div className="relative hidden p-4 lg:block">
-        <div className="dot-grid relative flex h-full flex-col justify-end overflow-hidden rounded-[2.25rem] bg-ink p-12 text-white">
+        <div className="relative flex h-full flex-col justify-end overflow-hidden rounded-[var(--radius-card)] bg-ink p-12 text-white">
           <div className="relative max-w-md">
             <Eyebrow className="text-sand">Why a wallet</Eyebrow>
             <p className="mt-4 text-3xl font-semibold leading-tight tracking-tight">

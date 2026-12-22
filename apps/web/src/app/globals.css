@@ -15,9 +15,10 @@
   --color-line: #e5e0d8;
   --color-line-strong: #d6d0c6;
 
-  /* Headline gradient stops: teal, sky blue, sand. */
+  /* One accent, teal, for the mark and for what a payee's money does (their split).
+     Umber is the quiet label colour; sand is umber on dark surfaces. */
   --color-teal: #2ec4c0;
-  --color-sky: #5f9cf0;
+  --color-teal-ink: #137f7c;
   --color-sand: #d3bb84;
   --color-umber: #8a6a3d;
 
@@ -29,8 +30,9 @@
   --color-bad-soft: #f9e4e1;
   --color-info-soft: #e6eefb;
 
-  --radius-card: 1.75rem;
-  --radius-panel: 1.25rem;
+  /* Nested radii: a panel inside a card is the card's radius minus the padding between them. */
+  --radius-card: 1.25rem;
+  --radius-panel: 0.75rem;
 
   --shadow-card: 0 1px 2px rgb(22 22 22 / 0.04), 0 12px 32px -12px rgb(22 22 22 / 0.12);
   --shadow-float: 0 2px 4px rgb(22 22 22 / 0.06), 0 24px 48px -16px rgb(22 22 22 / 0.22);
@@ -51,32 +53,16 @@
     min-width: 0;
   }
   ::selection {
-    background: color-mix(in oklab, var(--color-sky) 30%, transparent);
+    background: color-mix(in oklab, var(--color-teal) 28%, transparent);
   }
   :focus-visible {
-    outline: 2px solid var(--color-sky);
+    outline: 2px solid var(--color-teal-ink);
     outline-offset: 2px;
   }
 }
 
-@utility text-gradient {
-  background-image: linear-gradient(95deg, var(--color-teal) 0%, var(--color-sky) 48%, var(--color-sand) 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
-
-@utility bg-gradient-brand {
-  background-image: linear-gradient(120deg, var(--color-teal) 0%, var(--color-sky) 52%, var(--color-sand) 100%);
-}
-
 @utility tabular {
   font-variant-numeric: tabular-nums;
-}
-
-@utility dot-grid {
-  background-image: radial-gradient(circle at 1px 1px, rgb(22 22 22 / 0.07) 1px, transparent 0);
-  background-size: 22px 22px;
 }
 
 /* Tables on phones: each row becomes a small card, one line per column with

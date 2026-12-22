@@ -21,7 +21,8 @@ export function RateLines({ amountNgn, executedRate, referenceRate, referenceDat
       <Row label={`CBN official rate (${referenceDate})`}>₦{rate(referenceRate)} per $</Row>
       {gapBps !== null && (
         <Row label="Gap to the CBN rate">
-          {gapBps} bps <span className="text-muted">({bps(gapBps)})</span>
+          {/* PayLine's signature: the gap to the CBN rate, set in mono wherever a rate is shown. */}
+          <span className="font-mono text-teal-ink">{gapBps} bps</span> <span className="text-muted">({bps(gapBps)})</span>
         </Row>
       )}
       {payUsdc && <Row label="USDC for the naira">{usdc(payUsdc, true)}</Row>}

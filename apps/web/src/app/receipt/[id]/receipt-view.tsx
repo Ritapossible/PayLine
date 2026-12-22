@@ -71,10 +71,10 @@ export function ReceiptView({ id }: { id: string }) {
           <Card className="h-[560px] animate-pulse" />
         ) : (
           <Card className="overflow-hidden">
-            <div className="dot-grid relative overflow-hidden bg-ink px-8 pb-8 pt-7 text-white">
+            <div className="relative overflow-hidden bg-ink px-8 pb-8 pt-7 text-white">
               <div className="relative">
                 <div className="flex items-center justify-between">
-                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-white/60">Rate receipt</p>
+                  <p className="text-sm font-medium text-white/60">Rate receipt</p>
                   {sample && <Badge tone="warn">Sample data</Badge>}
                 </div>
                 <p className="tabular mt-5 text-5xl font-semibold tracking-tight">{ngn(receipt.amount_ngn)}</p>
@@ -110,7 +110,7 @@ export function ReceiptView({ id }: { id: string }) {
                 />
               </div>
 
-              <div className="mt-6 rounded-2xl bg-canvas p-5">
+              <div className="mt-6 rounded-xl bg-canvas p-5">
                 <div className="flex items-center justify-between">
                   <p className="flex items-center gap-2 font-semibold">
                     <ShieldCheck className="size-4" aria-hidden /> Checked against the contract

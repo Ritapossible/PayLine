@@ -171,14 +171,14 @@ export default function PayoutDetail() {
             <PayFromWallet payout={payout} onSent={reload} />
           </div>
           <div className="mt-5 grid gap-3 md:grid-cols-[2fr_1fr]">
-            <div className="rounded-2xl bg-canvas p-4">
+            <div className="rounded-xl bg-canvas p-4">
               <p className="text-xs text-muted">Deposit address (muxed)</p>
               <div className="mt-1 flex items-center gap-2">
                 <Mono className="break-all">{payout.funding.deposit_address}</Mono>
                 <CopyButton value={payout.funding.deposit_address} label="Copy deposit address" />
               </div>
             </div>
-            <div className="rounded-2xl bg-canvas p-4">
+            <div className="rounded-xl bg-canvas p-4">
               <p className="text-xs text-muted">Amount</p>
               <div className="mt-1 flex items-center gap-2">
                 <span className="tabular font-semibold">{usdc(payout.funding.amount, true)} USDC</span>
@@ -198,7 +198,7 @@ export default function PayoutDetail() {
           {receipt ? (
             <>
               <p className="mt-1 text-sm text-muted">{receipt.gap}</p>
-              <div className="mt-4 rounded-2xl bg-canvas px-4 py-1">
+              <div className="mt-4 rounded-xl bg-canvas px-4 py-1">
                 <RateLines
                   amountNgn={receipt.amount_ngn}
                   executedRate={receipt.executed_rate}

@@ -42,7 +42,7 @@ export function ErrorPanel({ error, retry }: { error: unknown; retry?: () => voi
 export function RefreshNote({ error }: { error: unknown }) {
   if (!error) return null;
   return (
-    <p role="status" className="flex items-center gap-2 rounded-2xl bg-warn-soft px-4 py-2.5 text-sm text-warn">
+    <p role="status" className="flex items-center gap-2 rounded-xl bg-warn-soft px-4 py-2.5 text-sm text-warn">
       <RefreshCw className="size-3.5 shrink-0 animate-spin [animation-duration:2s]" aria-hidden />
       Couldn&apos;t refresh ({errorMessage(error)}). Showing the last update and retrying.
     </p>
@@ -224,7 +224,7 @@ export function SettlementLine({ className }: { className?: string }) {
 export function SectionTitle({ children, action }: { children: ReactNode; action?: ReactNode }) {
   return (
     <div className="mb-3 flex items-center justify-between">
-      <h2 className="text-sm font-semibold uppercase tracking-[0.12em] text-muted">{children}</h2>
+      <h2 className="text-sm font-medium text-muted">{children}</h2>
       {action}
     </div>
   );

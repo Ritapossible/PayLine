@@ -93,7 +93,7 @@ export default function PayslipPage() {
             <Row label="USDC for the naira">{usdc(p.naira_leg_usdc, true)} USDC</Row>
           </dl>
           {p.naira_bps > 0 && (
-            <div className="mt-4 rounded-2xl bg-canvas px-4 py-1">
+            <div className="mt-4 rounded-xl bg-canvas px-4 py-1">
               <RateLines amountNgn={p.amount_ngn} executedRate={p.executed_rate} referenceRate={p.reference_rate} referenceDate={p.reference_date} gapBps={p.gap_bps} feeUsdc={p.fee_usdc} />
             </div>
           )}

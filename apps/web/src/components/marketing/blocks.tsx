@@ -132,7 +132,7 @@ export function FaqList({ items, title = "Good to know", body = "What people ask
 
 export function CtaBand({ title, body, primary, secondary }: { title: ReactNode; body: string; primary: { href: string; label: string }; secondary: { href: string; label: string } }) {
   return (
-    <div className="dot-grid relative overflow-hidden rounded-[2.25rem] bg-ink px-8 py-16 text-center text-white sm:px-16">
+    <div className="relative overflow-hidden rounded-[var(--radius-card)] bg-ink px-8 py-16 text-center text-white sm:px-16">
       <div className="relative">
         <h2 className="mx-auto max-w-2xl text-3xl font-semibold tracking-tight sm:text-5xl">{title}</h2>
         <p className="mx-auto mt-4 max-w-lg text-white/70">{body}</p>
@@ -158,7 +158,7 @@ export function SiteFooter() {
           <p className="mt-4 max-w-xs text-sm leading-relaxed text-muted">USDC to naira payouts on Stellar, for people, businesses, agents and developers.</p>
         </div>
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted">Product</p>
+          <p className="text-sm font-medium text-muted">Product</p>
           <ul className="mt-3 space-y-0.5 text-sm sm:mt-4 sm:space-y-1">
             {AUDIENCE_LINKS.map((a) => (
               <li key={a.href}>
@@ -180,7 +180,7 @@ export function SiteFooter() {
           </ul>
         </div>
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted">Build</p>
+          <p className="text-sm font-medium text-muted">Build</p>
           <ul className="mt-3 space-y-0.5 text-sm sm:mt-4 sm:space-y-1">
             <li>
               <a href="https://github.com/Ritapossible/payline" className="inline-block py-1.5 hover:underline">

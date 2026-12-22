@@ -4,11 +4,11 @@ import { BadgeCheck, Bot, Building2, CheckCircle2, Clock, ShieldCheck, Terminal,
 import { Card } from "../ui";
 import { cx } from "@/lib/cx";
 
-function Line({ label, value, strong, muted }: { label: string; value: string; strong?: boolean; muted?: boolean }) {
+function Line({ label, value, strong, muted, gap }: { label: string; value: string; strong?: boolean; muted?: boolean; gap?: boolean }) {
   return (
     <div className="flex items-baseline justify-between py-2 text-sm">
       <span className="text-muted">{label}</span>
-      <span className={cx("tabular", strong ? "text-base font-semibold" : "font-medium", muted && "text-muted")}>{value}</span>
+      <span className={cx("tabular", strong ? "text-base font-semibold" : "font-medium", muted && "text-muted", gap && "font-mono text-teal-ink")}>{value}</span>
     </div>
   );
 }
@@ -16,21 +16,21 @@ function Line({ label, value, strong, muted }: { label: string; value: string; s
 export function HeroVisual() {
   return (
     <div className="relative">
-      <div className="dot-grid relative h-[480px] overflow-hidden rounded-[2.25rem] bg-ink sm:h-[560px]">
+      <div className="relative h-[580px] overflow-hidden rounded-[var(--radius-card)] bg-ink sm:h-[560px]">
         <div className="absolute inset-x-6 top-6 flex items-center justify-between text-xs text-white/60 sm:inset-x-8 sm:top-8">
           <span className="inline-flex items-center gap-2">
-            <span className="size-2 animate-pulse rounded-full bg-teal" /> Stellar testnet
+            <span className="size-2 rounded-full bg-teal" /> Stellar testnet
           </span>
           <span className="font-mono">USDC → NGN</span>
         </div>
 
         <Card className="absolute left-6 right-6 top-20 p-5 sm:left-8 sm:right-auto sm:top-24 sm:w-[340px]">
           <div className="flex items-center justify-between">
-            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted">New payout</p>
+            <p className="text-sm font-medium text-muted">New payout</p>
             <span className="rounded-full bg-canvas px-2 py-0.5 text-[0.7rem] text-muted">Quote holds 10:00</span>
           </div>
           <p className="tabular mt-3 text-[2rem] font-semibold tracking-tight">₦250,000.00</p>
-          <div className="mt-3 flex items-center gap-3 rounded-2xl bg-canvas p-3">
+          <div className="mt-3 flex items-center gap-3 rounded-xl bg-canvas p-3">
             <div className="grid size-9 place-items-center rounded-xl bg-white text-xs font-semibold">GT</div>
             <div className="min-w-0 text-sm">
               <p className="font-medium">ADAEZE OKAFOR</p>
@@ -39,17 +39,14 @@ export function HeroVisual() {
             <BadgeCheck className="ml-auto size-5 shrink-0 text-ok" aria-label="Name checked" />
           </div>
           <div className="mt-3 divide-y divide-line/70">
-            <Line label="Our rate vs CBN" value="1.00% below" />
+            <Line label="Our rate vs CBN" value="1.00% below" gap />
             <Line label="Fee, on its own line" value="0.8239 USDC" />
           </div>
         </Card>
 
         <Card className="absolute bottom-6 right-6 w-[250px] p-4 shadow-[var(--shadow-float)] sm:bottom-10 sm:right-8">
           <div className="flex items-center gap-2 text-sm font-medium">
-            <span className="relative flex size-2.5">
-              <span className="absolute inline-flex size-full animate-ping rounded-full bg-ok/60" />
-              <span className="relative inline-flex size-2.5 rounded-full bg-ok" />
-            </span>
+            <span className="size-2 rounded-full bg-ok" aria-hidden />
             Paid to bank
           </div>
           <p className="mt-2 text-xs text-muted">Receipt written on-chain, then the bank was paid.</p>
@@ -71,23 +68,23 @@ export function PayoutVisual() {
         <span className="text-xs text-muted">Step 2 of 3</span>
       </div>
       <div className="mt-5 grid gap-3 sm:grid-cols-2">
-        <div className="rounded-2xl border border-line p-3.5">
+        <div className="rounded-xl border border-line p-3.5">
           <p className="text-xs text-muted">Bank</p>
           <p className="mt-1 text-sm font-medium">Zenith Bank</p>
         </div>
-        <div className="rounded-2xl border border-line p-3.5">
+        <div className="rounded-xl border border-line p-3.5">
           <p className="text-xs text-muted">Account</p>
           <p className="mt-1 font-mono text-sm">2087654321</p>
         </div>
       </div>
-      <div className="mt-3 flex items-center gap-2 rounded-2xl bg-ok-soft px-3.5 py-3 text-sm text-ok">
+      <div className="mt-3 flex items-center gap-2 rounded-xl bg-ok-soft px-3.5 py-3 text-sm text-ok">
         <CheckCircle2 className="size-4" aria-hidden /> The bank says this account belongs to <b className="font-semibold">TUNDE BAKARE</b>
       </div>
-      <div className="mt-5 rounded-2xl bg-canvas p-4">
+      <div className="mt-5 rounded-xl bg-canvas p-4">
         <Line label="Naira to the account" value="₦82,500.00" strong />
         <Line label="Our rate" value="₦1,517.09 / $" />
         <Line label="CBN official rate" value="₦1,532.41 / $" />
-        <Line label="Gap" value="100 bps" />
+        <Line label="Gap" value="100 bps" gap />
         <Line label="Fee" value="0.2719 USDC" />
         <div className="mt-2 border-t border-line pt-2">
           <Line label="Total" value="54.6525 USDC" strong />
@@ -117,7 +114,7 @@ export function PayrollVisual() {
       </div>
       <ul className="mt-5 space-y-3">
         {TEAM.map((p) => (
-          <li key={p.name} className="rounded-2xl border border-line p-3.5">
+          <li key={p.name} className="rounded-xl border border-line p-3.5">
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-3">
                 <div className={cx("grid size-9 place-items-center rounded-full text-xs font-semibold", p.agent ? "bg-ink text-white" : "bg-canvas")}>
@@ -136,7 +133,7 @@ export function PayrollVisual() {
           </li>
         ))}
       </ul>
-      <div className="mt-5 flex items-center justify-between rounded-2xl bg-ink px-4 py-3 text-white">
+      <div className="mt-5 flex items-center justify-between rounded-xl bg-ink px-4 py-3 text-white">
         <span className="text-sm text-white/70">Total with fees</span>
         <span className="tabular font-semibold">3,216.00 USDC</span>
       </div>
@@ -153,12 +150,12 @@ export function AgentVisual() {
         <span className="ml-auto rounded-full bg-canvas px-2 py-0.5 font-mono text-[0.7rem] text-muted">MCP · payline</span>
       </div>
       <div className="space-y-3 p-5 text-sm">
-        <div className="ml-auto max-w-[85%] rounded-2xl rounded-tr-md bg-ink px-4 py-2.5 text-white">Pay ₦50,000 to Lagos Print Hub for invoice 2041.</div>
-        <div className="max-w-[90%] rounded-2xl rounded-tl-md bg-canvas px-4 py-3">
+        <div className="ml-auto max-w-[85%] rounded-xl rounded-tr-md bg-ink px-4 py-2.5 text-white">Pay ₦50,000 to Lagos Print Hub for invoice 2041.</div>
+        <div className="max-w-[90%] rounded-xl rounded-tl-md bg-canvas px-4 py-3">
           <p className="font-mono text-[0.72rem] text-muted">resolve_bank_account → quote_naira_payout</p>
           <p className="mt-1">Access Bank says the account is <b>LAGOS PRINT HUB LTD</b>. ₦50,000.00 costs 32.9579 USDC plus a 0.1648 USDC fee.</p>
         </div>
-        <div className="max-w-[90%] rounded-2xl rounded-tl-md bg-canvas px-4 py-3">
+        <div className="max-w-[90%] rounded-xl rounded-tl-md bg-canvas px-4 py-3">
           <p className="font-mono text-[0.72rem] text-muted">create_payout → 402 Payment Required → paid</p>
           <p className="mt-1">Paid from my own USDC wallet. Status: <span className="font-medium text-ok">paid</span>. Receipt matches the contract.</p>
         </div>

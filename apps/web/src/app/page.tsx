@@ -42,7 +42,7 @@ export default function Home() {
             <div>
               <Eyebrow>Built on Stellar · Live on testnet</Eyebrow>
               <h1 className="mt-5 text-[2.7rem] font-semibold leading-[1.02] tracking-[-0.035em] sm:text-6xl lg:text-[4.4rem]">
-                USDC in. <span className="text-gradient">Naira out.</span> Every rate on the record.
+                USDC in. Naira out. Every rate on the record.
               </h1>
               <p className="mt-6 max-w-xl text-lg leading-relaxed text-muted">
                 Pay any Nigerian bank account from USDC on Stellar, from a dashboard, an API or an AI agent. Whoever owns a payee decides where the money goes, and every payout prints its rate against the CBN official rate.
@@ -82,8 +82,8 @@ export default function Home() {
           <div className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {AUDIENCES.map(({ id, icon: Icon, title, body }) => (
               <Link key={id} href={`/${id}`} className="group">
-                <Card className="flex h-full flex-col p-6 transition-transform group-hover:-translate-y-1">
-                  <div className="grid size-11 place-items-center rounded-2xl bg-canvas">
+                <Card className="flex h-full flex-col p-6 transition-colors group-hover:border-line-strong">
+                  <div className="grid size-11 place-items-center rounded-xl bg-canvas">
                     <Icon className="size-5" aria-hidden />
                   </div>
                   <p className="mt-6 text-lg font-semibold">{title}</p>
@@ -199,7 +199,7 @@ export default function Home() {
         <Section>
           <Card className="overflow-hidden p-0">
             <div className="grid lg:grid-cols-[0.9fr_1.1fr]">
-              <div className="dot-grid relative bg-ink p-8 text-white sm:p-12">
+              <div className="relative bg-ink p-8 text-white sm:p-12">
                 <Eyebrow className="text-sand">Rules in code</Eyebrow>
                 <h2 className="mt-3 text-3xl font-semibold leading-tight tracking-tight sm:text-4xl">
                   Rules the contract enforces

@@ -16,7 +16,7 @@ export function BalancesCard({ title = "Your wallet balances" }: { title?: strin
   return (
     <Card className="p-4 sm:p-5">
       <div className="flex items-center justify-between gap-3">
-        <p className="flex items-center gap-2 text-xs font-medium uppercase tracking-[0.12em] text-muted">
+        <p className="flex items-center gap-2 text-sm font-medium text-muted">
           <Coins className="size-3.5" aria-hidden /> {title}
         </p>
         <button

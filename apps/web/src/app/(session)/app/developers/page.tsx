@@ -12,7 +12,7 @@ const EVENTS: WebhookEvent[] = ["payout.settled", "payout.paid", "payout.refunde
 
 function Secret({ label, value, onDismiss }: { label: string; value: string; onDismiss: () => void }) {
   return (
-    <div className="rounded-2xl border border-warn/25 bg-warn-soft p-4">
+    <div className="rounded-xl border border-warn/25 bg-warn-soft p-4">
       <div className="flex items-start gap-3">
         <ShieldAlert className="mt-0.5 size-5 shrink-0 text-warn" aria-hidden />
         <div className="min-w-0 flex-1">

@@ -108,7 +108,7 @@ export function DemoPayroll() {
       )}
 
       {run && (
-        <div className="mt-6 rounded-3xl border border-line bg-canvas/60 p-5">
+        <div className="mt-6 rounded-[var(--radius-card)] border border-line bg-canvas/60 p-5">
           <div className="flex items-center justify-between gap-3">
             <p className="font-semibold">Run {run.run_id}</p>
             <Badge tone={run.status === "completed" ? "ok" : "info"} dot>

@@ -76,7 +76,7 @@ export default function AgentsPage() {
               <Eyebrow>MCP server</Eyebrow>
               <p className="mt-3 text-2xl font-semibold tracking-tight">Six tools, no more</p>
               <p className="mt-3 text-sm leading-relaxed text-muted">Works with Claude Desktop and any MCP client, over streamable HTTP or stdio.</p>
-              <pre className="mt-6 overflow-x-auto rounded-2xl bg-ink p-4 font-mono text-[0.78rem] leading-relaxed text-white/85">{`{ "mcpServers": { "payline": {
+              <pre className="mt-6 overflow-x-auto rounded-xl bg-ink p-4 font-mono text-[0.78rem] leading-relaxed text-white/85">{`{ "mcpServers": { "payline": {
   "command": "pnpm",
   "args": ["--silent", "--dir", "/path/to/payline", "mcp:stdio"],
   "env": { "PAYLINE_API_URL": "http://localhost:8788" }

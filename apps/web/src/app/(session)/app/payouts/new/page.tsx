@@ -141,7 +141,7 @@ export default function NewPayout() {
                 </Field>
               </div>
               {account ? (
-                <div className="flex items-center gap-3 rounded-2xl bg-ok-soft px-4 py-3 text-sm text-ok">
+                <div className="flex items-center gap-3 rounded-xl bg-ok-soft px-4 py-3 text-sm text-ok">
                   <BadgeCheck className="size-5 shrink-0" aria-hidden />
                   <span>
                     Nomba&apos;s sandbox named <b className="font-semibold">{account.account_name}</b> for {account.bank_name} {account.account_number}.
@@ -196,7 +196,7 @@ export default function NewPayout() {
             </div>
             {quote ? (
               <>
-                <div className="mt-4 rounded-2xl bg-canvas px-4 py-1">
+                <div className="mt-4 rounded-xl bg-canvas px-4 py-1">
                   <RateLines
                     amountNgn={quote.amount_ngn}
                     executedRate={quote.executed_rate}
