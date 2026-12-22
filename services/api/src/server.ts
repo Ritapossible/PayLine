@@ -260,16 +260,20 @@ export function buildServer(o: ServerOptions): FastifyInstance {
     const wallets = [...addresses].map((address) => ({ address, kind: address.startsWith("C") ? ("passkey_wallet" as const) : ("stellar_account" as const) }));
     if (!o.payroll || wallets.length === 0) return { wallets: [] };
     const payroll = o.payroll;
-    const held = await Promise.all(wallets.map((w) => payroll.holdings(w.address)));
     const amount = (units: bigint | null) => (units === null ? null : formatUnits(units, USDC_DECIMALS, USDC_DECIMALS));
     return {
-      wallets: wallets.map((w, i) => ({
-        address: w.address,
-        kind: w.kind,
-        usdc: amount(held[i]!.usdc),
-        xlm: amount(held[i]!.xlm),
-        url: `https://stellar.expert/explorer/testnet/${w.kind === "passkey_wallet" ? "contract" : "account"}/${w.address}`,
-      })),
+      wallets: await Promise.all(
+        wallets.map(async (w) => {
+          const held = await payroll.holdings(w.address);
+          return {
+            address: w.address,
+            kind: w.kind,
+            usdc: amount(held.usdc),
+            xlm: amount(held.xlm),
+            url: `https://stellar.expert/explorer/testnet/${w.kind === "passkey_wallet" ? "contract" : "account"}/${w.address}`,
+          };
+        }),
+      ),
     };
   });
 
