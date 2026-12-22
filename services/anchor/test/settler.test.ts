@@ -1,7 +1,7 @@
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { Asset, Keypair, StrKey, type Transaction, type xdr } from "@stellar/stellar-sdk";
+import { Asset, Keypair, StrKey, type Transaction, xdr } from "@stellar/stellar-sdk";
 import { BankRailError, type Bank, type BankRail, type ResolvedAccount, type TransferRequest, type TransferResult } from "@payline/bank-rail";
 import { parseNgn, parseUnits, type ReferenceRate } from "@payline/shared";
 import { ChainBusy, ChainOpFailed, ChainRejected, SimulationRefused, type Chain } from "../src/chain.js";
