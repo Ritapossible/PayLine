@@ -188,6 +188,13 @@ describe.skipIf(!url)("GET /health", () => {
     await app.close();
   });
 
+  it("names the x402 facilitator, by public account only, so monitoring can watch its XLM", async () => {
+    const account = "GBIDIBEPJQ7ACESLSLOB47TRBMODWD6GS6YOALRD7PC57K26KCVZ2X4S";
+    const app = buildServer({ db, auth: {} as never, sep10: {} as never, signingKey: "G", networkPassphrase: "x", baseUrl: "http://api.test", corsOrigins: [], x402Facilitator: { kind: "payline", account } });
+    expect((await app.inject({ method: "GET", url: "/health" })).json()).toMatchObject({ x402_facilitator: { kind: "payline", account } });
+    await app.close();
+  });
+
   it("answers 503 when the database does not answer", async () => {
     const down = createDb("postgres://payline@127.0.0.1:1/none", { connectTimeoutMs: 500, onError: () => undefined });
     const app = server(down);

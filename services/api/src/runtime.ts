@@ -10,6 +10,7 @@ import { SnarkjsProver } from "@payline/zk/snarkjs";
 import type { FastifyInstance } from "fastify";
 import { AnchorClient } from "./anchor.js";
 import { CachedReceiptReader, RpcReceiptReader } from "./chain-receipts.js";
+import { LocalFacilitator } from "./local-facilitator.js";
 import { Authenticator } from "./auth.js";
 import { Banks } from "./banks.js";
 import { ConfigError, type ApiConfig } from "./config.js";
@@ -134,18 +135,24 @@ export async function createRuntime(config: ApiConfig, options: RuntimeOptions =
   const privateProofs = config.proofSecret ? { tree: chainReceipts, prover: new SnarkjsProver(), secretKey: config.proofSecret } : undefined;
 
   // Likewise the x402 facilitator: x402 routes answer 503 x402_unavailable until it has been reached once.
-  const resourceServer = new x402ResourceServer(new HTTPFacilitatorClient({ url: config.facilitatorUrl })).register(X402_NETWORK, new ExactStellarScheme());
+  // With X402_FACILITATOR_SECRET, PayLine settles payments itself (see local-facilitator.ts); otherwise at FACILITATOR_URL.
+  const localFacilitator = config.localFacilitator ? new LocalFacilitator(config.localFacilitator, { rpcUrl: config.rpcUrl }) : undefined;
+  const facilitatorName = localFacilitator ? `PayLine's own (${localFacilitator.address})` : config.facilitatorUrl;
+  const resourceServer = new x402ResourceServer(localFacilitator ?? new HTTPFacilitatorClient({ url: config.facilitatorUrl })).register(
+    X402_NETWORK,
+    new ExactStellarScheme(),
+  );
   const facilitatorReady = lazyInit(async () => {
     try {
       await resourceServer.initialize();
       if (!resourceServer.getSupportedKind(2, X402_NETWORK, "exact")) throw new Error(`it does not support exact payments on ${X402_NETWORK}`);
     } catch (error) {
-      log(`x402 facilitator at ${config.facilitatorUrl} not ready: ${error instanceof Error ? error.message : String(error)}`);
+      log(`x402 facilitator ${facilitatorName} not ready: ${error instanceof Error ? error.message : String(error)}`);
       throw error;
     }
   }, 10_000);
   facilitatorReady().then(
-    () => log(`x402 facilitator at ${config.facilitatorUrl} ready`),
+    () => log(`x402 facilitator ${facilitatorName} ready`),
     () => undefined,
   );
   const x402 = new X402Service({
@@ -238,6 +245,7 @@ export async function createRuntime(config: ApiConfig, options: RuntimeOptions =
         auth,
         sep10,
         signingKey: config.sep10SigningKey.publicKey(),
+        x402Facilitator: localFacilitator ? { kind: "payline", account: localFacilitator.address } : { kind: "remote", url: config.facilitatorUrl },
         networkPassphrase: Networks.TESTNET,
         baseUrl: config.baseUrl,
         corsOrigins: config.corsOrigins,

@@ -70,7 +70,20 @@ async function main(): Promise<void> {
   const deploy = JSON.parse(readFileSync(DEPLOY, "utf8")) as Deploy;
   if (deploy.network !== "testnet") throw new Error(`${DEPLOY} is not a testnet deployment`);
 
-  await health("api", API);
+  const api = await health("api", API);
+  // x402: PayLine's own facilitator pays each agent payment's network fee, so it needs XLM. The public one
+  // refuses payments costing more than 50,000 stroops, which while testnet rent is high is every payment.
+  const facilitator = api?.["x402_facilitator"] as { kind?: string; account?: string; url?: string } | undefined;
+  if (facilitator?.kind === "payline" && facilitator.account) {
+    const xlm = await xlmOf(facilitator.account);
+    const low = xlm === null || xlm < 50;
+    lines.push(`${low ? "LOW " : "ok  "} ${"x402Facilitator".padEnd(15)} ${facilitator.account.slice(0, 8)}… ${xlm === null ? "unreadable" : `${xlm.toFixed(0)} XLM`} (min 50)`);
+    if (low) problems.push(`the x402 facilitator (${facilitator.account}) holds too little XLM to pay agents' fees: top it up with testnet XLM`);
+  } else if (facilitator?.kind === "remote") {
+    problems.push(`x402 settles at ${facilitator.url ?? "a remote facilitator"}, which refuses payments above 50,000 stroops; set X402_FACILITATOR_SECRET (DEPLOY.md, "x402 facilitator")`);
+  } else {
+    lines.push("     x402 facilitator: not reported by this API version");
+  }
   await health("mcp", MCP);
   const anchor = await health("anchor", ANCHOR);
   if (anchor) {

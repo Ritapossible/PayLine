@@ -30,6 +30,8 @@ export interface ServerOptions {
   readonly sep10: Sep10;
   /** Public key that signs SEP-10 challenges (published in stellar.toml). */
   readonly signingKey: string;
+  /** Which x402 facilitator settles agents' payments; shown on /health so monitoring can watch its XLM. */
+  readonly x402Facilitator?: { readonly kind: "payline"; readonly account: string } | { readonly kind: "remote"; readonly url: string };
   readonly networkPassphrase: string;
   /** Public base URL, e.g. https://api.payline.r3ta.xyz. */
   readonly baseUrl: string;
@@ -208,7 +210,7 @@ export function buildServer(o: ServerOptions): FastifyInstance {
           ),
         }
       : null;
-    return reply.status(dbUp ? 200 : 503).send({ ok: dbUp, database: dbUp ? "up" : "down", worker });
+    return reply.status(dbUp ? 200 : 503).send({ ok: dbUp, database: dbUp ? "up" : "down", worker, ...(o.x402Facilitator ? { x402_facilitator: o.x402Facilitator } : {}) });
   });
 
   app.get("/.well-known/stellar.toml", (_request, reply) =>

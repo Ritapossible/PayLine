@@ -189,6 +189,30 @@ Restore into an empty database with
 about 3. `PAYLINE_ENV=hosted pnpm setup:testnet` tops it up again (it buys test
 USDC with friendbot XLM); nothing on the server changes.
 
+## x402 facilitator
+
+Agents pay over x402: they sign a USDC transfer and the facilitator checks it
+and submits it. The public facilitator at x402.org refuses any Stellar payment
+whose network fee is above 50,000 stroops; while testnet rent is high, a signed
+transfer costs about 98,000 (mostly rent on the signature's nonce), so every
+agent payment came back `402`. The API can run the same open-source
+facilitator itself, with its own ceiling (`X402_FACILITATOR_MAX_FEE_XLM`). It
+checks the same things: amount, asset, recipient, network, and that the payment
+can't move the facilitator's own funds. A signed payment can be settled once;
+the chain refuses its nonce the second time.
+
+Make its key on the server, so the secret is never copied: it is written into
+`secrets/api.env`, funded by friendbot, and only the public key is printed.
+
+```sh
+cd /opt/payline/vps
+docker compose run --rm -v ./secrets:/secrets api node --import tsx services/api/src/new-facilitator-key.ts /secrets/api.env
+docker compose up -d api
+```
+
+`/health` then shows `x402_facilitator: { kind: "payline", account: "G…" }`,
+and the hourly monitor checks that account's XLM.
+
 ## Monitoring
 
 `.github/workflows/monitor.yml` runs `node scripts/monitor.ts` every hour. It reads only public data,
@@ -361,7 +385,9 @@ step on `/demo`, goes on the web host as a server-only variable (no
 | `API_TRUST_PROXY` | yes on a host | no | `1` behind Railway's proxy. Also takes `false`, a list of proxy addresses, or `true` |
 | `API_SYNC_MS` | no | no | The pause between passes of each worker loop: payout sync, payroll sync, funding sync and webhook delivery run as separate loops on the one copy that holds the worker lock (default 3000) |
 | `API_WEBHOOK_ALLOW_PRIVATE` | no | no | Always `false` on a host |
-| `FACILITATOR_URL` | no | no | The x402 facilitator. Reached at the first x402 call, not at start; until it answers, `POST /v1/x402/payouts` answers `503 x402_unavailable` and everything else works |
+| `FACILITATOR_URL` | no | no | The x402 facilitator. Reached at the first x402 call, not at start; until it answers, `POST /v1/x402/payouts` answers `503 x402_unavailable` and everything else works. Not used when `X402_FACILITATOR_SECRET` is set |
+| `X402_FACILITATOR_SECRET` | no | yes | Runs PayLine's own x402 facilitator inside the API instead of using `FACILITATOR_URL`: a testnet account holding XLM only, used for nothing else, that submits each agent payment and pays its network fee. Needed while testnet rent is high: the public facilitator refuses any payment above 50,000 stroops and a signed transfer costs about 98,000. See "x402 facilitator" |
+| `X402_FACILITATOR_MAX_FEE_XLM` | no | no | Most network fee the facilitator pays for one agent payment (default `0.05`, about five times today's cost); a dearer payment is refused before anything is sent |
 | `AGENT_CAP_PER_PAYMENT_NGN` | no | no | Largest single agent payout in naira |
 | `AGENT_CAP_PER_DAY_NGN` | no | no | Agent naira per 24 hours, per wallet and per bank account |
 | `PRIVY_APP_ID` | no | no | Payline's own Privy app id (public); empty turns Privy sign-in off |

@@ -8,6 +8,7 @@
     "test": "vitest run",
     "start": "tsx src/main.ts",
     "smoke": "tsx smoke/accounts.ts",
+    "facilitator-key": "tsx src/new-facilitator-key.ts",
     "smoke:payouts": "tsx smoke/payouts.ts",
     "smoke:payroll": "tsx smoke/payroll.ts",
     "smoke:private-receipt": "tsx smoke/private-receipt.ts",

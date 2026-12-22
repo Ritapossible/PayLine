@@ -173,3 +173,27 @@ describe("passkey relayer fee limits", () => {
     expect(() => readPasskeyConfig(kit({ PASSKEY_RELAYER_DAILY_XLM_TOTAL: "-1" }))).toThrow(/PASSKEY_RELAYER_DAILY_XLM_TOTAL/);
   });
 });
+
+describe("PayLine's own x402 facilitator", () => {
+  it("is off without a key, so payments settle at FACILITATOR_URL", () => {
+    expect(readConfig(base()).localFacilitator).toBeUndefined();
+  });
+
+  it("allows 0.05 XLM a payment unless told otherwise, and refuses nonsense", () => {
+    const key = Keypair.random();
+    const on = readConfig({ ...base(), X402_FACILITATOR_SECRET: key.secret() }).localFacilitator;
+    expect(on?.signer.publicKey()).toBe(key.publicKey());
+    expect(on?.maxFeeStroops).toBe(500_000n);
+    expect(readConfig({ ...base(), X402_FACILITATOR_SECRET: key.secret(), X402_FACILITATOR_MAX_FEE_XLM: "0.2" }).localFacilitator?.maxFeeStroops).toBe(2_000_000n);
+    for (const bad of ["0", "-1", "11", "lots", "0.12345678"]) {
+      expect(() => readConfig({ ...base(), X402_FACILITATOR_SECRET: key.secret(), X402_FACILITATOR_MAX_FEE_XLM: bad })).toThrow(/X402_FACILITATOR_MAX_FEE_XLM/);
+    }
+    expect(() => readConfig({ ...base(), X402_FACILITATOR_SECRET: "not-a-key" })).toThrow(/X402_FACILITATOR_SECRET/);
+  });
+
+  it("refuses a key the API already uses for something else", () => {
+    const env = base();
+    expect(() => readConfig({ ...env, X402_FACILITATOR_SECRET: env["API_SEP10_SIGNING_SECRET"] })).toThrow(/used for nothing else/);
+    expect(() => readConfig({ ...env, X402_FACILITATOR_SECRET: env["API_ANCHOR_CLIENT_SECRET"] })).toThrow(/used for nothing else/);
+  });
+});

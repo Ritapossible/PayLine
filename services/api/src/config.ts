@@ -71,6 +71,8 @@ export interface ApiConfig {
    * API_DEMO_PAYROLL_SECRET is set.
    */
   readonly demoPayroll?: DemoPayrollConfig;
+  /** Set: x402 payments are verified and settled here, by PayLine's own facilitator, not at facilitatorUrl. */
+  readonly localFacilitator?: LocalFacilitatorConfig;
 }
 
 export interface DemoPayrollConfig {
@@ -264,6 +266,12 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
   const cctp = readCctpConfig(env);
   const passkey = readPasskeyConfig(env);
   const demoPayroll = readDemoPayrollConfig(env);
+  const localFacilitator = readLocalFacilitatorConfig(env);
+  if (localFacilitator) {
+    // Its own account only: two services sending from one account would collide on sequence numbers.
+    const others = [signing, anchorClient, cctp?.relayer.secret(), passkey?.relayer.secret(), demoPayroll?.treasury.secret()];
+    if (others.includes(localFacilitator.signer.secret())) throw new ConfigError("X402_FACILITATOR_SECRET must be a key used for nothing else");
+  }
   const proofSecret = env["PROOF_SECRET"]?.trim();
   if (proofSecret && Buffer.byteLength(proofSecret) < 32) throw new ConfigError("PROOF_SECRET must be at least 32 bytes");
   const dbConnectTimeoutMs = millis(env, "DATABASE_CONNECT_TIMEOUT_MS", 10_000, 500, 120_000);
@@ -294,7 +302,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     webhookSecret,
     webhookAllowPrivate: allowPrivate === "true",
   };
-  return { ...config, ...(privyAppId ? { privyAppId } : {}), ...(cctp ? { cctp } : {}), ...(proofSecret ? { proofSecret } : {}), ...(passkey ? { passkey } : {}), ...(demoPayroll ? { demoPayroll } : {}) };
+  return { ...config, ...(privyAppId ? { privyAppId } : {}), ...(cctp ? { cctp } : {}), ...(proofSecret ? { proofSecret } : {}), ...(passkey ? { passkey } : {}), ...(demoPayroll ? { demoPayroll } : {}), ...(localFacilitator ? { localFacilitator } : {}) };
 }
 
 export function readCctpConfig(env: NodeJS.ProcessEnv): CctpConfig | undefined {
@@ -334,6 +342,31 @@ export function readDemoPayrollConfig(env: NodeJS.ProcessEnv): DemoPayrollConfig
     minIntervalMs: whole("API_DEMO_PAYROLL_MIN_INTERVAL_SECONDS", 300, 30, 86_400) * 1000,
     maxRunsPerDay: whole("API_DEMO_PAYROLL_MAX_RUNS_PER_DAY", 24, 1, 500),
   };
+}
+
+/** PayLine's own x402 facilitator: settles agents' payments in the API instead of at FACILITATOR_URL. */
+export interface LocalFacilitatorConfig {
+  /** A testnet account holding XLM only. It submits each payment and pays its network fee; it never holds USDC. */
+  readonly signer: Keypair;
+  /** The most network fee (resource fee and inclusion fee) one payment may cost the facilitator. */
+  readonly maxFeeStroops: bigint;
+}
+
+/**
+ * X402_FACILITATOR_SECRET switches on PayLine's own facilitator. The public one
+ * at x402.org refuses any payment whose fee is above 50,000 stroops, and while
+ * testnet rent is high a signed USDC transfer costs about twice that.
+ */
+export function readLocalFacilitatorConfig(env: NodeJS.ProcessEnv): LocalFacilitatorConfig | undefined {
+  const secret = env["X402_FACILITATOR_SECRET"]?.trim();
+  if (!secret) return undefined;
+  if (!StrKey.isValidEd25519SecretSeed(secret)) throw new ConfigError("X402_FACILITATOR_SECRET is not a Stellar secret key");
+  const raw = env["X402_FACILITATOR_MAX_FEE_XLM"]?.trim() || "0.05";
+  if (!/^[0-9]{1,3}(\.[0-9]{1,7})?$/.test(raw) || Number(raw) <= 0 || Number(raw) > 10) {
+    throw new ConfigError("X402_FACILITATOR_MAX_FEE_XLM must be an XLM amount above 0 and at most 10");
+  }
+  const [whole = "0", fraction = ""] = raw.split(".");
+  return { signer: Keypair.fromSecret(secret), maxFeeStroops: BigInt(whole) * 10_000_000n + BigInt(fraction.padEnd(7, "0")) };
 }
 
 export function readPasskeyConfig(env: NodeJS.ProcessEnv): PasskeyConfig | undefined {
