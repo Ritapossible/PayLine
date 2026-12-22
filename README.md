@@ -1,12 +1,44 @@
-# Payline
+<div align="center">
 
-**Pay any Nigerian bank account in naira from USDC on Stellar: from a dashboard, an API, or an AI agent. Whoever owns a payee decides where the money goes, and every naira payout prints its rate against the CBN official rate.**
+<img src="docs/logo.svg" alt="PayLine logo" width="96" />
+
+# PayLine
+
+**Pay any Nigerian bank account in naira from USDC on Stellar: from a dashboard, an API, or an AI agent.**<br/>
+Whoever owns a payee decides where the money goes, and every naira payout prints its rate against the CBN official rate.
+
+[![Stellar testnet](https://img.shields.io/badge/Stellar-testnet-0F0F0F?logo=stellar)](https://stellar.expert/explorer/testnet/contract/CBQEWOQEK4E25HB2WOOVEVTTP3BLCBWRKCQL5ZV2Z7BELXXPVARWDGR6)
+[![Soroban](https://img.shields.io/badge/payroll-Soroban%20contract-0F0F0F)](contracts/payline_registry)
+[![x402](https://img.shields.io/badge/agents-x402%20%2B%20MCP-0F0F0F)](https://www.x402.org)
+[![SEP anchor](https://img.shields.io/badge/anchor-SEP--1%2F6%2F10%2F12%2F24%2F31%2F38-0F0F0F)](docs/ANCHOR.md)
+[![Next.js](https://img.shields.io/badge/web-Next.js-0F0F0F?logo=nextdotjs)](apps/web)
+[![License: MIT](https://img.shields.io/badge/license-MIT-0F0F0F)](LICENSE)
+
+**[payline.r3ta.xyz](https://payline.r3ta.xyz)** · [Judge page](https://payline.r3ta.xyz/judge) · [Try it with no sign-up](https://payline.r3ta.xyz/demo)
+
+</div>
 
 > Live Stellar Testnet settlement · sandbox bank payout
->
-> **Live site: [payline.r3ta.xyz](https://payline.r3ta.xyz)** · API (once hosted): `https://api.payline.r3ta.xyz/v1` · MCP (once hosted): `https://mcp.payline.r3ta.xyz/mcp`
->
-> Built for [Stellar Hacks: Full Orbit](https://dorahacks.io/hackathon/stellar-hacks-full-orbit/), 14 to 29 December 2026. Work in progress: see [`PLAN.md`](PLAN.md).
+
+| Service | URL |
+|---|---|
+| Web app (Vercel) | [payline.r3ta.xyz](https://payline.r3ta.xyz) |
+| REST API | `https://api.payline.r3ta.xyz/v1` ([`API.md`](API.md), [`openapi.yaml`](openapi.yaml)) |
+| MCP server for AI assistants | `https://mcp.payline.r3ta.xyz/mcp` |
+| Stellar anchor (SEP-1, 6, 10, 12, 24, 31, 38) | `https://anchor.payline.r3ta.xyz` ([stellar.toml](https://anchor.payline.r3ta.xyz/.well-known/stellar.toml)) |
+
+The back end runs on a VPS (Docker Compose behind Caddy, [`DEPLOY.md`](DEPLOY.md)). Built for [Stellar Hacks: Full Orbit](https://dorahacks.io/hackathon/stellar-hacks-full-orbit/), 14 to 29 December 2026.
+
+## Try it in two minutes
+
+1. Open [payline.r3ta.xyz](https://payline.r3ta.xyz) and sign in with **email or Google**, or with a **Stellar wallet** (Freighter on a computer).
+2. Right after an email or Google sign-in, make a **passkey wallet**: a Stellar smart wallet you approve with your fingerprint, face or screen lock. No extension, and PayLine pays its network fees.
+3. Claim free testnet coins. The dashboard overview has a **Free testnet funds** card with both links:
+   - **Test XLM** (for a Freighter account's network fees): [Stellar Lab friendbot](https://lab.stellar.org/account/fund?$=network$id=testnet).
+   - **Test USDC** (the asset PayLine settles in): [Circle's faucet](https://faucet.circle.com), pick Stellar Testnet. A Freighter account first adds USDC issued by `GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5`; a passkey wallet needs no setup.
+4. Send a payout to a Nigerian bank account, invite payees and run payroll, or press **Run the demo payroll** on [/demo](https://payline.r3ta.xyz/demo#payroll) to watch a real run without funding anything.
+
+Testnet coins have no value, and the bank leg is Nomba's sandbox: real API calls, no real naira.
 
 ## For judges
 
@@ -21,21 +53,21 @@
 
 At month-end, Nigerian teams that hold dollars convert them by hand on P2P platforms to pay naira salaries. That risks frozen accounts, leaves no proof of the rate used, and gives staff no say in how they are paid.
 
-With Payline, the employer signs **one** Stellar transaction that pays everyone or nobody:
+With PayLine, the employer signs **one** Stellar transaction that pays everyone or nobody:
 
 - Each payee is paid in **naira to their bank, USDC to their wallet, or a split of both**.
 - **Only the payee's owner can change where the money goes.** The employer cannot redirect anyone's pay, and an AI agent cannot redirect its own earnings.
 - Every naira leg gets an on-chain **rate receipt**: the executed rate, the CBN reference rate, the gap in basis points, and our fee on its own line.
 - **AI agents** can pay any Nigerian bank account in naira over x402 or through the MCP server, and an agent can be a payee whose pay follows its human owner's split.
 
-Four ways in, one payout engine. The web app at [payline.r3ta.xyz](https://payline.r3ta.xyz) has a page for each audience and a [`/demo`](https://payline.r3ta.xyz/demo) page that needs no sign-up; until the back end is hosted, the hosted site runs on sample data. Once it is, `/demo` also has a live step where a visitor sends a small testnet payout and watches each step settle on Stellar testnet (see "Live demo on /demo" in [`DEPLOY.md`](DEPLOY.md)).
+Four ways in, one payout engine. The web app at [payline.r3ta.xyz](https://payline.r3ta.xyz) has a page for each audience and a [`/demo`](https://payline.r3ta.xyz/demo) page that needs no sign-up, with sample data and a live step where a visitor sends a small testnet payout and watches each step settle on Stellar testnet.
 
 | Surface | For | Status |
 |---|---|---|
-| Dashboard and payee app | Businesses and individuals: single payouts, payroll, payslips | Built; the hosted site shows sample data until the back end is hosted |
+| Dashboard and payee app | Businesses and individuals: single payouts, payroll, payslips | Live on testnet with the hosted API; sign in with a Stellar wallet, or email or Google |
 | REST API, webhooks, TypeScript SDK | Developers adding naira payouts to their own apps ([`API.md`](API.md), [`openapi.yaml`](openapi.yaml)) | Payouts live on testnet; SDK private until we publish it |
 | x402 endpoint | AI agents paying with their own USDC, no account needed | Live on testnet |
-| MCP server | AI assistants that speak MCP, such as Claude Desktop | Built and tested locally; not hosted yet |
+| MCP server | AI assistants that speak MCP, such as Claude Desktop | Hosted at `https://mcp.payline.r3ta.xyz/mcp` |
 
 ## Who it's for
 
@@ -74,7 +106,7 @@ pnpm smoke:bank        # live check against the Nomba sandbox: banks, name looku
 pnpm smoke:anchor      # live end to end on testnet: deposit, on-chain receipt, Nomba transfer, refunds (needs Postgres)
 pnpm smoke:sep         # live over HTTP like a wallet: SEP-10, SEP-12, then SEP-6 (no amount), SEP-24 and SEP-31 paid with bank proofs (needs Postgres; uses 3 Reclaim proofs)
 pnpm anchor            # run the sandbox anchor worker
-pnpm api               # run the Payline API (sign-in, API keys, banks, quotes, payouts)
+pnpm api               # run the PayLine API (sign-in, API keys, banks, quotes, payouts)
 pnpm smoke:api         # live: Stellar sign-in with the treasury, create, use and revoke an API key (API running)
 pnpm smoke:payouts     # live through the API with a key: quote, payout, deposit, receipt, Nomba transfer, refund (anchor and API running)
 pnpm smoke:private-receipt # live: a paid payout's receipt proved with ZK and checked by the contract (anchor with PROOF_SECRET and, on the public Nomba sandbox, SANDBOX_ASSUME_PAID_AFTER_SECONDS)
@@ -86,7 +118,7 @@ pnpm -F @payline/web dev  # web app at http://localhost:3000: landing and audien
 cd contracts && cargo test
 ```
 
-**Use Payline from Claude Desktop.** Add this to `claude_desktop_config.json` with the API running:
+**Use PayLine from Claude Desktop.** Add this to `claude_desktop_config.json` with the API running:
 
 ```json
 { "mcpServers": { "payline": { "command": "pnpm", "args": ["--silent", "--dir", "/path/to/payline", "mcp:stdio"], "env": { "PAYLINE_API_URL": "http://localhost:8788" } } } }
@@ -106,7 +138,7 @@ cd contracts && cargo test
 | Same API, bank refused, USDC returned (receipt marked refunded) | [`36d59c29e95d...`](https://stellar.expert/explorer/testnet/tx/36d59c29e95df546b3a7b964c98184dad67a282721161c3cfc494fc6ec53b1a1) |
 | Passkey-style treasury account (OpenZeppelin smart account): an API key may sign only the registry's `run_payroll`, so a bare transfer it signs is refused by the account (`PayrollOnly`, #4105); the owner passkey pays within the daily limit, is refused over it, and raises the limit | deploy [`3de26b867ac2...`](https://stellar.expert/explorer/testnet/tx/3de26b867ac21b6aaa1eed3b2d604db80c356133a35aec04f4f4e21aa3ddc8e4), API key added [`b3cf2809dd01...`](https://stellar.expert/explorer/testnet/tx/b3cf2809dd01d3be827afbbb5309299dbee56352868a151a5a28084f6f98f7f6), owner pays [`07eaa6e58746...`](https://stellar.expert/explorer/testnet/tx/07eaa6e58746b499bd151bdac6717b3d830714baabb09d12fc3aae029234163e), limit raised [`0bff3b0bbb24...`](https://stellar.expert/explorer/testnet/tx/0bff3b0bbb2485e72baa0435669f552dfde8274fd7aede28a968c49025395a01), pays again [`57b4fb75d9b2...`](https://stellar.expert/explorer/testnet/tx/57b4fb75d9b2b1ea8e7066cd0a99c69eaf642b17036e31f0b9b79e5d80ff775f) (saved under `treasurySmoke`) |
 | zkTLS bank proof: the anchor sends the Nomba transfer through Reclaim's attestor and `payline_bank_proof` checks the signed answer against the receipt | contract [`CAX2GBGRDXNQWYV4F5S745KMHKX6THADAIIQHOYMVUEJJIOHPMFTWJ2U`](https://stellar.expert/explorer/testnet/contract/CAX2GBGRDXNQWYV4F5S745KMHKX6THADAIIQHOYMVUEJJIOHPMFTWJ2U), receipt [`3feec414aee9...`](https://stellar.expert/explorer/testnet/tx/3feec414aee9bddb449968b6305baaf92035485e1885dcd50f7d770b0281cf0a), proof [`0e4084c4b9e4...`](https://stellar.expert/explorer/testnet/tx/0e4084c4b9e4c12f4abc4e4b2e3b74973cbb2160fa966c1354f220a5e54e92ba) (`pl-po-1014`) |
-| Rate guard and proof of reserves: the naira feed Payline publishes, read with Reflector's USDC feed on every naira receipt ([docs/ORACLE.md](docs/ORACLE.md)) | feed [`CA2YX6FL5WLLXL7J2YOAYEZGX6KFMAEBY3EQ3EGQO72QWIAFBQJY5OJ2`](https://stellar.expert/explorer/testnet/contract/CA2YX6FL5WLLXL7J2YOAYEZGX6KFMAEBY3EQ3EGQO72QWIAFBQJY5OJ2), registry deploy [`f558a72e6a77...`](https://stellar.expert/explorer/testnet/tx/f558a72e6a77e8fbbbebf7439f2cb98624ba4e86b9d48f9c3923acc5d0b959b8) |
+| Rate guard and proof of reserves: the naira feed PayLine publishes, read with Reflector's USDC feed on every naira receipt ([docs/ORACLE.md](docs/ORACLE.md)) | feed [`CA2YX6FL5WLLXL7J2YOAYEZGX6KFMAEBY3EQ3EGQO72QWIAFBQJY5OJ2`](https://stellar.expert/explorer/testnet/contract/CA2YX6FL5WLLXL7J2YOAYEZGX6KFMAEBY3EQ3EGQO72QWIAFBQJY5OJ2), registry deploy [`f558a72e6a77...`](https://stellar.expert/explorer/testnet/tx/f558a72e6a77e8fbbbebf7439f2cb98624ba4e86b9d48f9c3923acc5d0b959b8) |
 | Private ZK receipt: the anchor commits a paid receipt to the contract's tree, the API proves its rate, CBN date, gap, fee and naira band without naming it, and `verify_receipt_proof` returns true (false with any bound changed) | receipt [`67c8ec02d975...`](https://stellar.expert/explorer/testnet/tx/67c8ec02d9751e10d8db84b5cd5fb6c702160624e51ba9e865bcaf3307ff8f78), commit [`fecd03b76767...`](https://stellar.expert/explorer/testnet/tx/fecd03b767675ea482da5cbd33a18ecf241ed07bb11f0b29daf5b78649b8dba3); the proof and claim are saved under `privateReceipt` in [`deploy/testnet.json`](deploy/testnet.json). This payout reached paid with the anchor's sandbox-only assume-paid setting (bank reference `sandbox-assumed-...`) |
 | Treasury funding over Circle CCTP V2: 1 USDC burned on Base Sepolia, attested by Circle, minted and forwarded to the Stellar treasury | burn [`0x40ee432687cf...`](https://sepolia.basescan.org/tx/0x40ee432687cf0b8b137565d93df75c4eaa3b0918d25cc3ba2ceb07a0e0be60a2), Stellar receive [`938f361bc55d...`](https://stellar.expert/explorer/testnet/tx/938f361bc55de60206518446da5a2fd6513d87807b100e7185c4f9299dcb1a4a) (saved under `cctpFunding`) |
 | Example sandbox bank transfer (Nomba id) | `API-TRANSFER-613BB-f3272fbe-fc17-41d4-8e57-2102fabf93e2`, saved in [`deploy/testnet.json`](deploy/testnet.json) under `bankRail` |
@@ -126,32 +158,146 @@ Every contract flow above ran again on the evening of 21 December against the re
 | Bank payouts and name check | Nomba sandbox: real API calls with Nomba transaction ids, no real money moves. Without Nomba account credentials a transfer's final status stays `pending` |
 | CBN reference rate | Read live from the CBN's public rates API (`/api/GetAllExchangeRates`, US dollar central rate) |
 | Payroll through the API, payslips, demo team | Live on testnet (21 Dec, on the redeployed registry): `pnpm smoke:payroll` invites a payee, refuses the employer's redirect, runs payroll and sends the naira leg to Nomba |
-| Hosted demo payroll | Live on testnet (22 Dec) on the hosted deployment's own registry [`CCNZ52VE…`](https://stellar.expert/explorer/testnet/contract/CCNZ52VEBRMEXLNKOUWJS7Q4O4K4Z6Y6V2L6BNMYPIWCJT5TJE2HHOZ3), whose admin is not its treasury: the demo team was seeded with admin-signed invites, and `POST /v1/demo/payroll` paid three payees in [one transaction](https://stellar.expert/explorer/testnet/tx/8e955024aa77f858420a9a599de2cd6cf9cd5a316fb4065fb187aa7eec147775), naira legs to the Nomba sandbox. On the website once the VPS is up |
+| Hosted demo payroll | Live on testnet (22 Dec) on the hosted deployment's own registry [`CCNZ52VE…`](https://stellar.expert/explorer/testnet/contract/CCNZ52VEBRMEXLNKOUWJS7Q4O4K4Z6Y6V2L6BNMYPIWCJT5TJE2HHOZ3), whose admin is not its treasury: the demo team was seeded with admin-signed invites, and `POST /v1/demo/payroll` paid three payees in [one transaction](https://stellar.expert/explorer/testnet/tx/8e955024aa77f858420a9a599de2cd6cf9cd5a316fb4065fb187aa7eec147775), naira legs to the Nomba sandbox. The "Run the demo payroll" button is on [/demo](https://payline.r3ta.xyz/demo#payroll); see known limit 7 for today's testnet fees |
 | Signed webhooks, MCP server, TypeScript SDK | Built and tested; the MCP server runs locally, the SDK is not published |
 | Contract review fixes | Live on testnet: redeployed on 21 Dec with the audit fixes (each payroll leg names the USDC wallet the employer previewed, one deposit may fund several payouts, an optional bank-proof gate, API keys limited to payroll on the treasury account), and every contract smoke ran again on it |
-| Oracle rate guard | Live on testnet (21 Dec): the contract checks every naira receipt against a SEP-40 oracle rate (Reflector's USDC feed and Payline's naira feed from CoinGecko) and refuses a CBN or executed rate more than 5% off (7% for the executed rate once redeployed with this repo's defaults), or a stale price. The naira feed is published by Payline on testnet ([docs/ORACLE.md](docs/ORACLE.md)) |
+| Oracle rate guard | Live on testnet (21 Dec): the contract checks every naira receipt against a SEP-40 oracle rate (Reflector's USDC feed and PayLine's naira feed from CoinGecko) and refuses a CBN or executed rate more than 5% off (7% for the executed rate once redeployed with this repo's defaults), or a stale price. The naira feed is published by PayLine on testnet ([docs/ORACLE.md](docs/ORACLE.md)) |
 | Proof of reserves | Live on testnet (21 Dec): the contract counts what the anchor owes on open naira legs and compares it with the USDC it holds; read it with `reserves()`, `GET /v1/reserves` or on `/judge`. Covers the USDC side; the naira side needs zkTLS |
 | zkTLS bank proof | Live on testnet (21 Dec, `pnpm smoke:anchor`): the anchor sends the Nomba transfer through Reclaim's zkTLS attestor, and `payline_bank_proof` checks the attestor's signature over Nomba's answer and binds it to the receipt's amount and reference. Proves the sandbox bank accepted the transfer, not that it settled; the account stays off chain. Read it on `/judge` ([docs/BANK_PROOF.md](docs/BANK_PROOF.md)) |
 | Treasury funding over Circle CCTP V2 | Live on testnet (18 Dec, `pnpm smoke:funding`): 1 USDC from Base Sepolia to the Stellar treasury with Standard finality, about 22 minutes end to end. Ethereum Sepolia is built and unit tested. Mainnet is refused in code |
 | Private ZK receipts | Live on testnet (21 Dec, `pnpm smoke:private-receipt`): a paid receipt committed on-chain, a Groth16 proof from the API, and `verify_receipt_proof` returning true, and false for a changed bound or another checker's context. Needs `PROOF_SECRET` on the anchor and API ([`PRIVATE_RECEIPTS.md`](PRIVATE_RECEIPTS.md)) |
-| Hosting | Web app live at [payline.r3ta.xyz](https://payline.r3ta.xyz) on Vercel. The API, anchor and MCP server are not hosted yet; the Docker image and steps are ready ([`DEPLOY.md`](DEPLOY.md)), with `api.`, `anchor.` and `mcp.payline.r3ta.xyz` reserved for them |
+| Hosting | Live (22 Dec): web app on Vercel at [payline.r3ta.xyz](https://payline.r3ta.xyz); API, anchor and MCP server on a VPS with Docker Compose and Caddy at `api.`, `anchor.` and `mcp.payline.r3ta.xyz`, using the hosted deployment's own registry and keys ([`DEPLOY.md`](DEPLOY.md)) |
 | Dashboard and payee app screens | Built: overview, single payout, payroll run, payees, payslips, the payee's own page, public receipts, and a developers page for API keys and webhooks |
 | Public pages | Built: home, Personal, Business, Agents and Developers pages, and `/demo`, where people and agents can try PayLine with no sign-up |
-| Passkey wallets | Built: people who sign in with email or Google can make a passkey smart wallet right after sign-up and approve with a fingerprint, no extension. Built on OpenZeppelin `stellar-accounts` (MIT), with a treasury-level daily spending limit checked on chain. The treasury account and its limit ran live on testnet (`pnpm smoke:treasury-account`, 21 Dec); the passkey sign-up has not been tried in a real browser yet. An employer treasury on a passkey wallet and API-key signers are not wired up ([`docs/TREASURY_ACCOUNT.md`](docs/TREASURY_ACCOUNT.md)) |
-| Live step on `/demo` | Built: a demo wallet pays a sandbox bank account over x402 for the visitor and the screen follows it on-chain; turns on once the back end is hosted, not yet run against a hosted API |
-| Data on the hosted site | Sample data only, until the API is hosted. Live data needs a sign-in: a Stellar wallet (Freighter), or email or Google through PayLine's Privy app once its app id is set. Approving money needs a Stellar wallet: Freighter, or a passkey wallet made on the site |
+| Passkey wallets | Built: people who sign in with email or Google can make a passkey smart wallet right after sign-up and approve with a fingerprint, no extension. Built on OpenZeppelin `stellar-accounts` (MIT), with a treasury-level daily spending limit checked on chain. The treasury account and its limit ran live on testnet (`pnpm smoke:treasury-account`, 21 Dec); on 22 Dec a passkey wallet was made from a phone browser on the live site ([`b15d4337c5df...`](https://stellar.expert/explorer/testnet/tx/b15d4337c5dfaca9dd24af06f0f6f1e016c977b9048e7e6709172a06e4045506)). An employer treasury on a passkey wallet and API-key signers are not wired up ([`docs/TREASURY_ACCOUNT.md`](docs/TREASURY_ACCOUNT.md)) |
+| Live step on `/demo` | Live with the hosted API: a demo wallet pays a sandbox bank account over x402 for the visitor and the screen follows it on-chain |
+| Data on the hosted site | Live testnet data after sign-in: a Stellar wallet (Freighter), or email or Google through PayLine's Privy app. Approving money needs a Stellar wallet: Freighter, or a passkey wallet made on the site. "Explore with sample data" needs no sign-in |
 
-**What's left:** host the API, anchor and MCP server ([`DEPLOY.md`](DEPLOY.md)), set Payline's Privy app id, then run `pnpm seed:demo` against the hosted API. These are setup steps, not missing code.
+**What's left:** redeploy the hosted contracts with the 7-day storage renewal once they can be uploaded (known limit 7), then run the demo payroll live again.
 
-**About the reference rate:** the contract records the CBN rate that Payline supplies and its date, and Payline keeps a SHA-256 of the exact CBN response it read. Anyone can query the CBN API for that date and compare. Since 21 Dec the contract also refuses a CBN rate more than 5% from the on-chain oracle rate, so a wrong reference cannot reach a receipt ([docs/ORACLE.md](docs/ORACLE.md)).
+**About the reference rate:** the contract records the CBN rate that PayLine supplies and its date, and PayLine keeps a SHA-256 of the exact CBN response it read. Anyone can query the CBN API for that date and compare. Since 21 Dec the contract also refuses a CBN rate more than 5% from the on-chain oracle rate, so a wrong reference cannot reach a receipt ([docs/ORACLE.md](docs/ORACLE.md)).
 
 ## How it works
 
-See [`ARCHITECTURE.md`](ARCHITECTURE.md). In short, one Soroban call (`run_payroll`) pays every leg and writes every receipt. Exact naira amounts come from firm SEP-38 quotes, agreed before the employer signs.
+### Architecture
 
-## Prior art and how Payline differs
+```mermaid
+flowchart LR
+    subgraph People["People and agents"]
+        E["Employer<br/>(dashboard)"]
+        Y["Payee<br/>(My pay)"]
+        AG["AI agent<br/>(x402 or MCP)"]
+        DV["Developer<br/>(REST API key)"]
+    end
 
-Bulk payouts and crypto payroll already exist (Stellar Disbursement Platform, Toku, Deel, Rise, Bitwage, Zebec, open-source Soroban payroll contracts), and 10kobo lets agents pay Nigerian banks on NEAR. Payline's difference is the combination of:
+    subgraph Vercel["Web app · Vercel"]
+        W["Next.js<br/>dashboard, /demo, /judge"]
+    end
+
+    PV["Privy<br/>email / Google sign-in"]
+
+    subgraph VPS["Back end · VPS (Docker)"]
+        API["PayLine API<br/>payroll, payouts, x402,<br/>passkey relayer"]
+        MCP["MCP server<br/>no keys"]
+        AN["Sandbox anchor<br/>SEP-38 quotes, SEP-6/24/31,<br/>settler"]
+        DB[("Postgres")]
+    end
+
+    subgraph Stellar["Stellar testnet"]
+        R["payline_registry<br/>(Soroban): payees,<br/>run_payroll, receipts"]
+        PW["Passkey wallet<br/>(smart account,<br/>daily limit)"]
+        OR["Oracles<br/>Reflector USDC +<br/>naira feed"]
+        BP["payline_bank_proof<br/>zkTLS checker"]
+        U["USDC (Circle)"]
+        F["x402 facilitator"]
+    end
+
+    CBN["CBN rates API"]
+    NB["Nomba sandbox<br/>Nigerian bank transfer"]
+    RC["Reclaim attestor<br/>(zkTLS)"]
+
+    E --> W
+    Y --> W
+    W -- "sign-in" --> PV
+    W --> API
+    DV --> API
+    AG --> MCP --> API
+    AG -- "402, sign, retry" --> API
+    API -- "facilitator settles" --> F --> U
+    API --> DB
+    AN --> DB
+    API -- "firm naira quote" --> AN
+    AN -- "reference rate" --> CBN
+    E -- "signs run_payroll" --> R
+    PW -- "passkey approves" --> R
+    R -- "rate check" --> OR
+    R -- "USDC legs" --> U
+    AN -- "watches receipts" --> R
+    AN -- "pays naira" --> RC --> NB
+    AN -- "bank proof" --> BP
+```
+
+- **The contract holds the rules.** Only a payee's owner can set where their pay goes, one `run_payroll` call pays every leg and writes every receipt, and each naira receipt is checked against an on-chain oracle rate.
+- **The anchor is the off-ramp.** It quotes naira (SEP-38), watches the contract's receipts, sends the naira through Nomba's sandbox via Reclaim's zkTLS attestor, and records a proof the bank accepted the transfer.
+- **No AI in the money path.** Amounts, splits, quotes and caps are plain code; agent caps are checked in code, never in a prompt.
+- More detail in [`ARCHITECTURE.md`](ARCHITECTURE.md).
+
+### A payroll run
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Emp as Employer
+    participant Web as Dashboard
+    participant API as PayLine API
+    participant An as Anchor
+    participant C as payline_registry
+    participant N as Nomba sandbox
+    actor Pay as Payee
+
+    Pay->>C: accept invite, choose split and bank (own signature)
+    Emp->>Web: Run payroll
+    Web->>API: prepare run
+    API->>An: firm SEP-38 naira quote per leg
+    An-->>API: quotes (rate, CBN rate, fee on its own line)
+    API-->>Web: one unsigned run_payroll transaction
+    Emp->>C: signs once (wallet or passkey)
+    Note over C: checks every destination is the one the payee chose,<br/>checks rates against the oracle,<br/>pays USDC legs, writes every receipt, all or nothing
+    C-->>An: naira receipts
+    An->>N: bank transfer (through the zkTLS attestor)
+    N-->>An: accepted, transfer id
+    An->>C: mark paid (with bank proof), or refund the payee's wallet
+    Pay->>Web: payslip with rate, CBN gap and fee
+```
+
+### An AI agent paying a bank (x402)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor A as AI agent
+    participant API as PayLine API
+    participant F as x402 facilitator
+    participant C as payline_registry
+    participant An as Anchor
+    participant N as Nomba sandbox
+
+    A->>API: POST payout (bank, account, naira amount)
+    API->>API: name check, caps checked in code
+    API-->>A: 402 Payment Required (exact USDC, quote id)
+    A->>A: signs a USDC transfer with its own wallet
+    A->>API: retry with X-PAYMENT
+    API->>F: verify and settle
+    F-->>API: settled on Stellar testnet
+    API->>An: deposit for the quote
+    An->>C: on-chain receipt (rate, CBN rate, fee)
+    An->>N: naira transfer
+    API-->>A: receipt and transfer id
+```
+
+## Prior art and how PayLine differs
+
+Bulk payouts and crypto payroll already exist (Stellar Disbursement Platform, Toku, Deel, Rise, Bitwage, Zebec, open-source Soroban payroll contracts), and 10kobo lets agents pay Nigerian banks on NEAR. PayLine's difference is the combination of:
 
 - naira bank payouts;
 - destinations only the payee's owner can change;
@@ -177,10 +323,10 @@ These came out of the 21 Dec pre-hosting audit. They are acceptable for a testne
 1. **One employer per deployment.** Payroll runs only for the employer that holds the registry's treasury key. The hosted site has one demo employer anyone can run payroll for ("Run the demo payroll" on /demo); one treasury per organization comes later.
 2. **A bank proof doesn't name the beneficiary.** The zkTLS proof shows Nomba accepted a transfer of the receipt's amount with the receipt's reference, not which account received the naira ([docs/BANK_PROOF.md](docs/BANK_PROOF.md)).
 3. **The settler is trusted.** It writes single-payout receipts and marks receipts paid or refunded; the contract can't see the bank, so nothing on chain checks those payouts. Partly closed: each receipt stores the deposit transaction it names, and the admin can require a bank proof before a receipt is marked paid (refunds never need one).
-4. **Payline publishes its own naira rate.** The oracle guard compares quotes with a naira feed Payline publishes from CoinGecko, so it checks Payline against Payline ([docs/ORACLE.md](docs/ORACLE.md)). The bands are tighter since the audit; an independent naira feed is needed before mainnet.
+4. **PayLine publishes its own naira rate.** The oracle guard compares quotes with a naira feed PayLine publishes from CoinGecko, so it checks PayLine against PayLine ([docs/ORACLE.md](docs/ORACLE.md)). The bands are tighter since the audit; an independent naira feed is needed before mainnet.
 5. **The ZK receipt keys come from a one-contribution setup.** Whoever saw that entropy could forge proofs; the setup script now runs a multi-party ceremony, but the testnet keys are unchanged, so a launch needs that ceremony and a redeploy ([PRIVATE_RECEIPTS.md](PRIVATE_RECEIPTS.md)).
 6. **Personal data isn't encrypted per column.** Names and bank account numbers in the API's and anchor's databases rely on the database and disk being protected; they are kept out of logs and purged when unused (`ANCHOR_RETENTION_DAYS`), but not encrypted field by field, and each service uses one database role.
-7. **Testnet storage rent is too high to deploy or run payroll right now (22 Dec).** Two causes. Testnet's rent rose sharply that day: a 3.2 KB entry now costs about 60 XLM. And the deployed contracts renewed every receipt to the network maximum, about 180 days, so one 3-payee run needed about 1,171 XLM, above the most one transaction can carry (about 429 XLM). The contracts on `main` now renew entries for 7 days only (a lapsed entry is archived and can be restored, never lost), which makes a run about 25 times cheaper, but uploading the 56 KB registry would itself cost about 5,800 XLM today, so the fix waits for testnet's fees to fall. Until then the API refuses a run with `network_fee_too_high` (503) and sends nothing.
+7. **Testnet storage rent is very high right now (22 Dec), so payroll runs are paused.** Testnet's rent rose sharply that day: a new 3.2 KB entry costs about 60 XLM. The deployed contracts also renew every receipt to the network maximum (about 180 days), so one 3-payee run needs about 1,300 XLM, above the most a plain transaction can carry (about 429 XLM). Until it is fixed the API refuses a run with `network_fee_too_high` (503) and sends nothing. The fix is in progress: the contracts on `main` renew entries for 7 days only (a lapsed entry is archived and can be restored, never lost), about 25 times cheaper per run, and the deploy scripts now send over-cap transactions as fee bumps (proven on testnet with a 757 XLM fee, [`c0b05daeaf79...`](https://stellar.expert/explorer/testnet/tx/c0b05daeaf7925523998bbdfc3adbc58f16745e1e4fdc889560ea3ce721b2f9c)) so they can be uploaded with free testnet XLM. Passkey wallets also pay more for now: the first settings change after making a wallet costs about 107 XLM, which PayLine's relayer covers (`PASSKEY_RELAYER_MAX_FEE_XLM`).
 
 Not built: **balance mode** (an API key as a capped on-chain signer on the employer's treasury, [`API.md`](API.md), "Funding modes"). The smart account it needs is built and live on testnet; the API side is not, so API-key payouts are funded per payout by deposit. Also not built: a developer docs page.
 
@@ -190,21 +336,21 @@ How to report a vulnerability, what is in scope and the risks we already accept 
 
 ## Regulation and the mainnet path
 
-This is a testnet prototype. Nomba's sandbox stands in for the bank leg (Paystack and Flutterwave only allow test transfers for registered businesses). A mainnet version replaces it with a licensed off-ramp partner that takes USDC and pays the bank itself (a SEP-38 anchor, a naira stablecoin on Stellar, or a partner such as Switch reached through CCTP), so Payline never holds naira. It also needs KYC/AML for every user. It must also follow the SEC Nigeria and CBN rules on digital assets and stablecoins. Nigeria's Labour Act expects wages in legal tender, so the default split for Nigerian employees is naira-first.
+This is a testnet prototype. Nomba's sandbox stands in for the bank leg (Paystack and Flutterwave only allow test transfers for registered businesses). A mainnet version replaces it with a licensed off-ramp partner that takes USDC and pays the bank itself (a SEP-38 anchor, a naira stablecoin on Stellar, or a partner such as Switch reached through CCTP), so PayLine never holds naira. It also needs KYC/AML for every user. It must also follow the SEC Nigeria and CBN rules on digital assets and stablecoins. Nigeria's Labour Act expects wages in legal tender, so the default split for Nigerian employees is naira-first.
 
 ## Roadmap
 
 The full roadmap, with what each step needs and when it counts as done, is in [`ROADMAP.md`](ROADMAP.md). In short:
 
 - **Next (January 2027):**
-  - the hosted back end with a public status page
+  - a public status page for the hosted back end
   - the employer treasury on a passkey wallet
   - API keys as capped on-chain signers
   - published SDKs
   - proof of income from payslips
 - **Then (Q1 2027), stronger proofs:**
   - zkTLS proof of final settlement and of the account (the accepted transfer is proved on testnet since 21 Dec)
-  - an independent naira oracle in place of the feed Payline publishes
+  - an independent naira oracle in place of the feed PayLine publishes
 - **Built on testnet (21 Dec):** every naira receipt is checked on chain against a SEP-40 oracle rate and refused if it is more than 5% off, and the contract's own count of what the anchor owes is readable by anyone as proof of reserves ([docs/ORACLE.md](docs/ORACLE.md)); and the bank's answer to each naira transfer is proved with zkTLS and checked by a contract ([docs/BANK_PROOF.md](docs/BANK_PROOF.md))
 - **Later (towards mainnet):**
   - a licensed off-ramp partner over SEP-31 in place of the Nomba sandbox

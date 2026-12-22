@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { ArrowUpRight, Lock, Send, UserPlus, Wallet, WalletCards } from "lucide-react";
 import { ErrorPanel, formatDate, LoadingCard, RefreshNote, SectionTitle, SettlementLine, TxLink, useEmployer } from "@/components/app/common";
+import { FaucetCard } from "@/components/app/faucet";
 import { ButtonLink, Card, CopyButton, EmptyState, Mono, PageHeader, StatusBadge, Table } from "@/components/ui";
 import { useData, useSession } from "@/lib/session";
 import { isForbidden } from "@/lib/source";
@@ -90,7 +91,7 @@ function RecentPayouts({ payouts }: { payouts: Payout[] }) {
 
 /** For an account that isn't the registry's employer: its own payouts, its pay, and how payroll reaches it. */
 function PayeeOverview({ me, payouts, morePayouts, payees }: { me: Me; payouts: Payout[]; morePayouts: boolean; payees: Payee[] }) {
-  const { viewer } = useSession();
+  const { viewer, account } = useSession();
   const mine = payees.filter((p) => p.owner === viewer);
   const invited = mine.filter((p) => p.status === "invited").length;
   return (
@@ -131,6 +132,8 @@ function PayeeOverview({ me, payouts, morePayouts, payees }: { me: Me; payouts: 
         </Card>
       </div>
 
+      <FaucetCard account={account} />
+
       <RecentPayouts payouts={payouts} />
     </div>
   );
@@ -155,6 +158,7 @@ function EmployerOverview({
   payees: Payee[];
   refreshError: unknown;
 }) {
+  const { account } = useSession();
   const active = payees.filter((p) => p.status === "active").length;
   const lastRun = runs[0];
 
@@ -222,6 +226,8 @@ function EmployerOverview({
           </Link>
         </div>
       </div>
+
+      <FaucetCard account={account} />
 
       <div className="grid gap-6 xl:grid-cols-[1.6fr_1fr]">
         <RecentPayouts payouts={payouts} />
