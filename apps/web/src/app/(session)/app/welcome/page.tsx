@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
@@ -44,7 +44,7 @@ const PHOTOS: Record<AccountKind | "none", { src: string; alt: string; position:
 
 export default function WelcomePage() {
   const { source, account, signOut } = useSession();
-  const { me } = useAccount();
+  const { me, kind: saved, canChoose, chose } = useAccount();
   const router = useRouter();
   const [kind, setKind] = useState<AccountKind | null>(null);
   const [company, setCompany] = useState("");
@@ -52,6 +52,15 @@ export default function WelcomePage() {
   const [error, setError] = useState<string | null>(null);
   const photo = PHOTOS[kind ?? "none"];
   const who = me.data?.email ?? (account ? shortAddress(account, 5) : null);
+  // Approving money needs a wallet: without one, making it is step 2.
+  const walletStep = !account;
+  const leaving = useRef(false);
+
+  // Already chosen (or an API without account types): nothing to ask here.
+  useEffect(() => {
+    if (leaving.current || !me.data) return;
+    if (saved !== null || !canChoose) router.replace("/app");
+  }, [me.data, saved, canChoose, router]);
 
   async function done() {
     if (!source || !kind) return;
@@ -60,9 +69,10 @@ export default function WelcomePage() {
     try {
       if (kind === "business") await source.renameOrganization(company.trim());
       await source.setAccountKind(kind);
-      me.reload();
-      // Approving money needs a wallet: make one straight away if there isn't one yet.
-      router.replace(account ? "/app" : "/app/wallet?welcome=1");
+      leaving.current = true;
+      // The dashboard follows the choice at once, before the account reloads.
+      chose(kind);
+      router.replace(walletStep ? "/app/wallet?welcome=1" : "/app");
     } catch (e) {
       setError(errorMessage(e));
       setBusy(false);
@@ -85,7 +95,7 @@ export default function WelcomePage() {
             <img src={photo.src} alt={photo.alt} className="absolute inset-0 size-full object-cover" style={{ objectPosition: photo.position }} />
           </div>
 
-          <p className="text-sm text-muted">Step 1 of 2</p>
+          {walletStep && <p className="text-sm text-muted">Step 1 of 2</p>}
           <h1 className="mt-2 text-3xl font-semibold tracking-tight">How will you use PayLine?</h1>
           <p className="mt-2 text-muted">We&apos;ll set up your dashboard for it. You can change this later in Settings.</p>
 

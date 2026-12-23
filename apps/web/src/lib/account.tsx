@@ -1,14 +1,23 @@
 "use client";
 
-import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePrivyAuth } from "./privy";
 import { useData, useSession, type Loaded } from "./session";
+import { accountKindOf, type OrgKind } from "./account-kind";
 import type { AccountKind, Me } from "./types";
 
 interface AccountValue {
   me: Loaded<Me>;
   /** Business or individual; null until the person chooses (then /app/welcome asks). */
   kind: AccountKind | null;
+  /**
+   * False while the account is loading, and when the API predates account
+   * types (no `organization.kind` at all): then nobody is sent to choose,
+   * since the API couldn't save the choice.
+   */
+  canChoose: boolean;
+  /** Records a choice the API has just saved, so screens follow it before `me` reloads. */
+  chose(kind: AccountKind): void;
 }
 
 const AccountContext = createContext<AccountValue | null>(null);
@@ -16,7 +25,22 @@ const AccountContext = createContext<AccountValue | null>(null);
 /** Loads the signed-in account once for the whole dashboard, and records the email Privy verified. */
 export function AccountProvider({ children }: { children: ReactNode }) {
   const me = useData((s) => s.me());
-  const value: AccountValue = { me, kind: (me.data?.organization.kind as AccountKind | null | undefined) ?? null };
+  const [chosen, setChosen] = useState<AccountKind | null>(null);
+  const org = me.data?.organization as OrgKind | undefined;
+  const { kind, supported } = accountKindOf(org, chosen);
+  const { reload } = me;
+  const chose = useCallback(
+    (k: AccountKind) => {
+      setChosen(k);
+      reload();
+    },
+    [reload],
+  );
+  // Once the reloaded account agrees, the server's value takes over again.
+  useEffect(() => {
+    if (chosen && supported && org?.kind === chosen) setChosen(null);
+  }, [chosen, supported, org?.kind]);
+  const value: AccountValue = useMemo(() => ({ me, kind, canChoose: supported, chose }), [me, kind, supported, chose]);
   return (
     <AccountContext.Provider value={value}>
       <EmailSync me={me} />

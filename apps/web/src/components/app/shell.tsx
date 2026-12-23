@@ -204,16 +204,19 @@ export function AppShell({ children }: { children: ReactNode }) {
 /** Sends someone who hasn't chosen business or individual to the welcome step first. */
 function Frame({ open, setOpen, children }: { open: boolean; setOpen: (open: boolean) => void; children: ReactNode }) {
   const { session } = useSession();
-  const { me, kind } = useAccount();
+  const { me, kind, canChoose } = useAccount();
   const router = useRouter();
   const path = usePathname();
-  const choosing = session?.mode === "live" && !!me.data && kind === null;
+  const choosing = session?.mode === "live" && canChoose && kind === null;
   useEffect(() => {
     if (choosing && path !== "/app/welcome") router.replace("/app/welcome");
   }, [choosing, path, router]);
   const sample = session?.mode === "sample";
   // The welcome step comes before there is a dashboard: full screen, like sign-in.
   if (path === "/app/welcome") return <>{children}</>;
+  // Live accounts wait for their account type, so the wrong menu never flashes up first.
+  if (session?.mode === "live" && !me.data && !me.error) return <div className="min-h-dvh" aria-busy="true" />;
+  if (choosing) return <div className="min-h-dvh" aria-busy="true" />;
 
   return (
     <div className="min-h-dvh lg:grid lg:grid-cols-[264px_1fr]">
