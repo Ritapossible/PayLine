@@ -1316,6 +1316,12 @@ export interface components {
                     };
                 };
             };
+            /** @description The x402 facilitator this API settles agent payments with */
+            x402_facilitator?: Record<string, never>;
+            /** @description The test USDC faucet's public account */
+            faucet?: string;
+            /** @description Whether GET /v1/receipts/{id}/private-proof is on (PROOF_SECRET set) */
+            private_receipts?: boolean;
             network?: components["schemas"]["Network"];
         };
         Error: {
