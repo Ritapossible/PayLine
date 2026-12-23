@@ -60,6 +60,9 @@ export function WalletHero() {
               </span>
             </span>
             <span>{main.kind === "passkey_wallet" ? "Network fees paid by PayLine" : `${main.xlm === null ? "0" : Number(main.xlm).toFixed(2)} XLM for fees`}</span>
+            <Link href="/app/fund" className="inline-flex items-center gap-1 font-medium text-white hover:underline">
+              Add USDC from Base <ArrowUpRight className="size-3.5" aria-hidden />
+            </Link>
             {main.url !== "#" && (
               <a href={main.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:text-white">
                 View on explorer <ArrowUpRight className="size-3.5" aria-hidden />

@@ -813,11 +813,12 @@ export interface paths {
         get: operations["listFundingIntents"];
         put?: never;
         /**
-         * Start funding the treasury with USDC from another chain
+         * Move USDC from another chain into the treasury or the person's own passkey wallet
          * @description Returns the two calls for the employer's own wallet on the source chain, in order: `approve` on the
          *     chain's USDC, then `depositForBurnWithHook` on Circle's TokenMessengerV2. The burn mints to Circle's
-         *     CctpForwarder on Stellar (domain 27), and its hook data forwards the USDC to the treasury and names
-         *     this intent. The same `reference` with the same chain and amount returns the same intent (200).
+         *     CctpForwarder on Stellar (domain 27), and its hook data forwards the USDC and names this intent. The
+         *     server picks where it lands: the treasury for the employer, otherwise the signed-in person's own
+         *     passkey wallet (404 if they have none). The caller never names the destination. The same `reference` with the same chain and amount returns the same intent (200).
          */
         post: operations["createFundingIntent"];
         delete?: never;

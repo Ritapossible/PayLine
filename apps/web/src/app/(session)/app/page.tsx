@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowUpRight, Droplets, Lock, Send, UserPlus, Wallet, WalletCards } from "lucide-react";
+import { ArrowUpRight, Droplets, Lock, Send, UserPlus, WalletCards } from "lucide-react";
 import { ErrorPanel, formatDate, LoadingCard, RefreshNote, SectionTitle, SettlementLine, TxLink, useEmployer } from "@/components/app/common";
 import { BalancesCard } from "@/components/app/balances";
 import { WalletHero } from "@/components/app/wallet-hero";
@@ -209,6 +209,9 @@ function EmployerOverview({
                 </span>
               </span>
               <span>Fee {treasury.fee_bps / 100}% per payout</span>
+              <Link href="/app/fund" className="inline-flex items-center gap-1 font-medium text-white hover:underline">
+                Add USDC from Base <ArrowUpRight className="size-3.5" aria-hidden />
+              </Link>
               {treasury.url && treasury.url !== "#" && (
                 <a href={treasury.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:text-white">
                   View on explorer <ArrowUpRight className="size-3.5" aria-hidden />

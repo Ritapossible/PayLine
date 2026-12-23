@@ -17,7 +17,7 @@ import { ConfigError, type ApiConfig } from "./config.js";
 import { DemoPayrollService } from "./demo-payroll.js";
 import { FaucetService } from "./faucet.js";
 import { createDb, LOCK_RELAYER, withAdvisoryLock, type Db } from "./db.js";
-import { FundingService } from "./funding.js";
+import { FundingService, fundingDestination } from "./funding.js";
 import { PayoutService } from "./payouts.js";
 import { RelayerBudget } from "./relayer-budget.js";
 import { PayrollService } from "./payroll.js";
@@ -231,7 +231,10 @@ export async function createRuntime(config: ApiConfig, options: RuntimeOptions =
   const funding = config.cctp
     ? new FundingService({
         db,
-        treasuryFor: async (session) => (await payroll.employer(session)).treasury,
+        treasuryFor: fundingDestination({
+      employerTreasury: async (session) => (await payroll.employer(session)).treasury,
+      ...(passkeyWallets ? { passkeyWallet: async (session) => (await passkeyWallets.get(session))?.contractId ?? null } : {}),
+    }),
         attestations: new IrisClient({ baseUrl: config.cctp.irisUrl }),
         receiver: new RpcStellarReceiver({ rpcUrl: config.rpcUrl, relayer: config.cctp.relayer }),
         maxFeeUnits: config.cctp.maxFeeUnits,

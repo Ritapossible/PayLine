@@ -26,6 +26,9 @@ export type RegisteredBankAccount = Schemas["RegisteredBankAccount"];
 export type DestinationInput = Schemas["DestinationInput"];
 export type Me = Schemas["Me"];
 export type PasskeyWallet = Schemas["PasskeyWallet"];
+/** USDC moving in from Base or Ethereum over Circle CCTP. */
+export type FundingIntent = Schemas["FundingIntent"];
+export type SourceChain = FundingIntent["source_chain"];
 /** What one of the signed-in person's wallets holds on testnet; null when it can't hold that asset yet. */
 /** The in-app test USDC faucet for passkey wallets (testnet only). */
 export interface FaucetState {

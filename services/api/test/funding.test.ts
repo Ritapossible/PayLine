@@ -131,9 +131,24 @@ describe.skipIf(!url)("treasury funding over CCTP", () => {
     expect((await create({ source_chain: "base_sepolia", amount_usdc: "5", reference: "   " })).status).toBe(400);
   });
 
-  it("is for the employer only, and hides other organizations' intents", async () => {
+  it("sends anyone else's USDC to their own passkey wallet, never an address they name", async () => {
+    const person = await h.stellarToken(Keypair.random());
+    const none = await create(undefined, person);
+    expect(none.status).toBe(404);
+    expect(none.body.message).toMatch(/create your passkey wallet first/);
+    const userId = (await call<{ id: string }>("GET", "/v1/me", person)).body.id;
+    const wallet = "CDBFRD6TQJ23JGSUW7YI7JHVVQTN6SSQ4CIWMXZN6NKGYUMBNATC4O6T";
+    await h.db.query("insert into passkey_wallets (user_id, contract_id, credential_id, public_key, status) values ($1, $2, $3, $4, 'ready')", [userId, wallet, "c".repeat(20), `04${"ab".repeat(64)}`]);
+    const made = await create({ source_chain: "base_sepolia", amount_usdc: "25", reference: "mine", treasury: h.registry.treasury.publicKey() }, person);
+    expect(made.status).toBe(400);
+    const mine = await create({ source_chain: "base_sepolia", amount_usdc: "25", reference: "mine" }, person);
+    expect(mine.status).toBe(201);
+    expect(mine.body.treasury).toBe(wallet);
+    expect(parseForwarderHookData(hexToBytes(mine.body.burn.hook_data)).forwardRecipient).toBe(wallet);
+  });
+
+  it("hides other organizations' intents", async () => {
     const stranger = await h.stellarToken(Keypair.random());
-    expect((await create(undefined, stranger)).status).toBe(403);
     const made = await create();
     expect((await call("GET", `/v1/funding/cctp/${made.body.id}`, stranger)).status).toBe(404);
     expect((await call("POST", `/v1/funding/cctp/${made.body.id}/burn`, stranger, { tx_hash: BURN })).status).toBe(404);

@@ -71,11 +71,20 @@ Stellar and refused attacks (redirecting someone's pay, overspending an agent).
 - **Freighter or Albedo:** yes, a little, for fees. Get it free from Stellar
   Lab's friendbot (the link is on the dashboard).
 
-## Circle CCTP (USDC from Base to Stellar)
+## Circle CCTP: add USDC from Base
 
-Built and proven once on testnet: 1 USDC was burned on Base Sepolia, Circle
-attested it, and it arrived in the PayLine treasury on Stellar (about 22
-minutes). It is for the **employer's treasury** and works through the API
-(`POST /v1/funding/cctp`), not a button in the app yet. In the demo, show it
-from the `/judge` page: the Base Sepolia burn link and the Stellar receive
-link.
+On the dashboard, tap **Add USDC from Base** (or the menu item **Add from
+Base**). You need an EVM wallet: on a phone, open payline.r3ta.xyz inside the
+**MetaMask app's browser**.
+
+1. In MetaMask, get Base Sepolia test ETH for gas and test USDC from
+   faucet.circle.com (pick Base Sepolia).
+2. Tap **Connect wallet**, enter an amount (1 to 5 USDC) and tap **Send to
+   Stellar**. Confirm twice in MetaMask: approve, then send.
+3. Show the steps: burn on Base, Circle attests (about 20 minutes), USDC
+   minted on Stellar. You can leave and come back.
+4. Show both links: the burn on Basescan and the receive on Stellar Expert.
+
+What to say: no bridge and no wrapped token. Circle burns USDC on Base and
+mints native USDC on Stellar, straight into your passkey wallet (or the
+company treasury if you run payroll).

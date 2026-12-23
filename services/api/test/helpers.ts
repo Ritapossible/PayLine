@@ -32,7 +32,7 @@ import { WebhookService } from "../src/webhooks.js";
 import { PayrollService } from "../src/payroll.js";
 import { FakeRegistry } from "./fake-registry.js";
 import { FakeAttestations, FakeReceiver } from "./fake-cctp.js";
-import { FundingService } from "../src/funding.js";
+import { FundingService, fundingDestination } from "../src/funding.js";
 import { PasskeyWalletService } from "../src/passkey-wallets.js";
 import { randomBytes } from "node:crypto";
 import { FaucetService, type FaucetOptions } from "../src/faucet.js";
@@ -296,7 +296,10 @@ export async function harness(
   receiver.now = now;
   const funding = new FundingService({
     db,
-    treasuryFor: async (session) => (await payroll.employer(session)).treasury,
+    treasuryFor: fundingDestination({
+      employerTreasury: async (session) => (await payroll.employer(session)).treasury,
+      ...(passkeyWallets ? { passkeyWallet: async (session) => (await passkeyWallets.get(session))?.contractId ?? null } : {}),
+    }),
     attestations,
     receiver,
     maxFeeUnits: 500n,

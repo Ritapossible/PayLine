@@ -11,6 +11,7 @@ import type {
   Me,
   PasskeyWallet,
   FaucetClaim,
+  FundingIntent,
   FaucetState,
   WalletBalance,
   NewApiKey,
@@ -506,6 +507,22 @@ export class SampleSource implements DataSource {
 
   async faucet(): Promise<FaucetState | null> {
     return null;
+  }
+
+  async createFunding(): Promise<FundingIntent> {
+    throw new Error("Sample mode can't move real USDC. Sign in to add USDC from Base.");
+  }
+
+  async funding(): Promise<FundingIntent> {
+    throw new Error("Sample mode has no funding.");
+  }
+
+  async fundings(): Promise<FundingIntent[]> {
+    return [];
+  }
+
+  async linkFundingBurn(): Promise<FundingIntent> {
+    throw new Error("Sample mode has no funding.");
   }
 
   async claimFaucet(): Promise<FaucetClaim> {

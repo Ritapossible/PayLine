@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
-import { Code2, FileText, KeyRound, LayoutGrid, Link2, LogOut, Menu, Send, Users, Wallet, WalletCards, X } from "lucide-react";
+import { ArrowDownToLine, Code2, FileText, KeyRound, LayoutGrid, Link2, LogOut, Menu, Send, Users, Wallet, WalletCards, X } from "lucide-react";
 import { Logo } from "../logo";
 import { cx, Mono } from "../ui";
 import { useData, useSession } from "@/lib/session";
@@ -21,6 +21,7 @@ const NAV = [
   { href: "/app/payslips", label: "Payslips", icon: FileText },
   { href: "/app/me", label: "My pay", icon: Wallet },
   { href: "/app/wallet", label: "Wallet", icon: KeyRound },
+  { href: "/app/fund", label: "Add from Base", icon: ArrowDownToLine },
   { href: "/app/developers", label: "Developers", icon: Code2 },
 ];
 

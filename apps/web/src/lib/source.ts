@@ -9,6 +9,8 @@ import type {
   NewApiKey,
   PasskeyWallet,
   FaucetClaim,
+  FundingIntent,
+  SourceChain,
   FaucetState,
   WalletBalance,
   NewWebhookEndpoint,
@@ -105,6 +107,12 @@ export interface DataSource {
   balances(): Promise<WalletBalance[]>;
   /** The test USDC faucet for passkey wallets; null when this server doesn't run one. */
   faucet(): Promise<FaucetState | null>;
+  /** Starts moving USDC in from another chain over Circle CCTP; the server picks where it lands. */
+  createFunding(input: { sourceChain: SourceChain; amountUsdc: string; reference: string }): Promise<FundingIntent>;
+  funding(id: string): Promise<FundingIntent>;
+  fundings(): Promise<FundingIntent[]>;
+  /** Links the source-chain burn transaction to the intent. */
+  linkFundingBurn(id: string, txHash: string): Promise<FundingIntent>;
   /** Sends test USDC to the signed-in person's own passkey wallet. */
   claimFaucet(): Promise<FaucetClaim>;
   /** Prepares a new daily limit for the wallet, for its passkey to sign. */
@@ -215,6 +223,11 @@ export class LiveSource implements DataSource {
     }
   };
   claimFaucet = () => unwrap(this.raw.POST("/v1/me/faucet", {}));
+  createFunding = (input: { sourceChain: SourceChain; amountUsdc: string; reference: string }) =>
+    unwrap(this.raw.POST("/v1/funding/cctp", { body: { source_chain: input.sourceChain, amount_usdc: input.amountUsdc, reference: input.reference } }));
+  funding = (id: string) => unwrap(this.raw.GET("/v1/funding/cctp/{id}", { params: { path: { id } } }));
+  fundings = async () => (await unwrap(this.raw.GET("/v1/funding/cctp"))).data;
+  linkFundingBurn = (id: string, txHash: string) => unwrap(this.raw.POST("/v1/funding/cctp/{id}/burn", { params: { path: { id } }, body: { tx_hash: txHash } }));
   setPasskeyWalletLimit = (dailyLimitUsdc: string) => unwrap(this.raw.PUT("/v1/passkey-wallet/limit", { body: { daily_limit_usdc: dailyLimitUsdc } }));
   fundPayout = (id: string) => unwrap(this.raw.POST("/v1/payouts/{id}/fund", { params: { path: { id } } }));
   payoutSummary = () => unwrap(this.raw.GET("/v1/payouts/summary"));

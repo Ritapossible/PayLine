@@ -63,7 +63,7 @@ export interface FundingIntent {
 
 export interface FundingServiceOptions {
   readonly db: Db;
-  /** The treasury the signed-in employer runs payroll from; refuses anyone else (403). */
+  /** Where the signed-in person's USDC lands (fundingDestination): the employer's treasury, or their own passkey wallet. */
   readonly treasuryFor: (session: Session) => Promise<string>;
   readonly attestations: AttestationSource;
   readonly receiver: StellarReceiver;
@@ -84,6 +84,27 @@ export const ATTESTATION_GIVE_UP_MS = 24 * 60 * 60_000;
 const MAX_CHECK_DELAY_MS = 120_000;
 const TX_HASH = /^0x[0-9a-fA-F]{64}$/;
 const isUniqueViolation = (error: unknown) => typeof error === "object" && error !== null && (error as { code?: string }).code === "23505";
+
+/**
+ * Where a person's USDC from another chain lands: the employer's treasury if
+ * they run payroll, otherwise their own passkey wallet. Never an address the
+ * caller names, so a funding intent can't be pointed at someone else.
+ */
+export function fundingDestination(o: {
+  readonly employerTreasury: (session: Session) => Promise<string>;
+  readonly passkeyWallet?: (session: Session) => Promise<string | null>;
+}): (session: Session) => Promise<string> {
+  return async (session) => {
+    try {
+      return await o.employerTreasury(session);
+    } catch (error) {
+      if (!(error instanceof ApiError && error.code === "forbidden") || !o.passkeyWallet) throw error;
+      const wallet = await o.passkeyWallet(session);
+      if (wallet) return wallet;
+      throw new ApiError("not_found", "create your passkey wallet first: USDC from another chain arrives in your passkey wallet, or in the treasury if you run payroll");
+    }
+  };
+}
 
 export class FundingService {
   readonly #db: Db;
