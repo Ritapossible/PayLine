@@ -377,7 +377,7 @@ export function readDemoPayrollConfig(env: NodeJS.ProcessEnv): DemoPayrollConfig
     grossUsdc,
     maxPayees: whole("API_DEMO_PAYROLL_MAX_PAYEES", 3, 1, 10),
     minIntervalMs: whole("API_DEMO_PAYROLL_MIN_INTERVAL_SECONDS", 300, 30, 86_400) * 1000,
-    maxRunsPerDay: whole("API_DEMO_PAYROLL_MAX_RUNS_PER_DAY", 24, 1, 500),
+    maxRunsPerDay: whole("API_DEMO_PAYROLL_MAX_RUNS_PER_DAY", 8, 1, 500),
   };
 }
 

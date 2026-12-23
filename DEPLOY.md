@@ -468,7 +468,7 @@ step on `/demo`, goes on the web host as a server-only variable (no
 | `API_DEMO_PAYROLL_GROSS_USDC` | no | no | Gross USDC each demo payee is paid per run (default 1, at most 100) |
 | `API_DEMO_PAYROLL_MAX_PAYEES` | no | no | Payees per demo run, the first ready ones by id (default 3, 1 to 10) |
 | `API_DEMO_PAYROLL_MIN_INTERVAL_SECONDS` | no | no | Shortest gap between two demo runs, across every caller (default 300) |
-| `API_DEMO_PAYROLL_MAX_RUNS_PER_DAY` | no | no | Most demo runs in any 24 hours, across every caller (default 24) |
+| `API_DEMO_PAYROLL_MAX_RUNS_PER_DAY` | no | no | Most demo runs in any 24 hours, across every caller (default 8: about 24 USDC a day at the defaults, so a topped-up treasury lasts the judging window) |
 | `PAYLINE_ENV` | no | no | Local tooling only, never on a server: `hosted` makes the scripts and a locally started service read `.env.hosted` and write `deploy/hosted.json`, the hosted demo's own keys and contracts. Unset: `.env` and `deploy/testnet.json` |
 | `PROOF_SECRET` | no | yes | Exactly the anchor's `PROOF_SECRET`. Turns on `GET /v1/receipts/{id}/private-proof`, which builds a Groth16 proof from `packages/zk/artifacts` (answers 503 when empty) |
 

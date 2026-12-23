@@ -171,6 +171,18 @@ async function main(): Promise<void> {
     if (oracle["available"] !== true) problems.push("oracle: no fresh naira price; the registry refuses receipts until one is published");
   }
 
+  // The demo payroll pays real testnet USDC from the hosted treasury; when it can't cover a run, "Run the demo payroll" fails.
+  const demo = (await json(`${API}/v1/demo/payroll`)).body;
+  if (demo && typeof demo["usdc_balance"] === "string") {
+    const balance = Number(demo["usdc_balance"]);
+    const perRun = Number(demo["gross_usdc_per_payee"]) * Number(demo["ready_payees"] ?? 0) * 1.01;
+    const runs = perRun > 0 ? Math.floor(balance / perRun) : 0;
+    const days = runs / Math.max(1, Number(demo["max_runs_per_day"] ?? 1));
+    const low = days < 3;
+    lines.push(`${low ? "LOW " : "ok  "} ${"demoTreasury".padEnd(15)} ${String(demo["treasury"]).slice(0, 8)}… ${balance.toFixed(2)} USDC, about ${runs} runs (${days.toFixed(1)} days at the daily cap)`);
+    if (low) problems.push(`the demo payroll treasury (${String(demo["treasury"])}) has USDC for about ${days.toFixed(1)} days of demo runs: top it up with test USDC`);
+  }
+
   for (const [role, min] of Object.entries(MIN_XLM)) {
     const account = deploy.accounts[role];
     if (!account) continue;
