@@ -26,6 +26,8 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@noble/hashes": "2.4.0",
+    "@noble/post-quantum": "0.8.1",
     "@stellar/stellar-sdk": "^17.5.0",
     "jose": "6.3.1"
   }

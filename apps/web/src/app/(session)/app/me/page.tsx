@@ -75,7 +75,7 @@ function DestinationEditor({ payee, viewer, onDone, onCancel }: { payee: Payee; 
         label="USDC wallet"
         hint={
           wallet.trim().startsWith("C")
-            ? "Gets your USDC share and any refunds. A Freighter address (G…) is easiest to spend from."
+            ? "Gets your USDC share and any refunds. A Varial address (G…) is easiest to spend from."
             : "Where the USDC share goes, and where a failed bank transfer is refunded."
         }
       >
@@ -139,7 +139,7 @@ function NoWallet() {
         back={{ href: "/app", label: "Overview" }}
         eyebrow="Payee"
         title="My pay"
-        description="Your pay shows here once you have a wallet. Make a passkey wallet or link Freighter."
+        description="Your pay shows here once you have a wallet. Make a passkey wallet or link Varial."
       />
       <ReceivedInvites />
       <WalletSetup />

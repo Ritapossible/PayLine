@@ -1277,6 +1277,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "payline-ml-dsa-verifier"
+version = "0.1.0"
+dependencies = [
+ "ml-dsa",
+ "soroban-sdk",
+]
+
+[[package]]
 name = "payline-rate-feed"
 version = "0.1.0"
 dependencies = [

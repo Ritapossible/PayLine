@@ -48,7 +48,7 @@ function Timeline({ payout }: { payout: Payout }) {
 }
 
 /**
- * Pays the payout from the signed-in wallet: a Freighter or Albedo account sends one USDC
+ * Pays the payout from the signed-in wallet: a Varial or Albedo account sends one USDC
  * payment to the deposit address; a passkey wallet approves a USDC transfer that
  * the relayer sends. Either way the anchor sees the deposit by its address.
  */

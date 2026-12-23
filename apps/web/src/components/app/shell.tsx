@@ -90,7 +90,7 @@ function LinkSignIn({ me, onLinked }: { me: Me; onLinked: () => void }) {
   return (
     <div className="mt-3">
       {kind === "wallet" ? (
-        // A passkey wallet (no extension) or Freighter: the wallet page offers both.
+        // A passkey wallet (no extension) or Varial: the wallet page offers both.
         <Link href="/app/wallet" className={style}>
           <Link2 className="size-3.5" aria-hidden /> Link a Stellar wallet
         </Link>

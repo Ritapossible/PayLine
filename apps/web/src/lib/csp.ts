@@ -31,7 +31,7 @@ const PRIVY_CONNECT = [
   "https://explorer-api.walletconnect.com",
 ];
 const TURNSTILE = "https://challenges.cloudflare.com";
-/** Stellar testnet's Horizon: a Freighter account pays a payout's deposit address from the browser. */
+/** Stellar testnet's Horizon: a Varial account pays a payout's deposit address from the browser. */
 const TESTNET_HORIZON = "https://horizon-testnet.stellar.org";
 
 export function buildCsp(o: CspOptions): string {

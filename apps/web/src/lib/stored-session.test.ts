@@ -14,7 +14,7 @@ describe("parseStored", () => {
     expect(parseStored(raw, NOW, false)).toEqual({ mode: "live", via: "stellar", token: "t", account: G, expiresAt: NOW + 1, wallet: "freighter" });
   });
 
-  it("remembers which wallet signs: Albedo, or Freighter for anything else", () => {
+  it("remembers which wallet signs: Albedo, or Varial for anything else", () => {
     const albedo = JSON.stringify({ mode: "live", via: "stellar", token: "t", account: G, expiresAt: NOW + 1, wallet: "albedo" });
     expect(parseStored(albedo, NOW, false)).toMatchObject({ via: "stellar", wallet: "albedo" });
     const odd = JSON.stringify({ mode: "live", via: "stellar", token: "t", account: G, expiresAt: NOW + 1, wallet: "<script>" });

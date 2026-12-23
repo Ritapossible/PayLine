@@ -333,3 +333,27 @@ describe("contractErrorCodes", () => {
     expect(contractErrorCodes([])).toEqual([]);
   });
 });
+
+describe("ML-DSA-65 (post-quantum) treasury signer", () => {
+  it("commits to the public key and sends it with a FIPS 204 signature under PayLine's context", async () => {
+    const { ml_dsa65 } = await import("@noble/post-quantum/ml-dsa.js");
+    const { sha256 } = await import("@noble/hashes/sha2.js");
+    const { externalSigner, mlDsaKeygen, mlDsaSigner, mlDsaKeyData, ML_DSA_CONTEXT, ML_DSA_65_PUBLIC_KEY_LEN, ML_DSA_65_SIGNATURE_LEN } = await import("../src/treasury-account.js");
+    const keys = mlDsaKeygen(new Uint8Array(32).fill(7));
+    expect(keys.publicKey.length).toBe(ML_DSA_65_PUBLIC_KEY_LEN);
+    expect(mlDsaKeyData(keys.publicKey)).toEqual(sha256(keys.publicKey));
+
+    const verifier = "CBNM2GO7XL2QZQUQRPIXTKCWBGCJO2O7G45O4EGGU76Q2TFDXFN5HUDP";
+    const signer = mlDsaSigner(verifier, keys);
+    const digest = new Uint8Array(32).fill(9);
+    const sigData = await signer.sign(digest);
+    expect(sigData.length).toBe(ML_DSA_65_PUBLIC_KEY_LEN + ML_DSA_65_SIGNATURE_LEN);
+    expect(sigData.slice(0, ML_DSA_65_PUBLIC_KEY_LEN)).toEqual(keys.publicKey);
+    const signature = sigData.slice(ML_DSA_65_PUBLIC_KEY_LEN);
+    expect(ml_dsa65.verify(signature, digest, keys.publicKey, { context: ML_DSA_CONTEXT })).toBe(true);
+    // Bound to PayLine's context: the same bytes don't verify as a plain signature.
+    expect(ml_dsa65.verify(signature, digest, keys.publicKey)).toBe(false);
+    // The account stores only the 32-byte commitment (its limit is 256 bytes).
+    expect(signer.signer.toXDR("base64")).toBe(externalSigner(verifier, sha256(keys.publicKey)).toXDR("base64"));
+  });
+});

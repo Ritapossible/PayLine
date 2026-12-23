@@ -54,7 +54,7 @@ function SignInPage() {
         router.replace("/app");
       } else {
         const { account } = await signInWithPrivy();
-        // No wallet yet: offer a passkey wallet (or Freighter) right away, so approving pay needs no extension.
+        // No wallet yet: offer a passkey wallet (or Varial) right away, so approving pay needs no extension.
         router.replace(account ? "/app" : "/app/wallet?welcome=1");
       }
     } catch (e) {
@@ -106,7 +106,7 @@ function SignInPage() {
                   busy={busy === "freighter"}
                   disabled={busy !== null && busy !== "freighter"}
                 >
-                  <Wallet className="size-4" aria-hidden /> Freighter
+                  <Wallet className="size-4" aria-hidden /> Varial
                 </Button>
                 <Button className="w-full" size="lg" variant="secondary" onClick={() => run("albedo")} busy={busy === "albedo"} disabled={busy !== null && busy !== "albedo"}>
                   <Globe className="size-4" aria-hidden /> Albedo
@@ -176,7 +176,7 @@ function SignInPage() {
               <ShieldCheck className="size-5 text-ok" aria-hidden />
               <div className="text-sm">
                 <p className="font-medium">Testnet only</p>
-                <p className="text-muted">Switch Freighter to Testnet before you sign.</p>
+                <p className="text-muted">Switch Varial to Testnet before you sign.</p>
               </div>
             </Card>
           </div>

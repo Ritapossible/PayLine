@@ -59,7 +59,7 @@ export function parseStored(raw: string | null, now: number, privyConfigured: bo
   const expiresAt = value["expiresAt"];
   if (typeof token !== "string" || typeof account !== "string" || typeof expiresAt !== "number") return null;
   if (expiresAt < now) return null;
-  // Sessions saved before Albedo existed signed with Freighter.
+  // Sessions saved before Albedo existed signed with Varial.
   const wallet: WalletKind = value["wallet"] === "albedo" ? "albedo" : "freighter";
   return { mode: "live", via: "stellar", token, account, expiresAt, wallet };
 }

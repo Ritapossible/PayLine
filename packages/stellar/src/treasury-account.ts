@@ -13,6 +13,8 @@
  * a per-employee or monthly payout cap.
  */
 import { Buffer } from "buffer";
+import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
+import { sha256 } from "@noble/hashes/sha2.js";
 import { authEntryAddress, authEntrySignaturePayload, withAuthSignature } from "./auth-entry.js";
 import { signForNetwork } from "./fee-bump.js";
 import {
@@ -73,6 +75,44 @@ export function apiKeySigner(ed25519Verifier: string, key: Keypair): TreasurySig
   return {
     signer: externalSigner(ed25519Verifier, key.rawPublicKey()),
     sign: (digest) => key.sign(Buffer.from(digest)),
+  };
+}
+
+/**
+ * FIPS 204 context for every PayLine treasury ML-DSA signature; must match
+ * `CONTEXT` in contracts/payline_ml_dsa_verifier.
+ */
+export const ML_DSA_CONTEXT = new TextEncoder().encode("payline treasury v1");
+export const ML_DSA_65_PUBLIC_KEY_LEN = 1952;
+export const ML_DSA_65_SIGNATURE_LEN = 3309;
+
+/** Key data for an ML-DSA-65 signer: SHA-256 of the public key (the account stores at most 256 bytes per key). */
+export function mlDsaKeyData(publicKey: Uint8Array): Uint8Array {
+  if (publicKey.length !== ML_DSA_65_PUBLIC_KEY_LEN) throw new Error("an ML-DSA-65 public key is 1,952 bytes");
+  return sha256(publicKey);
+}
+
+/** A new ML-DSA-65 key pair, from a 32-byte seed when given (keep the seed secret: it is the key). */
+export function mlDsaKeygen(seed?: Uint8Array): { publicKey: Uint8Array; secretKey: Uint8Array } {
+  return ml_dsa65.keygen(seed);
+}
+
+/**
+ * A post-quantum signer (ML-DSA-65, Protocol 30) on payline_ml_dsa_verifier.
+ * Each signature carries the public key, which the verifier checks against
+ * the 32-byte commitment the account stores.
+ */
+export function mlDsaSigner(mlDsaVerifier: string, keys: { publicKey: Uint8Array; secretKey: Uint8Array }): TreasurySigner {
+  const keyData = mlDsaKeyData(keys.publicKey);
+  return {
+    signer: externalSigner(mlDsaVerifier, keyData),
+    sign: (digest) => {
+      const signature = ml_dsa65.sign(digest, keys.secretKey, { context: ML_DSA_CONTEXT });
+      const out = new Uint8Array(ML_DSA_65_PUBLIC_KEY_LEN + signature.length);
+      out.set(keys.publicKey, 0);
+      out.set(signature, ML_DSA_65_PUBLIC_KEY_LEN);
+      return out;
+    },
   };
 }
 

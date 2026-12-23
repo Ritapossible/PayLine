@@ -33,7 +33,7 @@ interface SessionValue {
   viewer: string | null;
   labelFor(payeeId: number): string | null;
   startSample(): void;
-  /** Signs in with a Stellar wallet: Freighter (desktop extension) or Albedo (any browser, phones too). */
+  /** Signs in with a Stellar wallet: Varial (desktop extension) or Albedo (any browser, phones too). */
   signInWithStellar(wallet?: WalletKind): Promise<void>;
   /** The wallet that signs for this session's Stellar account; null for a passkey wallet or no account. */
   wallet: WalletKind | null;
@@ -50,7 +50,7 @@ interface SessionValue {
   /** Links email or Google to a wallet session, so either can sign in. */
   linkPrivy(): Promise<Me>;
   /**
-   * Approves a prepared transaction: Freighter signs the whole transaction,
+   * Approves a prepared transaction: Varial signs the whole transaction,
    * a passkey wallet signs its authorization entries. Sample mode pauses.
    */
   approve(tx: PreparedTransaction): Promise<SignedTransaction>;
@@ -65,7 +65,7 @@ interface SessionValue {
 }
 
 export const NEEDS_WALLET = "Link a Stellar wallet first. Approving money always needs your wallet's signature.";
-const PASSKEY_CANT_SIGN = "Your passkey wallet approves your own pay settings. This step needs a Stellar wallet such as Freighter.";
+const PASSKEY_CANT_SIGN = "Your passkey wallet approves your own pay settings. This step needs a Stellar wallet such as Varial.";
 
 function stellarSubject(me: Me): string | null {
   return me.sign_in_methods.find((m) => m.provider === "stellar")?.subject ?? null;
@@ -227,9 +227,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         const signed = await signWithWallet(walletKind, tx.xdr, tx.network_passphrase, session.account);
         if (!tx.fee_bump) return { envelope: signed };
         // Testnet's rent is above a plain transaction's fee cap: the same account pays for it in a
-        // fee bump, which Freighter shows and signs as a second step. Nobody else pays.
+        // fee bump, which Varial shows and signs as a second step. Nobody else pays.
         const inner = TransactionBuilder.fromXDR(signed, tx.network_passphrase);
-        if (inner instanceof FeeBumpTransaction) throw new WalletError("Freighter returned a different transaction.");
+        if (inner instanceof FeeBumpTransaction) throw new WalletError("Varial returned a different transaction.");
         const bump = feeBump(inner, session.account, tx.network_passphrase);
         return { envelope: await signWithWallet(walletKind, bump.toXDR(), tx.network_passphrase, session.account) };
       },

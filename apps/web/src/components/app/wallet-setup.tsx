@@ -42,7 +42,7 @@ export function usePasskeyWallets(): boolean | null {
 
 /**
  * The two ways an email or Google account gets something that can approve
- * money: a passkey wallet made here (no extension), or an existing Freighter
+ * money: a passkey wallet made here (no extension), or an existing Varial
  * wallet. Shown right after sign-up, on the wallet page and on My pay.
  */
 export function WalletSetup({ onDone }: { onDone?: () => void }) {
@@ -87,7 +87,7 @@ export function WalletSetup({ onDone }: { onDone?: () => void }) {
           </ul>
           {passkeys === false ? (
             <div className="mt-5">
-              <Notice tone="info">Passkey wallets aren&apos;t available here yet. Link Freighter or Albedo instead.</Notice>
+              <Notice tone="info">Passkey wallets aren&apos;t available here yet. Link Varial or Albedo instead.</Notice>
             </div>
           ) : (
             <div className="mt-5 flex flex-1 flex-col justify-end gap-4">
@@ -115,11 +115,11 @@ export function WalletSetup({ onDone }: { onDone?: () => void }) {
             </div>
           </div>
           <p className="mt-5 text-sm text-muted">
-            Free, nothing is sent. Freighter is for desktop (set it to Testnet). Albedo works on phones.
+            Free, nothing is sent. Varial (formerly Freighter) is for desktop (set it to Testnet). Albedo works on phones.
           </p>
           <div className="mt-5 grid flex-1 content-end gap-3 sm:grid-cols-2">
             <Button variant="secondary" onClick={() => void run("freighter")} busy={busy === "freighter"} disabled={busy !== null}>
-              <Wallet className="size-4" aria-hidden /> Freighter
+              <Wallet className="size-4" aria-hidden /> Varial
             </Button>
             <Button variant="secondary" onClick={() => void run("albedo")} busy={busy === "albedo"} disabled={busy !== null}>
               <Globe className="size-4" aria-hidden /> Albedo

@@ -42,7 +42,7 @@ Payline lets businesses, individuals, developers and AI agents pay any Nigerian 
 Full Orbit asks for something built with what Stellar shipped in 2026: post-quantum signatures, ZK, agent payments, new stablecoins, cross-chain rails. Rita's call, after Grok's review: **agent payments are the centre of the pitch.**
 - **Agent payments (x402):** Must, and the main concentration. An agent pays a Nigerian bank account over HTTP with no account: 402 with a firm quote and the bank's account name, sign, retry, settle, naira out. Limits in code. MCP server on top.
 - **Owner control and rate receipts:** the trust story around the agent. Only an owner changes destinations; every payout has an on-chain receipt with the CBN rate and the fee as its own line.
-- **Post-quantum (ML-DSA treasury signer):** stretch, only if it works on testnet.
+- **Post-quantum (ML-DSA treasury signer):** stretch, only if it works on testnet. 23 Dec: built and live on testnet (`payline_ml_dsa_verifier`, `pnpm smoke:ml-dsa-account`): an ML-DSA-65 owner on the same smart account, SHA-256 key commitment because the account keeps at most 256 bytes per key. Not offered in the site yet.
 - **ZK:** mention only. Auditability is what Nigerian payroll needs; a future idea is proving a receipt's rate without revealing the payee.
   - 16 Dec, Rita asked: private receipts built, additive (`PRIVATE_RECEIPTS.md`). Poseidon tree of paid receipts committed by `commit_receipt`, Groth16 verifier in the contract (`verify_receipt_proof`), bands not exact values (receipts are public, exact values would identify one), `context` chosen by the checker, `receipt_tag` per receipt. Single payouts: secret derived from `PROOF_SECRET` (custodial); payroll legs: payee owner commits with their own secret. Needs a redeploy (verification key compiled in). Trusted setup done 16 Dec: PSE ppot_0080_14 phase 1, one phase-2 contribution, circuit 8,267 constraints with circom2 --O2; real proof verifies in contract tests (~29M CPU). snarkjs/circomlib/circom2 are GPL-3.0 (Rita said add them).
 - **Cross-chain (Circle CCTP on Stellar):** built on testnet (16 Dec, Rita asked): an employer moves USDC from Base Sepolia or Ethereum Sepolia into the Stellar treasury with Circle's own CCTP V2 contracts and CctpForwarder, `POST /v1/funding/cctp`. Still no bridge of ours and no wrapped asset. Credit only after the Stellar receive is confirmed. Every Circle address from Circle's docs (`DEPLOY.md`). Mainnet addresses documented, not wired. Solana source not built yet.
@@ -202,6 +202,9 @@ Full Orbit asks for something built with what Stellar shipped in 2026: post-quan
 - **The email comes only from Privy's signed identity token** (`POST /v1/me/email`), for one of the person's own Privy sign-ins. The browser never states an email. One account per email (409).
 - **The employer never picks an address.** An email invite resolves to the invitee's own wallet (passkey wallet first, else their Stellar sign-in) on the server, and the on-chain `invite_payee` names that address. The invitee still accepts and chooses their destination with their own key.
 - A business without its own payroll contract can invite and send single payouts; adding people on-chain needs the payroll contract (one employer per contract). Self-serve contracts per business are on the roadmap.
+
+### Wallet names (23 Dec)
+- Freighter is now called **Varial** (DoraHacks resources page). Screens say Varial; code names (`connectFreighter`, `@stellar/freighter-api`) stay.
 
 ### Wording
 - Every naira screen says: **"Live Stellar Testnet settlement · sandbox bank payout"**.

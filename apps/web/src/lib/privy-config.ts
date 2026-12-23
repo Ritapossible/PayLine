@@ -4,7 +4,7 @@ export function validPrivyAppId(value: string | undefined): string {
   return /^[a-z0-9]{25}$/i.test(id) ? id : "";
 }
 
-export const SLOW = "Email and Google sign-in didn't load. A VPN or content blocker can stop it: try without one, or use Albedo or Freighter.";
+export const SLOW = "Email and Google sign-in didn't load. A VPN or content blocker can stop it: try without one, or use Albedo or Varial.";
 
 /**
  * Joins the queue of callers waiting for Privy to load. Gives up after timeoutMs with a message the

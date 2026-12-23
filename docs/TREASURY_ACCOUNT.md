@@ -65,6 +65,20 @@ On a wallet, people can accept invites, set where their pay goes, and change the
 - **Recovery in the app.** The contract has an optional guardian (see "Recovery" below), but the API and the site don't offer it yet. Without a guardian, a lost owner passkey that was not synced by the person's password manager (iCloud Keychain, Google Password Manager and others sync passkeys) means the wallet cannot sign again; the employer can invite a new address.
 - **Origin binding on chain.** The browser only lets a passkey sign for PayLine's own site, and the API checks the origin when a wallet is made. The on-chain verifier does not check the origin or `rpIdHash`; it checks the challenge, the flags and the signature. OpenZeppelin's `stellar-accounts` 0.8.0 WebAuthn check has no setting for an expected `rpIdHash`, and adding one in PayLine's verifier would change its deploy arguments or key format. A passkey is scoped to its relying party by the authenticator itself, so this is defence in depth, not the main control.
 
+## Post-quantum owner (ML-DSA)
+
+The account's owner (or an API key) can be an **ML-DSA-65** key (NIST FIPS 204, security category 3) instead of a passkey, using the ML-DSA verification Protocol 30 added to the Stellar host. Nothing in the account changes: `contracts/payline_ml_dsa_verifier` is one more verifier, like the passkey and Ed25519 ones.
+
+- **Key data** (stored in the account): SHA-256 of the 1,952-byte public key. OpenZeppelin's `stellar-accounts` 0.8.0 keeps at most 256 bytes per signer, so the account stores a commitment.
+- **Signature data** (sent with each approval): the public key, then the 3,309-byte signature, 5,261 bytes in all. The verifier checks the key against the commitment, then calls `verify_sig_ml_dsa_65` on the account's authorization digest.
+- **Context:** every signature is made under the FIPS 204 context `payline treasury v1`, so a signature the same key made for anything else is refused.
+- **Cost:** an ML-DSA approval is a transaction of about 7 KB; on testnet the transfers cost 0.007 to 0.054 XLM in fees.
+- **TypeScript:** `mlDsaKeygen` and `mlDsaSigner` in `@payline/stellar` (`@noble/post-quantum`).
+
+`pnpm smoke:ml-dsa-account` proves it on testnet: an ML-DSA-owned account pays within its limit, is refused over it, raises it and pays again; a different ML-DSA key signing in the owner's name is refused (`ExternalVerificationFailed`, #3003). The verifier's own tests (`cargo test -p payline-ml-dsa-verifier`) sign with RustCrypto's `ml-dsa`, the library the Stellar host uses.
+
+**Not built yet:** the site still makes passkey wallets, and no screen offers an ML-DSA key. Browsers have no ML-DSA authenticator yet, so a post-quantum owner today is a key held by software (a server, a hardware module or a desktop app). The natural first use is the employer treasury's API key ("balance mode", above), where a server signs anyway.
+
 ## Recovery
 
 The owner passkey can name a guardian account with `set_guardian(Some(address))` (any Stellar account or contract except the wallet, the registry and the USDC token), or remove it with `set_guardian(None)`.

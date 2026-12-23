@@ -24,7 +24,7 @@ const ITEMS: { name: string; mark: ReactNode }[] = [
   { name: "x402", mark: null },
   { name: "MCP", mark: <Mark d={MCP} /> },
   { name: "Nomba", mark: <Mark d={NOMBA} className="size-6" /> },
-  { name: "Freighter", mark: <Wallet className="size-7 shrink-0" strokeWidth={1.6} aria-hidden /> },
+  { name: "Varial", mark: <Wallet className="size-7 shrink-0" strokeWidth={1.6} aria-hidden /> },
 ];
 
 /** What PayLine is built with: grey marks and names in an even grid. */

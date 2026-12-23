@@ -171,7 +171,7 @@ export function SignerFeedback({ signer, error }: { signer: { waiting: boolean; 
 }
 
 const PASSKEY_TREASURY =
-  "Your passkey wallet can't sign this. Sign in with the account's own wallet (Freighter or Albedo).";
+  "Your passkey wallet can't sign this. Sign in with the account's own wallet (Varial or Albedo).";
 
 /**
  * What the sign button says for the session's wallet, and why it can't sign

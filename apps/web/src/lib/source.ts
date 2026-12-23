@@ -51,7 +51,7 @@ export interface PasskeyWalletInput {
   daily_limit_usdc: string;
 }
 
-/** A signed transaction (Freighter), or signed authorization entries (a passkey wallet). */
+/** A signed transaction (Varial), or signed authorization entries (a passkey wallet). */
 export type SignedTransaction = { envelope: string } | { auth: string[] };
 
 export interface PayoutPage {

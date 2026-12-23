@@ -24,6 +24,7 @@ We will acknowledge a report as soon as we can and keep you updated while we fix
 | The web app, including sign-in and the prepared-transaction signing flow | `apps/web` |
 | Shared money math, Stellar helpers, CCTP message checks, bank rail adapter, SDK webhook verification | `packages/*` |
 | The private-receipt circuit and prover | `circuits`, `packages/zk` |
+| The post-quantum (ML-DSA-65) verifier for the treasury account | `contracts/payline_ml_dsa_verifier` |
 
 Out of scope: `contracts/payroll_bench` (a benchmark contract, never used for payments), the sandbox nature of the anchor and bank rail themselves, and problems in upstream dependencies (Soroban SDK and host, Stellar SDK, Circle CCTP, x402.org facilitator, Privy, Nomba, snarkjs/circom). Please report those to their maintainers, though a heads-up about how they affect Payline is welcome.
 

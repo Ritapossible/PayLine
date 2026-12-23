@@ -10,28 +10,28 @@ export class WalletError extends Error {
 }
 
 /**
- * The Stellar wallets PayLine signs with. Freighter is a browser extension
+ * The Stellar wallets PayLine signs with. Varial is a browser extension
  * (desktop); Albedo is a web wallet that opens in a popup, so it also works
  * in a phone's browser. Both sign on testnet only.
  */
 export type WalletKind = "freighter" | "albedo";
 
-export const WALLET_NAMES: Record<WalletKind, string> = { freighter: "Freighter", albedo: "Albedo" };
+export const WALLET_NAMES: Record<WalletKind, string> = { freighter: "Varial", albedo: "Albedo" };
 
-/** Asks Freighter for the account. PayLine only ever talks to Stellar testnet. */
+/** Asks Varial for the account. PayLine only ever talks to Stellar testnet. */
 export async function connectFreighter(): Promise<string> {
   const connected = await isConnected();
   if (connected.error || !connected.isConnected) {
     throw new WalletError(
-      "Freighter isn't installed in this browser. Add the Freighter extension and switch it to Testnet, or use Albedo, which works in any browser, including on a phone.",
+      "Varial (formerly Freighter) isn't installed in this browser. Add the Varial extension and switch it to Testnet, or use Albedo, which works in any browser, including on a phone.",
     );
   }
   const access = await requestAccess();
-  if (access.error || !access.address) throw new WalletError(access.error?.message ?? "Freighter didn't share an account.");
+  if (access.error || !access.address) throw new WalletError(access.error?.message ?? "Varial didn't share an account.");
   return access.address;
 }
 
-/** Signs a prepared envelope in Freighter. Refuses anything not on testnet. */
+/** Signs a prepared envelope in Varial. Refuses anything not on testnet. */
 export async function signWithFreighter(xdr: string, networkPassphrase: string, address?: string): Promise<string> {
   if (networkPassphrase !== TESTNET_PASSPHRASE) throw new WalletError("PayLine signs on Stellar testnet only.");
   const signed = await signTransaction(xdr, address ? { networkPassphrase, address } : { networkPassphrase });

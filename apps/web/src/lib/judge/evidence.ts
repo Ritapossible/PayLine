@@ -91,6 +91,19 @@ export const FLOWS: readonly Flow[] = [
     ],
   },
   {
+    key: "pq",
+    title: "A post-quantum treasury account (ML-DSA, Protocol 30)",
+    body: "The same smart account, owned by an ML-DSA-65 key instead of a passkey. Every approval is checked on chain by Protocol 30's ML-DSA host function through PayLine's verifier contract; a different ML-DSA key signing as the owner is refused, and the spending limit still holds.",
+    command: "pnpm smoke:ml-dsa-account",
+    links: [
+      tx("ML-DSA verifier deployed", "b955903cf2fb7fc9c75765d4cf4bf08dd8d0a0c030136e0df22158d5258e0884"),
+      tx("Account deployed", "96127392d58e0645a72644a4c617c0098faf8988ec259e585d64adc02104101c"),
+      tx("Owner pays (ML-DSA signature)", "5f19b79699692255f8c1a4c88e5484056c14367fe55996a07b3f95c5b46f1166"),
+      tx("Owner raises the limit", "415e2363833d0e6817ead55340682501cf7c7823b3d448b62d77b0f80de2b30c"),
+      tx("Owner pays again", "65e7a16e4095f7f90602307533cb7b1f9ecb4cbcbde9c69e275e3fc6c7d787ea"),
+    ],
+  },
+  {
     key: "zk",
     title: "A private receipt, proved with zero knowledge",
     body: "A paid receipt is committed to the contract's tree. The API proves its rate band, CBN date, gap, fee and naira band without naming the payout, payee or bank, and the contract verifies the proof.",

@@ -108,7 +108,7 @@ export function FaucetCard({ account }: { account: string | null }) {
           <li>
             <span className="font-medium">2. Add USDC to your wallet</span>
             <span className="block text-muted">
-              In your wallet (Freighter or Albedo), add the asset USDC issued by <Mono>{shortAddress(TESTNET_USDC_ISSUER, 6)}</Mono>
+              In your wallet (Varial or Albedo), add the asset USDC issued by <Mono>{shortAddress(TESTNET_USDC_ISSUER, 6)}</Mono>
               <CopyButton value={TESTNET_USDC_ISSUER} label="Copy the USDC issuer" /> so your account can hold it.
             </span>
           </li>
