@@ -10,6 +10,7 @@ const NEXT: Record<ReceivedInvite["state"], string> = {
   waiting_for_signup: "",
   waiting_for_wallet: "Make your wallet so they can add you.",
   ready: "Waiting for them to add you to payroll.",
+  sending: "They are adding you to payroll now.",
   sent: "Accept it in My pay and choose where your pay goes.",
 };
 

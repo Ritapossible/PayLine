@@ -54,11 +54,13 @@ export interface ProofOptions {
   readonly now?: () => Date;
   /** Hide all but the first letter of each word of the account holder's name. */
   readonly maskName?: boolean;
+  /** A shared link: the account name masked and the payer's reference left out. */
+  readonly publicView?: boolean;
 }
 
 /** The receipt body plus `on_chain`. A slow or failing RPC never hides the receipt: the proof says `unavailable`. */
 export async function receiptWithProof(p: Payout, q: Quote, o: ProofOptions) {
-  const body = receiptBody(p, q, o.contractId, o.maskName ? { maskName: true } : {});
+  const body = receiptBody(p, q, o.contractId, { ...(o.maskName ? { maskName: true } : {}), ...(o.publicView ? { publicView: true } : {}) });
   const payoutId = payoutIdOf(p.depositAddress);
   const base = {
     contract_id: o.contractId,

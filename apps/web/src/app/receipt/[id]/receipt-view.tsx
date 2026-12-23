@@ -139,9 +139,11 @@ export function ReceiptView({ id }: { id: string }) {
               </div>
 
               <dl className="mt-4 divide-y divide-line/70">
-                <Row label="Reference">
-                  <Mono>{receipt.reference}</Mono>
-                </Row>
+                {receipt.reference && (
+                  <Row label="Reference">
+                    <Mono>{receipt.reference}</Mono>
+                  </Row>
+                )}
                 <Row label="Payout">
                   <Mono>{receipt.payout_id}</Mono>
                 </Row>

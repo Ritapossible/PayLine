@@ -1987,6 +1987,7 @@ components:
             - receipt_not_paid
             - receipt_not_committed
             - demo_not_ready
+            - invite_already_sent
             - claim_not_provable
             - private_proofs_unavailable
             - rate_check_failed
@@ -2039,8 +2040,8 @@ components:
 
     InviteState:
       type: string
-      enum: [waiting_for_signup, waiting_for_wallet, ready, sent]
-      description: Waiting for the person to join, then to make a wallet; ready to send on chain; sent.
+      enum: [waiting_for_signup, waiting_for_wallet, ready, sending, sent]
+      description: Waiting for the person to join, then to make a wallet; ready to send on chain; sending (signed, not yet on chain); sent (succeeded on chain). An invite prepared but never signed, or that failed or expired, is ready again.
 
     EmailInvite:
       type: object
@@ -2209,7 +2210,7 @@ components:
       properties:
         payout_id: { type: string }
         status: { $ref: "#/components/schemas/PayoutStatus" }
-        reference: { type: string }
+        reference: { type: [string, "null"], description: "The payer's own reference. Null on the public receipt (/v1/public/receipts), which also masks the account name." }
         amount_ngn: { $ref: "#/components/schemas/Ngn" }
         pay_usdc: { $ref: "#/components/schemas/Usdc" }
         fee_usdc: { $ref: "#/components/schemas/Usdc" }

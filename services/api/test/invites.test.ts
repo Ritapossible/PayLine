@@ -101,6 +101,24 @@ describe.skipIf(!url)("account types and invites by email", () => {
     const sent = await call("POST", `/v1/email-invites/${made.body.id}/send`, employer);
     expect(sent.status, JSON.stringify(sent.body)).toBe(201);
     expect(sent.body.kind).toBe("invite_payee");
-    expect((await call("GET", "/v1/email-invites", employer)).body.data[0]).toMatchObject({ state: "sent", owner: worker.publicKey(), sent_tx_id: sent.body.id });
+    const state = async () => (await call("GET", "/v1/email-invites", employer)).body.data[0];
+    const txIs = (status: string) => h.db.query("update prepared_txs set status = $2 where id = $1", [sent.body.id, status]);
+
+    // Prepared but not signed yet: still ready, and preparing again is allowed.
+    expect(await state()).toMatchObject({ state: "ready", owner: worker.publicKey(), sent_tx_id: null });
+    // Signed and on its way: a second invite is refused, so the payee can't be invited twice.
+    await txIs("pending");
+    expect(await state()).toMatchObject({ state: "sending", owner: worker.publicKey(), sent_tx_id: sent.body.id });
+    expect((await call("POST", `/v1/email-invites/${made.body.id}/send`, employer)).body).toMatchObject({ code: "invite_already_sent" });
+    // It failed on chain: ready to send again.
+    await txIs("failed");
+    expect(await state()).toMatchObject({ state: "ready", sent_tx_id: null });
+    // It succeeded: sent, and refused again.
+    await txIs("succeeded");
+    expect(await state()).toMatchObject({ state: "sent", owner: worker.publicKey(), sent_tx_id: sent.body.id });
+    const again = await call("POST", `/v1/email-invites/${made.body.id}/send`, employer);
+    expect(again.status).toBe(409);
+    expect(again.body.code).toBe("invite_already_sent");
+    expect((await call("GET", "/v1/me/invites", workerToken)).body.data[0]).toMatchObject({ state: "sent" });
   });
 });

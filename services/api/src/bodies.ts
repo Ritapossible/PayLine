@@ -76,11 +76,13 @@ export function gapSentence(gapBps: number): string {
  * fee on its own line, and the on-chain transaction that records it. The
  * receipt itself lives in the contract; `receipt` is null until it is written.
  */
-export function receiptBody(p: Payout, q: Quote, contractId: string, o: { maskName?: boolean } = {}) {
+export function receiptBody(p: Payout, q: Quote, contractId: string, o: { maskName?: boolean; publicView?: boolean } = {}) {
+  const mask = o.maskName === true || o.publicView === true;
   return {
     payout_id: p.id,
     status: p.status,
-    reference: p.reference,
+    // The payer's own reference (an invoice or a name) stays with the payer: a shared link shows none.
+    reference: o.publicView ? null : p.reference,
     amount_ngn: ngn(q.amountKobo),
     pay_usdc: usdc(q.payUsdc),
     fee_usdc: usdc(q.feeUsdc),
@@ -91,7 +93,7 @@ export function receiptBody(p: Payout, q: Quote, contractId: string, o: { maskNa
     reference_source: "https://www.cbn.gov.ng/api/GetAllExchangeRates",
     gap_bps: q.gapBps,
     gap: gapSentence(q.gapBps),
-    bank: { code: q.bank.code, name: q.bank.name, account_number: q.bank.accountMasked, account_name: o.maskName ? maskName(q.bank.accountName) : q.bank.accountName },
+    bank: { code: q.bank.code, name: q.bank.name, account_number: q.bank.accountMasked, account_name: mask ? maskName(q.bank.accountName) : q.bank.accountName },
     bank_reference: p.bankReference,
     stellar_tx: p.depositTx,
     receipt: p.receiptTx ? { contract_id: contractId, tx: p.receiptTx, url: txUrl(p.receiptTx) } : null,

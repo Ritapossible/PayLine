@@ -223,13 +223,18 @@ describe.skipIf(!url)("receipts with on-chain proof", () => {
     h.receipts.receipts.set(chainId, matching);
     const r = await pub(id);
     expect(r.statusCode).toBe(200);
-    // The same shape as the signed-in receipt, with the bank account masked.
-    const strip = (b: ReceiptBody) => ({ ...b, on_chain: { ...b.on_chain, checked_at: null } });
-    expect(strip(r.json<ReceiptBody>())).toEqual(strip((await read(id)).json<ReceiptBody>()));
+    // The same shape as the signed-in receipt, but a shared link names no one: the account
+    // name is masked and the payer's own reference is left out.
+    const signedIn = (await read(id)).json<ReceiptBody>();
+    expect(signedIn.reference).not.toBeNull();
+    expect(signedIn.bank.account_name).toBe("ADA OKAFOR");
+    const strip = (b: ReceiptBody) => ({ ...b, reference: null, bank: { ...b.bank, account_name: null }, on_chain: { ...b.on_chain, checked_at: null } });
+    expect(strip(r.json<ReceiptBody>())).toEqual(strip(signedIn));
     expect(r.json<ReceiptBody>()).toMatchObject({
       payout_id: id,
       status: "paid",
-      bank: { account_number: "******6789", account_name: "ADA OKAFOR" },
+      reference: null,
+      bank: { account_number: "******6789", account_name: "A** O*****" },
       on_chain: { state: "verified", mismatches: [] },
     });
   });

@@ -148,7 +148,7 @@ export function registerPayoutRoutes(app: FastifyInstance, o: PayoutRoutesOption
   });
 
   // A public receipt for any payout, by its id (80 random bits), for the payee or anyone the payer
-  // shares the link with: no key. Only once the receipt is written on-chain (a payout that never
+  // shares the link with: no key. The account name is masked and the payer's reference left out. Only once the receipt is written on-chain (a payout that never
   // settled has none, and answers 404 like an unknown id), so it is never a free name lookup.
   // Served from what the worker last read; limited per caller IP.
   // Reused for PUBLIC_RECEIPT_TTL_MS per id. Only answers with a receipt and a definite on-chain
@@ -160,7 +160,7 @@ export function registerPayoutRoutes(app: FastifyInstance, o: PayoutRoutesOption
     if (cached !== undefined) return cached;
     const payout = await o.payouts.stored(request.params.id);
     if (!payout?.receiptTx) throw new ApiError("not_found", "no receipt for this payout");
-    const body = await receiptWithProof(payout, await o.payouts.getQuote(payout.organizationId, payout.quoteId), { reader: o.receipts, contractId: o.contractId });
+    const body = await receiptWithProof(payout, await o.payouts.getQuote(payout.organizationId, payout.quoteId), { reader: o.receipts, contractId: o.contractId, publicView: true });
     if (body.on_chain.state !== "unavailable") publicReceipts.set(request.params.id, body);
     return body;
   });
