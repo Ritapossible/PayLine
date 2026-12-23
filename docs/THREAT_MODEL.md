@@ -19,7 +19,7 @@ Scope: the code on `main` as of 17 December 2026, run on Stellar testnet with th
 
 | Actor | Trusted for | Not trusted for |
 |---|---|---|
-| Employer (treasury and admin key) | Funding, inviting payees, signing payroll runs | Changing where any payee is paid |
+| Employer (any account) | Funding its own account, inviting its own payees, signing its own payroll runs | Changing where any payee is paid; touching another employer's payees |
 | Payee owner | Their own destination and split | Anyone else's pay |
 | Agent payee's own key | Nothing about its pay | Redirecting its own earnings (the contract refuses it) |
 | Outside AI agent (x402 or MCP) | Paying a bank account with its own USDC, inside the caps | Anything else; it holds no account with us |
@@ -79,7 +79,7 @@ These remain open. Each is acceptable on testnet and must be closed before real 
 | Risk | Impact | Plan |
 |---|---|---|
 | Service keys (treasury, anchor, settler, fees, CCTP relayer, passkey relayer, SEP-10 signing, session, webhook master, bank-ref, account-ref, proof) are env values | A host compromise exposes them | KMS or HSM signers; split duties across separate keys |
-| Demo treasury is also the contract admin | One leaked key can both invite payees and pay runs | Separate admin and treasury, ideally both smart accounts |
+| A leaked employer key | Whoever holds it can invite their own payee and pay it from that employer's balance | Passkey smart accounts with daily limits for employers ([`TREASURY_ACCOUNT.md`](TREASURY_ACCOUNT.md)) |
 | Employer treasuries are not passkey wallets yet | Employers sign with a browser extension wallet; API keys cannot be given a limited treasury signer | The contract is built ([`TREASURY_ACCOUNT.md`](TREASURY_ACCOUNT.md)); needs a registry deployment with a passkey treasury, then API-key signers |
 | A personal passkey wallet has one owner passkey | A lost passkey that was not synced can't sign again; the owner can also raise their own limit | Recovery signer or guardian; the limit is documented as a guard against keys and mistakes, not the owner |
 | Passkey relayer pays every wallet's fees | A flood of sign-ups or approvals could drain its XLM (never USDC); a passkey assertion proves control of a P-256 key, not a real device | Per-person rate limits on wallet creation, prepared transactions and sponsored calls, a fee cap per transaction and a daily fee budget per person in Postgres; top-up alerts before real use |

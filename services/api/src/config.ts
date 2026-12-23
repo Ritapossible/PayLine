@@ -66,8 +66,8 @@ export interface ApiConfig {
    */
   readonly passkey?: PasskeyConfig;
   /**
-   * The hosted demo payroll (POST /v1/demo/payroll): the registry's treasury,
-   * which must not be its admin. Off (no /v1/demo routes) until
+   * The hosted demo payroll (POST /v1/demo/payroll): the demo business's
+   * account, which must not be the registry's admin. Off (no /v1/demo routes) until
    * API_DEMO_PAYROLL_SECRET is set.
    */
   readonly demoPayroll?: DemoPayrollConfig;

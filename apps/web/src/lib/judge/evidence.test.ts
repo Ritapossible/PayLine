@@ -75,9 +75,9 @@ describe("judge evidence matches deploy/testnet.json", () => {
 describe("verifiable registries", () => {
   it("names the dev registry and the hosted one in deploy/hosted.json", async () => {
     const { readFileSync } = await import("node:fs");
-    const { HOSTED_REGISTRY_ID, REGISTRY, VERIFIABLE_REGISTRIES } = await import("./evidence");
+    const { HOSTED_REGISTRY_ID, PREVIOUS_HOSTED_REGISTRY_ID, REGISTRY, VERIFIABLE_REGISTRIES } = await import("./evidence");
     const hosted = JSON.parse(readFileSync(new URL("../../../../../deploy/hosted.json", import.meta.url), "utf8")) as { registry: { contractId: string } };
     expect(HOSTED_REGISTRY_ID).toBe(hosted.registry.contractId);
-    expect([...VERIFIABLE_REGISTRIES].sort()).toEqual([HOSTED_REGISTRY_ID, REGISTRY.contractId].sort());
+    expect([...VERIFIABLE_REGISTRIES].sort()).toEqual([HOSTED_REGISTRY_ID, PREVIOUS_HOSTED_REGISTRY_ID, REGISTRY.contractId].sort());
   });
 });

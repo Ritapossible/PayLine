@@ -1,8 +1,7 @@
 /**
  * Seeds the demo team through the payroll API, the same calls the dashboard
- * and payee app make: the employer invites (or, on a registry whose admin is
- * not the treasury, the caller's `invite` signs the invite on chain with the
- * admin key, which the API never holds), each owner registers a bank
+ * and payee app make: the business (the employer) invites with its own key,
+ * each owner registers a bank
  * account and accepts with their own split, and each transaction is signed by
  * the right person's key. Safe to run again: payees that exist are reused, and
  * a destination is only changed (by its owner) when it differs from the plan.
@@ -64,13 +63,8 @@ const NO_BANK = "0".repeat(64);
 
 export interface SeedOptions {
   readonly api: ApiCall;
-  /** The treasury. On the development registry it is also the admin and signs invites through the API. */
+  /** The demo business's own key: it invites its payees and pays them from this account. */
   readonly employer: Keypair;
-  /**
-   * Invites a payee on chain with the registry's admin key, for a registry
-   * whose admin is not the treasury (the hosted demo). Answers the new payee id.
-   */
-  readonly invite?: (payee: { readonly owner: string; readonly kind: "human" | "agent"; readonly agent: string | null }) => Promise<{ readonly payeeId: number; readonly url: string }>;
   readonly members: readonly TeamMember[];
   readonly log?: (line: string) => void;
   readonly sleep?: (ms: number) => Promise<void>;
@@ -125,9 +119,13 @@ export async function seedDemoTeam(o: SeedOptions): Promise<SeededMember[]> {
   };
 
   const employer = await signIn(o.employer);
-  // Anyone else sees an empty payee list, so check the key really is the employer's before inviting.
+  // The demo employer is a business that pays from this key.
+  const kind = await o.api("PUT", "/v1/organization/kind", employer, { kind: "business" });
+  if (kind.status !== 200) fail(`setting the account type answered ${kind.status} ${JSON.stringify(kind.body)}`);
   const treasury = await o.api<{ account: string }>("GET", "/v1/treasury", employer);
-  if (treasury.status !== 200) fail(`${o.employer.publicKey()} is not the registry's treasury (GET /v1/treasury answered ${treasury.status})`);
+  if (treasury.status !== 200 || treasury.body.account !== o.employer.publicKey()) {
+    fail(`this business pays payroll from ${treasury.body.account ?? "another account"}, not ${o.employer.publicKey()} (GET /v1/treasury answered ${treasury.status})`);
+  }
   const listed = await o.api<{ data: Payee[] }>("GET", "/v1/payees", employer);
   if (listed.status !== 200) fail(`listing payees answered ${listed.status} ${JSON.stringify(listed.body)}`);
   const existing = listed.body.data;
@@ -143,17 +141,10 @@ export async function seedDemoTeam(o: SeedOptions): Promise<SeededMember[]> {
     // 1. Invite, unless a payee for this owner (and agent) is already there.
     let payee = existing.find((p) => !used.has(p.id) && p.owner === owner && p.kind === m.kind && (m.kind === "human" || p.agent === m.agent) && p.status !== "removed");
     if (!payee) {
-      let payeeId: number;
-      if (o.invite) {
-        const landed = await o.invite({ owner, kind: m.kind, agent: m.agent ?? null });
-        log(`${m.name}: invite (admin signs on chain): ${landed.url}`);
-        payeeId = landed.payeeId;
-      } else {
-        const invite = await prepared(`${m.name}: invite`, "POST", "/v1/payees", employer, { owner, kind: m.kind, ...(m.agent ? { agent: m.agent } : {}) });
-        const landed = await signAndSend(`${m.name}: invite (employer signs)`, employer, o.employer, invite);
-        if (typeof landed.payee_id !== "number") fail(`${m.name}: the invite did not report a payee id`);
-        payeeId = landed.payee_id;
-      }
+      const invite = await prepared(`${m.name}: invite`, "POST", "/v1/payees", employer, { owner, kind: m.kind, ...(m.agent ? { agent: m.agent } : {}) });
+      const landed = await signAndSend(`${m.name}: invite (employer signs)`, employer, o.employer, invite);
+      if (typeof landed.payee_id !== "number") fail(`${m.name}: the invite did not report a payee id`);
+      const payeeId = landed.payee_id;
       changes.push("invited");
       payee = { id: payeeId, owner, kind: m.kind, agent: m.agent ?? null, status: "invited", destination: null };
     }
@@ -174,12 +165,12 @@ export async function seedDemoTeam(o: SeedOptions): Promise<SeededMember[]> {
     }
     const destination = { naira_bps: m.nairaBps, usdc_wallet: m.usdcWallet, ...(bankRef === NO_BANK ? {} : { bank_ref: bankRef }) };
     if (payee.status === "invited") {
-      // An invite made on chain may not be in the API's 30-second cache of contract reads yet.
+      // A fresh invite may not be in the API's 30-second cache of contract reads yet.
       let accept: Prepared | null = null;
       for (let attempt = 0; accept === null; attempt++) {
         const r = await o.api<Prepared>("POST", `/v1/payees/${payee.id}/accept`, ownerToken, destination);
         if (r.status === 201 || r.status === 200) accept = r.body;
-        else if (r.status === 404 && o.invite && attempt < 8) await sleep(5000);
+        else if (r.status === 404 && attempt < 8) await sleep(5000);
         else fail(`${m.name}: accept answered ${r.status} ${JSON.stringify(r.body)}`);
       }
       await signAndSend(`${m.name}: accept (owner signs)`, ownerToken, m.owner, accept);

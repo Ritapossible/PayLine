@@ -108,8 +108,7 @@ export class FakeRegistry implements Registry, WalletChain {
 
   config(): Promise<RegistryConfig> {
     if (this.failing) return Promise.reject(new ChainUnavailable("rpc down"));
-    const t = this.treasury.publicKey();
-    return Promise.resolve({ admin: (this.admin ?? this.treasury).publicKey(), treasury: t, token: USDC_SAC, anchor: this.anchorAccount, settler: this.anchorAccount, feeTo: this.feeTo, feeBps: 50 });
+    return Promise.resolve({ admin: (this.admin ?? this.treasury).publicKey(), token: USDC_SAC, anchor: this.anchorAccount, settler: this.anchorAccount, feeTo: this.feeTo, feeBps: 50 });
   }
 
   /** An older payline_registry, deployed before bank_proof and expected_usdc_wallet. */
@@ -166,9 +165,9 @@ export class FakeRegistry implements Registry, WalletChain {
   }
 
   /** Adds a payee directly, as if invited and accepted earlier. */
-  seedPayee(owner: string, destination: ChainDestination | null, kind: "human" | "agent" = "human"): number {
+  seedPayee(owner: string, destination: ChainDestination | null, kind: "human" | "agent" = "human", employer: string = this.treasury.publicKey()): number {
     const id = this.#nextId++;
-    this.payees.set(id, { id, owner, kind, agent: kind === "agent" ? Keypair.random().publicKey() : null, accepted: destination !== null, active: destination !== null });
+    this.payees.set(id, { id, employer, owner, kind, agent: kind === "agent" ? Keypair.random().publicKey() : null, accepted: destination !== null, active: destination !== null });
     if (destination) this.destinations.set(id, destination);
     return id;
   }
@@ -369,7 +368,6 @@ export class FakeRegistry implements Registry, WalletChain {
   }
 
   #apply(source: string, method: string, args: unknown[], dryRun: boolean, contractId?: string): unknown {
-    const t = this.treasury.publicKey();
     if (contractId === USDC_SAC) {
       // SEP-41 transfer on the USDC contract: only the sender may move its own tokens.
       const [from, to, amount] = args as [string, string, bigint];
@@ -392,12 +390,12 @@ export class FakeRegistry implements Registry, WalletChain {
     }
     switch (method) {
       case "invite_payee": {
-        if (source !== (this.admin ?? this.treasury).publicKey()) throw new Error("invite_payee must come from the admin");
-        const [owner, kind, agent] = args as [string, number, string | null];
+        const [employer, owner, kind, agent] = args as [string, string, number, string | null];
+        if (source !== employer) throw new Error("invite_payee must be signed by the employer it names");
         if (!((kind === 1 && agent !== null && agent !== owner) || (kind === 0 && agent === null))) this.#refuse(RegistryError.InvalidPayee);
         if (dryRun) return this.#nextId;
         const id = this.#nextId++;
-        this.payees.set(id, { id, owner, kind: kind === 1 ? "agent" : "human", agent, accepted: false, active: false });
+        this.payees.set(id, { id, employer, owner, kind: kind === 1 ? "agent" : "human", agent, accepted: false, active: false });
         return id;
       }
       case "accept_invite":
@@ -416,12 +414,12 @@ export class FakeRegistry implements Registry, WalletChain {
         return null;
       }
       case "run_payroll": {
-        if (source !== t) throw new Error("run_payroll must come from the treasury");
-        const [runId, chunk, legs, rate, referenceDate] = args as [bigint, number, LegArg[], bigint, number];
+        const [employer, runId, chunk, legs, rate, referenceDate] = args as [string, bigint, number, LegArg[], bigint, number];
+        if (source !== employer) throw new Error("run_payroll must be signed by the employer it names");
         if (legs.length === 0) this.#refuse(RegistryError.EmptyRun);
         if (legs.length > 50) this.#refuse(RegistryError.TooManyLegs);
         if (rate <= 0n) this.#refuse(RegistryError.InvalidRate);
-        if (this.runs.has(`${runId}:${chunk}`)) this.#refuse(RegistryError.RunExists);
+        if (this.runs.has(`${employer}:${runId}:${chunk}`)) this.#refuse(RegistryError.RunExists);
         let gross = 0n;
         let fees = 0n;
         let naira = 0n;
@@ -430,6 +428,7 @@ export class FakeRegistry implements Registry, WalletChain {
         for (const leg of legs) {
           const payee = this.payees.get(leg.payee_id);
           if (!payee) this.#refuse(RegistryError.PayeeNotFound);
+          if (payee.employer !== employer) this.#refuse(RegistryError.NotEmployer);
           if (!payee.active) this.#refuse(RegistryError.PayeeInactive);
           const d = this.destinations.get(leg.payee_id);
           if (!d) return this.#refuse(RegistryError.PayeeNotAccepted);
@@ -460,10 +459,10 @@ export class FakeRegistry implements Registry, WalletChain {
             ledger: 1_000 + this.runs.size,
           });
         }
-        if ((this.balances.get(t) ?? 0n) < gross + fees) throw new ContractRefused("HostError: Error(Contract, #19)", 19);
+        if ((this.balances.get(employer) ?? 0n) < gross + fees) throw new ContractRefused("HostError: Error(Contract, #19)", 19);
         if (dryRun) return gross + fees;
-        this.runs.add(`${runId}:${chunk}`);
-        this.balances.set(t, (this.balances.get(t) ?? 0n) - gross - fees);
+        this.runs.add(`${employer}:${runId}:${chunk}`);
+        this.balances.set(employer, (this.balances.get(employer) ?? 0n) - gross - fees);
         for (const [w, amount] of wallets) this.balances.set(w, (this.balances.get(w) ?? 0n) + amount);
         this.balances.set(this.anchorAccount, (this.balances.get(this.anchorAccount) ?? 0n) + naira);
         this.balances.set(this.feeTo, (this.balances.get(this.feeTo) ?? 0n) + fees);

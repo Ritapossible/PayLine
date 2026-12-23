@@ -155,8 +155,8 @@ Full Orbit asks for something built with what Stellar shipped in 2026: post-quan
 - The package is marked private. Publishing it to npm is a public step and waits for Rita's yes.
 
 ### Payroll back end (decided 16 Dec)
-- **One employer per contract.** Payroll serves the organization whose member signs in (Stellar sign-in) with the contract's treasury account; invites also need the admin account. Anyone else gets 403. API keys never reach payroll routes.
-- **The API holds no signing key.** It prepares unsigned transactions (invites for the admin, destinations for the payee's owner, `run_payroll` chunks for the treasury) and submits only an envelope whose hash is exactly the one it built. Only the signed-in owner gets a destination transaction, and only the owner's signature makes it valid on-chain.
+- **Every business is an employer (23 Dec, replaces "one employer per contract").** Each payee records the employer that invited it. `invite_payee`, `remove_payee`, `reinvite_payee` and `run_payroll` take the employer and need its signature; a run pays only that employer's payees from that employer's balance (`NotEmployer`, #35). The admin is now only the operator: it can set the bank-proof gate once, nothing else. In the API a business pays from its Stellar sign-in or passkey wallet, fixed on its first invite or run (`organizations.employer_account`); payees and individual accounts get 403. API keys never reach payroll routes.
+- **The API holds no signing key.** It prepares unsigned transactions (invites and `run_payroll` chunks for the employer's account, destinations for the payee's owner) and submits only an envelope whose hash is exactly the one it built. Only the signed-in owner gets a destination transaction, and only the owner's signature makes it valid on-chain.
 - **Payroll quotes** sell exactly the naira leg's USDC, with no fee inside; the contract charges the fee on top. All quotes in a run must share one CBN rate and date, or the preview is refused and tried again.
 - **Timing:** each chunk's `max_time` is 15 seconds before the earliest quote expires; a preview with under 60 seconds to sign is refused. The anchor refuses (needs support) a receipt that closed more than 60 seconds after its quote expired.
 - **Chunks** of 50 are built from consecutive treasury sequence numbers, so they can be signed together and must be sent in order. Another treasury transaction in between (an invite, say, since admin and treasury are one account on testnet) makes the later chunks fail before running; preview again.
@@ -201,7 +201,7 @@ Full Orbit asks for something built with what Stellar shipped in 2026: post-quan
 - **Two account types, chosen at the first sign-in:** business (pays a team, invites by email, has Developers) or individual (gets paid, sends single payouts). Changeable in Settings. AI agents and developers don't get an account type: agents connect over MCP and x402, developers with API keys and the SDK.
 - **The email comes only from Privy's signed identity token** (`POST /v1/me/email`), for one of the person's own Privy sign-ins. The browser never states an email. One account per email (409).
 - **The employer never picks an address.** An email invite resolves to the invitee's own wallet (passkey wallet first, else their Stellar sign-in) on the server, and the on-chain `invite_payee` names that address. The invitee still accepts and chooses their destination with their own key.
-- A business without its own payroll contract can invite and send single payouts; adding people on-chain needs the payroll contract (one employer per contract). Self-serve contracts per business are on the roadmap.
+- Any business can invite people and run payroll on the shared registry; nobody needs their own contract.
 
 ### Wallet names (23 Dec)
 - Freighter is now called **Varial** (DoraHacks resources page). Screens say Varial; code names (`connectFreighter`, `@stellar/freighter-api`) stay.

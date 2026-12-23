@@ -41,6 +41,20 @@ process exit the same way.
 > and every smoke below ran again on them). Repeat these steps only when the
 > contract changes again, or to start over on fresh contracts.
 >
+> **23 Dec: every business runs its own payroll.** `payline_registry`'s
+> interface changed again: `invite_payee`, `remove_payee`, `reinvite_payee`,
+> `run_payroll` and `run` take the employer first, and the config has no
+> treasury. The API refuses to start against an older registry ("a
+> single-employer payline_registry"). The hosted registry is now
+> `CBDVMNABESLB7NRZQWPFMCND4VM2NBRBZKWSAT7QWHA43QX5MVC7EZUL` (in
+> `deploy/hosted.json` and `.env.hosted`). On the VPS: pull the new image, set
+> `PAYLINE_CONTRACT_ID` to it in `secrets/api.env` and `secrets/anchor.env`
+> (or run `PAYLINE_ENV=hosted pnpm hosted:env` again and copy the files),
+> restart, then reseed the demo team against the hosted API
+> (`PAYLINE_ENV=hosted API_BASE_URL=https://api.payline.r3ta.xyz pnpm seed:demo`).
+> For local development run `pnpm deploy:registry` once to get a registry on
+> the new interface.
+>
 > **Before hosting this version: redeploy the contracts.** The 21 Dec 2026
 > changes alter `payline_registry`'s interface: each `run_payroll` leg now
 > carries `expected_usdc_wallet`, one deposit may fund several payouts, and the
@@ -472,7 +486,7 @@ step on `/demo`, goes on the web host as a server-only variable (no
 | `PASSKEY_RELAYER_DAILY_XLM_TOTAL` | no | no | Most XLM the passkey relayer spends in total, for everyone, per rolling 24 hours: sponsored calls and wallet deploys (default 2000). Over it, calls answer `429 relayer_budget_exceeded` and new wallets wait. Keeps throwaway sign-ups from draining the relayer |
 | `PASSKEY_WALLET_DEPLOY_MAX_XLM` | no | no | Most XLM the relayer pays to deploy one passkey wallet (default 150). The deploy is simulated first; a dearer one is not sent and fails with `network_fee_too_high`. Each deploy counts this amount against the daily total |
 | `PASSKEY_WALLETS_PER_IP_PER_DAY` | no | no | New passkey wallets per caller IP per rolling 24 hours (default 3); more answer `429 rate_limited`. Behind Caddy, `API_TRUST_PROXY=1` (set by `pnpm hosted:env`) lets the API see the visitor's IP |
-| `API_DEMO_PAYROLL_SECRET` | for the hosted demo | **yes** | `S...` secret of the **hosted** registry's treasury (`TREASURY_SECRET` in `.env.hosted`), which turns on `POST /v1/demo/payroll`. The API refuses to start if this key is also the registry's admin, so it can only pay payees whose owners chose their destinations, never invite one. Never the development treasury. Empty: no `/v1/demo` routes |
+| `API_DEMO_PAYROLL_SECRET` | for the hosted demo | **yes** | `S...` secret of the **hosted** demo business (`TREASURY_SECRET` in `.env.hosted`), which turns on `POST /v1/demo/payroll`. The API refuses to start if this key is also the registry's admin, and signs nothing with it but one `run_payroll` call. Never the development treasury. Empty: no `/v1/demo` routes |
 | `API_DEMO_PAYROLL_GROSS_USDC` | no | no | Gross USDC each demo payee is paid per run (default 1, at most 100) |
 | `API_DEMO_PAYROLL_MAX_PAYEES` | no | no | Payees per demo run, the first ready ones by id (default 3, 1 to 10) |
 | `API_DEMO_PAYROLL_MIN_INTERVAL_SECONDS` | no | no | Shortest gap between two demo runs, across every caller (default 300) |

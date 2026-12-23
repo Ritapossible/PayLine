@@ -121,7 +121,8 @@ describe.skipIf(!url)("demo payroll: one public button, a treasury key that can 
     await expect(requireDemoTreasury(h.registry, h.registry.treasury.publicKey())).rejects.toThrow(/admin/);
     h.registry.admin = Keypair.random();
     await expect(requireDemoTreasury(h.registry, h.registry.treasury.publicKey())).resolves.toBeUndefined();
-    await expect(requireDemoTreasury(h.registry, Keypair.random().publicKey())).rejects.toThrow(/not the registry's treasury/);
+    // Any account but the operator may be the demo business: there is no single registry treasury any more.
+    await expect(requireDemoTreasury(h.registry, Keypair.random().publicKey())).resolves.toBeUndefined();
   });
 });
 

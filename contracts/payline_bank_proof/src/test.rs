@@ -6,7 +6,6 @@ use sha3::{Digest, Keccak256};
 use soroban_sdk::{
     contract, contractimpl, contracttype,
     testutils::{Address as _, Ledger},
-    token::StellarAssetClient,
     vec, Address, BytesN, Env, String, Symbol, Vec,
 };
 
@@ -577,8 +576,6 @@ fn a_registry_that_requires_proofs_pays_only_after_a_final_one() {
     env.mock_all_auths();
     env.ledger().set_timestamp(NOW);
     let sac = env.register_stellar_asset_contract_v2(Address::generate(&env));
-    let treasury = Address::generate(&env);
-    StellarAssetClient::new(&env, &sac.address()).mint(&treasury, &(1_000 * USDC));
     let guard = reg::RateGuard {
         ngn: reg::OracleFeed {
             contract: feed(&env, "NGN", ONE * 10_000_000 / CBN),
@@ -597,7 +594,6 @@ fn a_registry_that_requires_proofs_pays_only_after_a_final_one() {
         reg::PaylineRegistry,
         (
             Address::generate(&env),
-            treasury,
             sac.address(),
             Address::generate(&env),
             Address::generate(&env),

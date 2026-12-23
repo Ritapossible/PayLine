@@ -11,11 +11,12 @@
  *   by RATE_FEED_SECRET from CoinGecko's market price. No public Stellar
  *   oracle carries NGN on testnet.
  *
- * Roles: the admin is REGISTRY_ADMIN_SECRET when it is set (the hosted demo,
- * PAYLINE_ENV=hosted), so the treasury's key can sign payroll on a server
- * without being able to invite payees; otherwise, in development, the
- * treasury account is both admin and treasury. Real employers use their own
- * passkey smart account.
+ * Roles: the admin is the operator, which can only set the bank-proof gate.
+ * It is REGISTRY_ADMIN_SECRET when set (the hosted demo, PAYLINE_ENV=hosted),
+ * so the demo business's key on the server can't do that; in development the
+ * treasury is also the admin. Any account can be an employer: each one
+ * invites its own payees and pays them from its own balance. The treasury is
+ * the demo business, recorded under roles.treasury.
  */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -143,7 +144,6 @@ async function main(): Promise<void> {
   const wasm = readFileSync(resolve(WASM_DIR, "payline_registry.wasm"));
   const { contractId, wasmHash, deployTx } = await deployWasm(treasury, wasm, [
     address(roles.admin),
-    address(roles.treasury),
     address(roles.token),
     address(roles.anchor),
     address(roles.settler),

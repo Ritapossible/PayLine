@@ -276,6 +276,20 @@ describe.skipIf(!url)("passkey wallets", () => {
     expect((await call<TxBody>("POST", `/v1/transactions/${accept.body.id}/submit`, token, { auth })).body.status).toBe("succeeded");
   });
 
+  it("lets a business signed in by email run payroll from its passkey wallet", async () => {
+    const token = await h.privyToken("did:privy:bisi07");
+    expect((await call("PUT", "/v1/organization/kind", token, { kind: "business" })).status).toBe(200);
+    const key = softPasskey();
+    const wallet = await createWallet(token, key);
+    expect((await call<{ account: string }>("GET", "/v1/treasury", token)).body.account).toBe(wallet.contract_id);
+    const owner = Keypair.random();
+    const invite = await call<TxBody>("POST", "/v1/payees", token, { owner: owner.publicKey(), kind: "human" });
+    expect(invite.body).toMatchObject({ kind: "invite_payee", source: wallet.contract_id, sign_with: "auth_entries" });
+    const sent = await call<TxBody>("POST", `/v1/transactions/${invite.body.id}/submit`, token, { auth: await signAuth(invite.body, wallet, key) });
+    expect(sent.body.status, JSON.stringify(sent.body)).toBe("succeeded");
+    expect(h.registry.payees.get(sent.body.payee_id as number)).toMatchObject({ employer: wallet.contract_id, owner: owner.publicKey() });
+  });
+
   it("caps the relayer's spend for everyone: wallets per IP, a fee cap per deploy, and a daily total", async () => {
     // Each deploy reserves 150 XLM (walletDeployMaxFeeStroops); each sponsored call here costs at most 100 stroops.
     const limited = await harness({ relayer: { walletsPerIpDaily: 1, totalDailyStroops: 1_500_000_000n + 150n } });

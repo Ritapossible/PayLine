@@ -4,9 +4,12 @@
 //
 // The API holds that treasury's secret (API_DEMO_PAYROLL_SECRET), so the key is
 // fenced in code, not by trust:
-//   - it must be the registry's treasury and must NOT be its admin, so a
-//     stolen key cannot invite a payee, add a destination or change anything:
-//     it can only pay payees whose owners already chose where their pay goes;
+//   - it is the demo business's own account and must NOT be the registry's
+//     admin (operator), so it can't touch the bank-proof gate. It is an
+//     employer like any other: whoever held it could invite and pay their own
+//     payee, so the most a stolen key costs is the demo's small testnet
+//     balance (capped by the monitor's top-up, never real money). It can never
+//     redirect anyone's pay or touch another business's payees;
 //   - it signs only what PayrollService prepared for it: one run_payroll call
 //     on this registry, nothing else (checked here before signing);
 //   - the run is fixed by the server: the first few ready payees, a fixed
@@ -23,7 +26,7 @@ import type { PayrollRun, PayrollService, PreparedTx } from "./payroll.js";
 export interface DemoPayrollOptions {
   readonly db: Db;
   readonly payroll: PayrollService;
-  /** The registry's treasury, not its admin. */
+  /** The demo business's account, not the registry's admin. */
   readonly treasury: Keypair;
   readonly contractId: string;
   readonly networkPassphrase: string;
@@ -82,11 +85,12 @@ export class DemoPayrollService {
     const row = rows[0];
     if (!row) throw new ApiError("demo_not_ready", "the demo employer has not been set up on this API yet (pnpm seed:demo)");
     const session: Session = { userId: row.user_id, organizationId: row.organization_id, via: { provider: "stellar", subject: account } };
-    // Refuse a key that can do more than pay: the admin invites payees and can set the bank-proof gate.
-    const config = await this.#o.payroll.employer(session);
-    if (config.treasury !== account) throw new ApiError("demo_not_ready", "API_DEMO_PAYROLL_SECRET is not the registry's treasury");
+    // The demo business pays from this key. It must not also be the operator (which can set the bank-proof
+    // gate), and the API signs nothing with it but run_payroll (assertRunPayrollOnly).
+    const config = await this.#o.payroll.employer(session, { setUp: true });
+    if (config.account !== account) throw new ApiError("demo_not_ready", `the demo business pays from ${config.account}, not from API_DEMO_PAYROLL_SECRET`);
     if (config.admin === account) {
-      throw new ApiError("demo_not_ready", "the demo treasury is also the registry's admin; the hosted demo needs a registry with a separate admin");
+      throw new ApiError("demo_not_ready", "the demo treasury is also the registry's operator (admin); the hosted demo needs a separate one");
     }
     return session;
   }

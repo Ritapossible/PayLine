@@ -233,7 +233,7 @@ export async function createRuntime(config: ApiConfig, options: RuntimeOptions =
     ? new FundingService({
         db,
         treasuryFor: fundingDestination({
-      employerTreasury: async (session) => (await payroll.employer(session)).treasury,
+      employerTreasury: (session) => payroll.payrollAccount(session),
       ...(passkeyWallets ? { passkeyWallet: async (session) => (await passkeyWallets.get(session))?.contractId ?? null } : {}),
     }),
         attestations: new IrisClient({ baseUrl: config.cctp.irisUrl }),
@@ -282,15 +282,14 @@ export async function createRuntime(config: ApiConfig, options: RuntimeOptions =
 }
 
 /**
- * The demo payroll key must be the registry's treasury and must not be its
- * admin: the API then holds a key that can only pay payees whose owners chose
- * their destinations, never invite one. Refuses to start otherwise.
+ * The demo payroll key is the demo business's own account. It must not be the
+ * registry's operator (admin), which can set the bank-proof gate; the API signs
+ * nothing with it but run_payroll. Refuses to start otherwise.
  */
 export async function requireDemoTreasury(registry: Pick<Registry, "config">, account: string): Promise<void> {
   const config = await registry.config();
-  if (config.treasury !== account) throw new ConfigError(`API_DEMO_PAYROLL_SECRET is ${account}, not the registry's treasury ${config.treasury}`);
   if (config.admin === account) {
-    throw new ConfigError("API_DEMO_PAYROLL_SECRET is also the registry's admin; deploy the hosted registry with a separate admin (REGISTRY_ADMIN_SECRET) before turning the demo payroll on");
+    throw new ConfigError("API_DEMO_PAYROLL_SECRET is also the registry's operator (admin); deploy the hosted registry with a separate admin (REGISTRY_ADMIN_SECRET) before turning the demo payroll on");
   }
 }
 

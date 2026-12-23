@@ -95,36 +95,16 @@ describe.skipIf(!url)("seeding the demo team through the payroll API", () => {
   it("stops with a clear message instead of guessing", async () => {
     const noBank: TeamMember = { name: "ada", owner: ada, kind: "human", nairaBps: 7000, usdcWallet: ada.publicKey() };
     await expect(seed([noBank])).rejects.toThrow(/takes naira and needs a bank account/);
-    await expect(seedDemoTeam({ api, employer: Keypair.random(), members: team(), sleep: () => Promise.resolve() })).rejects.toThrow(/is not the registry's treasury \(GET \/v1\/treasury answered 403\)/);
   });
 
-  it("on a registry whose admin is not the treasury, invites on chain with the admin and never through the API", async () => {
+  it("seeds a second business's team on the same registry, apart from the first", async () => {
     h.registry.admin = Keypair.random();
-    // Past the API's 30-second cache of the earlier tests' contract reads.
+    await seed(team().slice(0, 1));
+    const other = Keypair.random();
     h.clock.offsetMs = 3_600_000;
-    const invited: string[] = [];
-    const seeded = await seedDemoTeam({
-      api,
-      employer: h.registry.treasury,
-      members: team().slice(0, 2),
-      // The fake chain's invite, as the seed script's admin-signed invite_payee call. Waiting moves the API's clock.
-      invite: ({ owner, kind }) => {
-        invited.push(owner);
-        return Promise.resolve({ payeeId: h.registry.seedPayee(owner, null, kind), url: "https://stellar.expert/explorer/testnet/tx/x" });
-      },
-      sleep: (ms) => {
-        h.clock.offsetMs += ms;
-        return Promise.resolve();
-      },
-    });
-    expect(invited).toEqual([ada.publicKey(), tunde.publicKey()]);
-    expect(seeded.map((m) => m.changes)).toEqual([
-      ["invited", "accepted"],
-      ["invited", "accepted"],
-    ]);
-    expect(h.registry.payees.get(1)).toMatchObject({ accepted: true, active: true });
-    // The treasury's organization cannot invite: the API does not hold the admin.
-    const token = await h.stellarToken(h.registry.treasury);
-    expect((await api<{ code: string }>("POST", "/v1/payees", token, { owner: Keypair.random().publicKey(), kind: "human" })).body.code).toBe("forbidden");
+    const seeded = await seedDemoTeam({ api, employer: other, members: team().slice(1, 2), sleep: () => Promise.resolve() });
+    expect(seeded.map((m) => m.changes)).toEqual([["invited", "accepted"]]);
+    expect(h.registry.payees.get(seeded[0]?.payeeId ?? 0)).toMatchObject({ employer: other.publicKey(), accepted: true });
+    expect(h.registry.payees.get(1)).toMatchObject({ employer: h.registry.treasury.publicKey() });
   });
 });

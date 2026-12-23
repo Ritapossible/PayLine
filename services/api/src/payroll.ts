@@ -263,6 +263,8 @@ export function refusedError(error: unknown): unknown {
   switch (error.code) {
     case RegistryError.PayeeNotFound:
       return new ApiError("not_found", "no such payee");
+    case RegistryError.NotEmployer:
+      return new ApiError("not_found", "no such payee: a run pays only this business's own payees");
     case RegistryError.PayeeInactive:
     case RegistryError.PayeeNotAccepted:
       return new ApiError("payee_not_ready", "the payee has not accepted their invite or was removed");
@@ -445,37 +447,72 @@ export class PayrollService {
     return rows[0]?.subject ?? null;
   }
 
-  async #orgHolds(organizationId: string, account: string): Promise<boolean> {
-    const { rowCount } = await this.#db.query(
-      "select 1 from identities i join memberships m on m.user_id = i.user_id where m.organization_id = $1 and i.provider = 'stellar' and i.subject = $2",
-      [organizationId, account],
-    );
-    return (rowCount ?? 0) > 0;
+  /** The signed-in person's ready passkey wallet, if they have one. */
+  async #passkeyWallet(session: Session): Promise<string | null> {
+    const { rows } = await this.#db.query<{ contract_id: string }>("select contract_id from passkey_wallets where user_id = $1 and status = 'ready'", [session.userId]);
+    return rows[0]?.contract_id ?? null;
+  }
+
+  /** Whether the signed-in person controls `account` (their Stellar sign-in or their passkey wallet). */
+  async #holds(session: Session, account: string): Promise<boolean> {
+    return (await this.#stellarAccount(session)) === account || (await this.#passkeyWallet(session)) === account;
+  }
+
+  /** The account this organization pays payroll from, once it has one, and only if the signed-in person controls it. */
+  async #employerAccount(session: Session): Promise<string | null> {
+    const { rows } = await this.#db.query<{ employer_account: string | null }>("select employer_account from organizations where id = $1", [session.organizationId]);
+    const account = rows[0]?.employer_account ?? null;
+    return account && (await this.#holds(session, account)) ? account : null;
   }
 
   /**
-   * The employer is the organization that signs in with the contract's
-   * treasury account (and, for invites, its admin account). Anyone else is
-   * refused before anything is read or built.
+   * Every business is its own employer on the shared registry: it invites its
+   * payees and pays them from its own account, and the contract refuses a run
+   * that names anyone else's payee. That account is the signed-in person's
+   * Stellar sign-in (or, without one, their passkey wallet), fixed the first
+   * time the business uses payroll. Individual accounts are refused.
    */
-  async employer(session: Session, role: "treasury" | "admin" = "treasury"): Promise<RegistryConfig> {
-    // An individual account pays and gets paid; only a business (or an account from before
-    // account types, which has none) runs payroll.
-    const kind = await this.#db.query<{ kind: string | null }>("select kind from organizations where id = $1", [session.organizationId]);
-    if (kind.rows[0]?.kind === "individual") {
-      throw new ApiError("forbidden", "payroll is for business accounts; switch to a business account in Settings");
+  async employer(session: Session, o: { setUp?: boolean } = {}): Promise<RegistryConfig & { readonly account: string }> {
+    const kind = await this.#db.query<{ kind: string | null; employer_account: string | null }>("select kind, employer_account from organizations where id = $1", [session.organizationId]);
+    const org = kind.rows[0];
+    if (org?.kind === "individual") throw new ApiError("forbidden", "payroll is for business accounts; switch to a business account in Settings");
+    let account = org?.employer_account ?? null;
+    if (account) {
+      if (!(await this.#holds(session, account))) throw new ApiError("forbidden", `this business pays payroll from ${account}; sign in with that account to run it`);
+    } else {
+      // Until a business invites or pays, only a business account counts as an employer.
+      if (!o.setUp && org?.kind !== "business") throw new ApiError("forbidden", "this account doesn't run payroll; choose a business account in Settings to run it");
+      const candidate = (await this.#stellarAccount(session)) ?? (await this.#passkeyWallet(session));
+      if (!candidate) throw new ApiError("forbidden", "payroll needs an account to pay from: connect a Stellar wallet or make a passkey wallet first");
+      // Reads don't make anyone an employer: only an invite or a run does.
+      if (!o.setUp) return { ...(await this.#config()), account: candidate };
+      try {
+        const set = await this.#db.query<{ employer_account: string }>(
+          "update organizations set employer_account = coalesce(employer_account, $2) where id = $1 returning employer_account",
+          [session.organizationId, candidate],
+        );
+        account = set.rows[0]?.employer_account ?? candidate;
+      } catch (error) {
+        if ((error as { code?: string }).code === "23505") throw new ApiError("forbidden", `${candidate} already pays payroll for another business`);
+        throw error;
+      }
+      if (!(await this.#holds(session, account))) throw new ApiError("forbidden", `this business pays payroll from ${account}; sign in with that account to run it`);
     }
-    const config = await this.#config();
-    const account = role === "admin" ? config.admin : config.treasury;
-    if (!(await this.#orgHolds(session.organizationId, account))) {
-      throw new ApiError("forbidden", `payroll is run by the organization that signs in with the registry's ${role} account ${account}`);
-    }
-    return config;
+    return { ...(await this.#config()), account };
   }
 
+  /**
+   * The account the organization pays payroll from: the one it uses, or for a
+   * business that hasn't run payroll yet, the one it would (so it can fund it
+   * first). Forbidden for anyone else. Never fixes one.
+   */
+  async payrollAccount(session: Session): Promise<string> {
+    return (await this.employer(session)).account;
+  }
+
+  /** Whether the signed-in person runs payroll for their organization (without setting it up). */
   async isEmployer(session: Session): Promise<boolean> {
-    const config = await this.#config();
-    return this.#orgHolds(session.organizationId, config.treasury);
+    return (await this.#employerAccount(session)) !== null;
   }
 
   // ------------------------------------------------------------- payees
@@ -518,9 +555,13 @@ export class PayrollService {
     return { payee, destination, bank };
   }
 
-  /** Every payee for the employer; only their own payees for anyone else. Payee ids run 1, 2, 3, ... and are never deleted. */
+  /**
+   * The business's own payees for its employer; for anyone else, the payees
+   * they own (from any business). Payee ids run 1, 2, 3, ... across every
+   * business and are never deleted.
+   */
   async listPayees(session: Session): Promise<PayeeView[]> {
-    const employer = await this.isEmployer(session);
+    const employer = await this.#employerAccount(session);
     const own = employer ? null : await this.#stellarAccount(session);
     if (!employer && own === null) return [];
     const found: ChainPayee[] = [];
@@ -537,7 +578,7 @@ export class PayrollService {
         }
         if (ended) break;
       }
-      const mine = employer ? found : found.filter((p) => p.owner === own);
+      const mine = employer ? found.filter((p) => p.employer === employer) : found.filter((p) => p.owner === own);
       return await mapLimit(mine, 8, (p) => this.#view(p));
     } catch (error) {
       throw chainError(error);
@@ -553,7 +594,8 @@ export class PayrollService {
       throw chainError(error);
     }
     if (!payee) throw new ApiError("not_found", "no such payee");
-    if (!(await this.isEmployer(session)) && (await this.#stellarAccount(session)) !== payee.owner) throw new ApiError("not_found", "no such payee");
+    const employer = await this.#employerAccount(session);
+    if (payee.employer !== employer && (await this.#stellarAccount(session)) !== payee.owner) throw new ApiError("not_found", "no such payee");
     try {
       return await this.#view(payee);
     } catch (error) {
@@ -561,9 +603,9 @@ export class PayrollService {
     }
   }
 
-  /** An invite for the admin to sign. The payee earns nothing until its owner accepts with a destination. */
+  /** An invite for the business to sign with its own account. The payee earns nothing until its owner accepts with a destination. */
   async prepareInvite(session: Session, input: { owner: string; kind: "human" | "agent"; agent: string | null }): Promise<PreparedTx> {
-    const config = await this.employer(session, "admin");
+    const config = await this.employer(session, { setUp: true });
     if (!isAddress(input.owner)) throw new ApiError("invalid_request", "owner must be a G... or C... Stellar address");
     if (input.kind === "agent") {
       if (input.agent === null || !isAddress(input.agent)) throw new ApiError("invalid_request", "an agent payee needs an agent G... or C... address");
@@ -572,12 +614,12 @@ export class PayrollService {
       throw new ApiError("invalid_request", "a person payee has no agent address");
     }
     const prepared = await this.#prepare({
-      source: config.admin,
+      source: config.account,
       method: "invite_payee",
-      args: [scv.address(input.owner), payeeKind(input.kind === "agent" ? "Agent" : "Human"), optionAddress(input.agent)],
+      args: [scv.address(config.account), scv.address(input.owner), payeeKind(input.kind === "agent" ? "Agent" : "Human"), optionAddress(input.agent)],
       maxTime: new Date(this.#now().getTime() + ADMIN_TX_TTL_MS),
     });
-    return this.#insertTx(this.#db, { session, kind: "invite_payee", source: config.admin, prepared });
+    return this.#insertTx(this.#db, { session, kind: "invite_payee", source: config.account, prepared });
   }
 
   /**
@@ -703,7 +745,7 @@ export class PayrollService {
    * contract refuses it if an owner changed theirs in between.
    */
   async preview(session: Session, lines: readonly RunLine[]): Promise<PayrollRun> {
-    const config = await this.employer(session);
+    const config = await this.employer(session, { setUp: true });
     if (lines.length === 0 || lines.length > MAX_RUN_LEGS) throw new ApiError("invalid_request", `a run pays 1 to ${MAX_RUN_LEGS} payees`);
     const seen = new Set<number>();
     for (const l of lines) {
@@ -726,7 +768,7 @@ export class PayrollService {
     const notReady = lines
       .map((l, i) => {
         const v = views[i];
-        if (!v?.payee) return `${l.payeeId} (no such payee)`;
+        if (!v?.payee || v.payee.employer !== config.account) return `${l.payeeId} (no such payee)`;
         if (!v.payee.accepted) return `${l.payeeId} (invite not accepted)`;
         if (!v.payee.active) return `${l.payeeId} (removed)`;
         if (!v.destination) return `${l.payeeId} (no destination)`;
@@ -747,7 +789,7 @@ export class PayrollService {
     const naira = sum((p) => p.nairaLegUsdc);
     let balance: bigint;
     try {
-      balance = await this.#registry.balance(config.treasury);
+      balance = await this.#registry.balance(config.account);
     } catch (error) {
       throw chainError(error);
     }
@@ -806,9 +848,10 @@ export class PayrollService {
     for (const [chunk, chunkLegs] of chunks.entries()) {
       prepared.push(
         await this.#prepare({
-          source: config.treasury,
+          source: config.account,
           method: "run_payroll",
           args: [
+            scv.address(config.account),
             scv.u64(runId),
             scv.u32(chunk),
             xdr.ScVal.scvVec(
@@ -886,7 +929,7 @@ export class PayrollService {
         );
       }
       for (const [chunk, p] of prepared.entries()) {
-        await this.#insertTx(client, { session, kind: "run_payroll", source: config.treasury, prepared: p, payrollRunId: id, chunk });
+        await this.#insertTx(client, { session, kind: "run_payroll", source: config.account, prepared: p, payrollRunId: id, chunk });
       }
     });
     return this.getRun(session, id);
@@ -1003,7 +1046,7 @@ export class PayrollService {
   async treasury(session: Session): Promise<Treasury> {
     const config = await this.employer(session);
     try {
-      return { account: config.treasury, usdcBalance: await this.#registry.balance(config.treasury), feeBps: config.feeBps };
+      return { account: config.account, usdcBalance: await this.#registry.balance(config.account), feeBps: config.feeBps };
     } catch (error) {
       throw chainError(error);
     }

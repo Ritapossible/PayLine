@@ -22,11 +22,14 @@ export const REGISTRY = {
   treasury: "GBHT4FUDJDVIQQ4OAWZUWA5MLHAUKL7HOTQXCH7ANG4D5GJU5VFRMYIX",
 } as const;
 
-/** The hosted demo's registry (deploy/hosted.json), which the hosted API writes receipts to. */
-export const HOSTED_REGISTRY_ID = "CCSVKSGEU2JJBP5NLHEW2WGCIUMTO7CFLPG5FBXXSJPBHMQEJE4BVYHJ";
+/** The hosted demo's registry (deploy/hosted.json), which the hosted API writes receipts to: every business pays its own team on it (23 Dec). */
+export const HOSTED_REGISTRY_ID = "CBDVMNABESLB7NRZQWPFMCND4VM2NBRBZKWSAT7QWHA43QX5MVC7EZUL";
+
+/** The hosted registry before it served every business (22 Dec). Its receipts stay on chain and stay checkable. */
+export const PREVIOUS_HOSTED_REGISTRY_ID = "CCSVKSGEU2JJBP5NLHEW2WGCIUMTO7CFLPG5FBXXSJPBHMQEJE4BVYHJ";
 
 /** The only contracts /api/zk-verify asks: PayLine's own registries, so the route isn't a free simulator for any contract. */
-export const VERIFIABLE_REGISTRIES: ReadonlySet<string> = new Set([REGISTRY.contractId, HOSTED_REGISTRY_ID]);
+export const VERIFIABLE_REGISTRIES: ReadonlySet<string> = new Set([REGISTRY.contractId, HOSTED_REGISTRY_ID, PREVIOUS_HOSTED_REGISTRY_ID]);
 
 export interface EvidenceLink {
   readonly label: string;

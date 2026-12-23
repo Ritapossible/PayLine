@@ -16,8 +16,8 @@ const AUTH_MARGIN_LEDGERS = 12;
 const DEFAULT_MAX_SPONSORED_RESOURCE_FEE = 20_000_000n;
 
 export interface RegistryConfig {
+  /** The operator: may only require bank proofs. Payees and payroll belong to each employer. */
   readonly admin: string;
-  readonly treasury: string;
   /** The USDC Stellar Asset Contract. */
   readonly token: string;
   readonly anchor: string;
@@ -28,6 +28,8 @@ export interface RegistryConfig {
 
 export interface ChainPayee {
   readonly id: number;
+  /** The business that invited and pays this payee: the only account that can run payroll for them. */
+  readonly employer: string;
   readonly owner: string;
   readonly kind: "human" | "agent";
   readonly agent: string | null;
@@ -137,6 +139,9 @@ export interface WalletChain {
 }
 
 /** What a deployment of payline_registry older than this API is told to do. */
+export const SINGLE_EMPLOYER_MESSAGE =
+  "this PAYLINE_CONTRACT_ID is a single-employer payline_registry (its config names one treasury, and its invite_payee and run_payroll take no employer); redeploy with pnpm deploy:registry and set the new ID (DEPLOY.md, Before hosting this version)";
+
 export const OLD_REGISTRY_MESSAGE =
   "this PAYLINE_CONTRACT_ID is an older payline_registry (it has no bank_proof read, and its run_payroll takes legs without expected_usdc_wallet); redeploy with pnpm deploy:registry and set the new ID (DEPLOY.md, Before hosting this version)";
 
@@ -147,11 +152,13 @@ export const OLD_REGISTRY_MESSAGE =
  * starts and serves while a dependency is down, and payroll calls answer
  * chain_unavailable meanwhile.
  */
-export async function requireCurrentRegistry(registry: Pick<Registry, "bankProof">, log: (message: string) => void): Promise<void> {
+export async function requireCurrentRegistry(registry: Pick<Registry, "bankProof" | "config">, log: (message: string) => void): Promise<void> {
   try {
     await registry.bankProof();
+    await registry.config();
   } catch (error) {
     if (error instanceof ContractRefused) throw new Error(`refusing to start: ${OLD_REGISTRY_MESSAGE}`);
+    if (error instanceof SingleEmployerRegistry) throw new Error(`refusing to start: ${SINGLE_EMPLOYER_MESSAGE}`);
     log(`could not check payline_registry at start (${error instanceof Error ? error.message : String(error)}); carrying on`);
   }
 }
@@ -205,11 +212,14 @@ const toHex = (v: unknown, field: string): string => {
   throw new Error(`registry field ${field} is not bytes`);
 };
 
+/** A registry from before every business could run payroll: its config names one treasury. */
+export class SingleEmployerRegistry extends Error {}
+
 export function decodeConfig(native: unknown): RegistryConfig {
   const c = native as Record<string, unknown>;
+  if ("treasury" in c) throw new SingleEmployerRegistry("payline_registry config has a single treasury");
   return {
     admin: toStr(c["admin"], "admin"),
-    treasury: toStr(c["treasury"], "treasury"),
     token: toStr(c["token"], "token"),
     anchor: toStr(c["anchor"], "anchor"),
     settler: toStr(c["settler"], "settler"),
@@ -223,6 +233,7 @@ export function decodePayee(native: unknown): ChainPayee {
   const agent = p["agent"];
   return {
     id: toInt(p["id"], "id"),
+    employer: toStr(p["employer"], "employer"),
     owner: toStr(p["owner"], "owner"),
     kind: toInt(p["kind"], "kind") === 1 ? "agent" : "human",
     agent: typeof agent === "string" ? agent : null,

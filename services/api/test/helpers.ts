@@ -297,7 +297,7 @@ export async function harness(
   const funding = new FundingService({
     db,
     treasuryFor: fundingDestination({
-      employerTreasury: async (session) => (await payroll.employer(session)).treasury,
+      employerTreasury: (session) => payroll.payrollAccount(session),
       ...(passkeyWallets ? { passkeyWallet: async (session) => (await passkeyWallets.get(session))?.contractId ?? null } : {}),
     }),
     attestations,

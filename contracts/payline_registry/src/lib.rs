@@ -1,9 +1,13 @@
 //! Payline registry.
 //!
+//! - Any business can be an **employer**: it invites payees and pays them from
+//!   its own account. Each payee belongs to one employer, which alone can run
+//!   payroll for them, remove them or invite them back.
 //! - Payees belong to an **owner**. Only the owner can set where their money
-//!   goes; the admin, the treasury and an agent's own key cannot.
-//! - `run_payroll` pays every leg of up to `MAX_LEGS` payees from the treasury
-//!   and writes every receipt in the same call.
+//!   goes; the employer, the operator and an agent's own key cannot.
+//! - `run_payroll` pays every leg of up to `MAX_LEGS` of the calling
+//!   employer's payees from that employer and writes every receipt in the
+//!   same call.
 //! - Receipts are append-only: amounts and rates are never changed; the
 //!   settler can only add the bank outcome once.
 //! - There is no upgrade function and no function that changes the config.
@@ -15,7 +19,7 @@
 //! - The contract keeps what the anchor owes on unconfirmed naira legs, so
 //!   anyone can compare it with the anchor's USDC (`reserves`).
 //! - The settler is trusted for what it records (see SECURITY.md, "Trust
-//!   model"). An admin can, once, require a final zkTLS bank proof before a
+//!   model"). The operator (`admin`) can, once, require a final zkTLS bank proof before a
 //!   receipt is marked paid (`set_bank_proof`). It is off by default.
 #![no_std]
 
@@ -58,7 +62,8 @@ enum DataKey {
     NextPayeeId,
     Payee(u32),
     Destination(u32),
-    Run(u64, u32),
+    /// A payroll chunk, per employer: (employer, run_id, chunk).
+    Run(Address, u64, u32),
     PayrollReceipt(u64, u32),
     PayoutReceipt(u64),
     // Private-receipt tree. Append-only, like the receipts it hashes.
@@ -93,6 +98,8 @@ struct Owed {
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RunSettled {
+    #[topic]
+    pub employer: Address,
     #[topic]
     pub run_id: u64,
     pub chunk: u32,
@@ -337,7 +344,6 @@ impl PaylineRegistry {
     pub fn __constructor(
         env: Env,
         admin: Address,
-        treasury: Address,
         token: Address,
         anchor: Address,
         settler: Address,
@@ -349,7 +355,6 @@ impl PaylineRegistry {
         oracle::check_guard(&rate_guard)?;
         let config = Config {
             admin,
-            treasury,
             token,
             anchor,
             settler,
@@ -365,15 +370,16 @@ impl PaylineRegistry {
 
     // ---------------------------------------------------------------- payees
 
-    /// Admin invites a payee. The payee is inactive until its owner accepts
-    /// with a destination, so nobody is added against their will.
+    /// An employer invites a payee. The payee is inactive until its owner
+    /// accepts with a destination, so nobody is added against their will.
     pub fn invite_payee(
         env: Env,
+        employer: Address,
         owner: Address,
         kind: PayeeKind,
         agent: Option<Address>,
     ) -> Result<u32, Error> {
-        config(&env).admin.require_auth();
+        employer.require_auth();
         match (kind, &agent) {
             (PayeeKind::Agent, Some(agent)) if *agent != owner => {}
             (PayeeKind::Human, None) => {}
@@ -393,6 +399,7 @@ impl PaylineRegistry {
             &env,
             &Payee {
                 id,
+                employer,
                 owner,
                 kind,
                 agent,
@@ -433,26 +440,27 @@ impl PaylineRegistry {
         Ok(())
     }
 
-    /// Admin stops future pay to a payee. It cannot redirect anything.
+    /// The payee's employer stops future pay to them. It cannot redirect anything.
     ///
     /// An invite not yet accepted is withdrawn: it is marked accepted (with no
     /// destination) and inactive, so the owner can't accept it any more. Like
     /// any removed payee, it can be invited back with `reinvite_payee`.
     pub fn remove_payee(env: Env, payee_id: u32) -> Result<(), Error> {
-        config(&env).admin.require_auth();
         let mut payee = load_payee(&env, payee_id)?;
+        payee.employer.require_auth();
         payee.accepted = true;
         payee.active = false;
         save_payee(&env, &payee);
         Ok(())
     }
 
-    /// Admin invites a removed payee back. The payee stays inactive and
-    /// unpaid until its owner accepts again with `accept_invite`, choosing the
-    /// destination themselves; the admin can't set or keep one for them.
+    /// The payee's employer invites a removed payee back. The payee stays
+    /// inactive and unpaid until its owner accepts again with `accept_invite`,
+    /// choosing the destination themselves; the employer can't set or keep one
+    /// for them.
     pub fn reinvite_payee(env: Env, payee_id: u32) -> Result<(), Error> {
-        config(&env).admin.require_auth();
         let mut payee = load_payee(&env, payee_id)?;
+        payee.employer.require_auth();
         if !payee.accepted || payee.active {
             return Err(Error::PayeeNotRemoved);
         }
@@ -463,14 +471,16 @@ impl PaylineRegistry {
 
     // --------------------------------------------------------------- payroll
 
-    /// Pays one chunk (up to `MAX_LEGS` payees) of a payroll run from the
-    /// treasury and writes a receipt per payee, all in this call.
+    /// Pays one chunk (up to `MAX_LEGS` payees) of `employer`'s payroll run
+    /// from `employer` and writes a receipt per payee, all in this call. Every
+    /// leg must be one of `employer`'s own payees.
     ///
     /// USDC shares go to each payee's wallet; naira shares are summed into
     /// one transfer to the anchor, which pays the banks; the fee goes to
-    /// `fee_to`. Returns the total USDC that left the treasury.
+    /// `fee_to`. Returns the total USDC that left `employer`.
     pub fn run_payroll(
         env: Env,
+        employer: Address,
         run_id: u64,
         chunk: u32,
         legs: Vec<PayrollLeg>,
@@ -478,7 +488,9 @@ impl PaylineRegistry {
         reference_date: u32,
     ) -> Result<i128, Error> {
         let cfg = config(&env);
-        cfg.treasury.require_auth();
+        employer.require_auth();
+        // Payroll is the busiest call: keep the contract alive while it is used.
+        bump_instance(&env);
 
         let count = legs.len();
         if count == 0 {
@@ -489,7 +501,7 @@ impl PaylineRegistry {
         }
         math::check_rate(reference_rate)?;
         check_date(reference_date)?;
-        let run_key = DataKey::Run(run_id, chunk);
+        let run_key = DataKey::Run(employer.clone(), run_id, chunk);
         if env.storage().persistent().has(&run_key) {
             return Err(Error::RunExists);
         }
@@ -510,6 +522,9 @@ impl PaylineRegistry {
 
         for leg in legs.iter() {
             let payee = load_payee(&env, leg.payee_id)?;
+            if payee.employer != employer {
+                return Err(Error::NotEmployer);
+            }
             if !payee.active {
                 return Err(Error::PayeeInactive);
             }
@@ -602,23 +617,24 @@ impl PaylineRegistry {
         }
 
         let total = add(add(usdc_paid, naira_total)?, fee_total)?;
-        if usdc.balance(&cfg.treasury) < total {
+        if usdc.balance(&employer) < total {
             return Err(Error::InsufficientBalance);
         }
         for (wallet, amount) in wallet_legs.iter() {
-            usdc.transfer(&cfg.treasury, &wallet, &amount);
+            usdc.transfer(&employer, &wallet, &amount);
         }
         if naira_total > 0 {
-            usdc.transfer(&cfg.treasury, &cfg.anchor, &naira_total);
+            usdc.transfer(&employer, &cfg.anchor, &naira_total);
             owe(&env, naira_total, kobo_total, naira_legs)?;
         }
         if fee_total > 0 {
-            usdc.transfer(&cfg.treasury, &cfg.fee_to, &fee_total);
+            usdc.transfer(&employer, &cfg.fee_to, &fee_total);
         }
 
         env.storage().persistent().set(&run_key, &count);
         bump(&env, &run_key);
         RunSettled {
+            employer,
             run_id,
             chunk,
             legs: count,
@@ -643,6 +659,7 @@ impl PaylineRegistry {
     pub fn record_payout(env: Env, record: PayoutRecord) -> Result<(), Error> {
         let cfg = config(&env);
         cfg.settler.require_auth();
+        bump_instance(&env);
         if record.usdc_paid <= 0 || record.ngn_out <= 0 || record.fee_usdc < 0 {
             return Err(Error::InvalidAmount);
         }
@@ -922,8 +939,9 @@ impl PaylineRegistry {
     }
 
     /// Number of legs settled in a run chunk, or none if it has not run.
-    pub fn run(env: Env, run_id: u64, chunk: u32) -> Option<u32> {
-        env.storage().persistent().get(&DataKey::Run(run_id, chunk))
+    /// Legs paid in `employer`'s chunk `chunk` of run `run_id`, if it ran.
+    pub fn run(env: Env, employer: Address, run_id: u64, chunk: u32) -> Option<u32> {
+        env.storage().persistent().get(&DataKey::Run(employer, run_id, chunk))
     }
 }
 

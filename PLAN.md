@@ -106,6 +106,7 @@ No new features after this point. Only the items in this plan and fixes.
 - [x] Deploy setup for the API, anchor and MCP server (16 Dec): one `Dockerfile`, `PORT` from the host, proxy hop counts for the rate limits, every setting in `DEPLOY.md`; nothing deployed yet
 - [x] Web on Vercel (live at https://payline.r3ta.xyz, 19 Dec); API, anchor and MCP server on a VPS with Docker Compose and Caddy (`deploy/vps`, 22 Dec) at `api.`, `anchor.` and `mcp.payline.r3ta.xyz`. The hosted registry is `CCSVKSGEU2JJBP5NLHEW2WGCIUMTO7CFLPG5FBXXSJPBHMQEJE4BVYHJ` (`deploy/hosted.json`); the anchor renews its storage hourly (23 Dec)
 - [x] Git history checked for secrets (23 Dec audit): no secret keys in the tree or history
+- [x] Payroll for every business (23 Dec audit): payees belong to the employer that invited them; any business invites and pays its own team from its own account. Hosted registry redeployed as `CBDVMNAB…`; the VPS needs the new image and contract id, then a reseed of the demo team
 - [ ] Demo video under 3 minutes
 
 ### Step 6b: Treasury funding over CCTP, Could (16 Dec)

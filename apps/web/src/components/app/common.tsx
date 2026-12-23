@@ -240,9 +240,9 @@ export function formatDate(iso: string, withTime = true): string {
 }
 
 /**
- * The registry's treasury when this account is the employer, null when it
- * isn't. The API answers `forbidden` to everyone but the organization that
- * holds the treasury account, which is the normal case for a payee.
+ * The account this business pays payroll from, null when it doesn't run
+ * payroll. The API answers `forbidden` to payees and individual accounts, and
+ * to a business with no wallet to pay from yet.
  */
 export function useEmployer() {
   return useData(async (s): Promise<{ treasury: Treasury | null }> => {

@@ -59,7 +59,6 @@ fn setup(env: Env) -> Run {
         PaylineRegistry,
         (
             Address::generate(&env),
-            treasury.clone(),
             sac.address(),
             anchor.clone(),
             Address::generate(&env),
@@ -91,7 +90,7 @@ fn legs(r: &Run, split: impl Fn(u32) -> u32) -> Vec<PayrollLeg> {
         let bank_ref = BytesN::from_array(env, &bank);
         let id = r
             .client
-            .invite_payee(&Address::generate(env), &PayeeKind::Human, &None);
+            .invite_payee(&r.treasury, &Address::generate(env), &PayeeKind::Human, &None);
         r.client.accept_invite(
             &id,
             &Destination {
@@ -143,6 +142,7 @@ fn invocation(
 fn tx_size_estimate(r: &Run, legs: &Vec<PayrollLeg>, footprint_entries: u32) -> usize {
     let env = &r.env;
     let args = std::vec![
+        scval(env, r.treasury.clone()),
         scval(env, 1u64),
         scval(env, 0u32),
         scval(env, legs.clone()),
@@ -199,10 +199,10 @@ fn measure(name: &str, split: impl Fn(u32) -> u32) {
     // network's per-invocation limits by `Env::default()`, and to 85% of
     // them by the asserts below, from the metered resources of this one call.
     r.env.cost_estimate().budget().reset_unlimited();
-    let spent = r.client.run_payroll(&1, &0, &legs, &CBN, &20_261_231u32);
+    let spent = r.client.run_payroll(&r.treasury, &1, &0, &legs, &CBN, &20_261_231u32);
     let used = r.env.cost_estimate().resources();
     assert!(spent > 0);
-    assert_eq!(r.client.run(&1, &0), Some(MAX_LEGS));
+    assert_eq!(r.client.run(&r.treasury, &1, &0), Some(MAX_LEGS));
     let limit = InvocationResourceLimits::mainnet();
     let footprint = used.memory_read_entries + used.disk_read_entries;
     let tx_bytes = tx_size_estimate(&r, &legs, footprint);
@@ -313,7 +313,6 @@ fn wasm_fifty_split_legs_fit_one_transaction() {
         wasm.as_slice(),
         (
             Address::generate(&env),
-            treasury.clone(),
             sac.address(),
             anchor.clone(),
             Address::generate(&env),
@@ -332,7 +331,7 @@ fn wasm_fifty_split_legs_fit_one_transaction() {
     };
     let legs = legs(&r, |_| 5_000);
     r.env.cost_estimate().budget().reset_unlimited();
-    r.client.run_payroll(&1, &0, &legs, &CBN, &20_261_231u32);
+    r.client.run_payroll(&r.treasury, &1, &0, &legs, &CBN, &20_261_231u32);
     let used = r.env.cost_estimate().resources();
     let limit = InvocationResourceLimits::mainnet();
     std::println!(

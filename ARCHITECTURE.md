@@ -54,10 +54,10 @@ The employer and agents never touch bank rails directly. USDC settles on-chain f
 Deployed on testnet: [`CBQEWOQEK4E25HB2WOOVEVTTP3BLCBWRKCQL5ZV2Z7BELXXPVARWDGR6`](https://stellar.expert/explorer/testnet/contract/CBQEWOQEK4E25HB2WOOVEVTTP3BLCBWRKCQL5ZV2Z7BELXXPVARWDGR6) (redeployed 21 Dec with the audit fixes, the rate guard, proof of reserves and the bank-proof gate; the earlier deploys `CA6XG37G…LKL` and `CBLE4GXV…23BT` keep their receipts). Source: `contracts/payline_registry`. No upgrade function, and no function changes the config after the constructor.
 
 ### Stored data
-- `Config { admin, treasury, token, anchor, settler, fee_to, fee_bps, rate_guard }`, set once in the constructor. `rate_guard` names the two SEP-40 feeds, their maximum ages and the two bands ([docs/ORACLE.md](docs/ORACLE.md)).
+- `Config { admin, token, anchor, settler, fee_to, fee_bps, rate_guard }`, set once in the constructor. There is no treasury: every employer pays from its own account. The admin is only the operator (`set_bank_proof`). `rate_guard` names the two SEP-40 feeds, their maximum ages and the two bands ([docs/ORACLE.md](docs/ORACLE.md)).
 - `Owed { usdc, kobo, open }`: what the anchor still owes on naira legs, moved only by the contract's own receipt functions; `reserves()` compares it with the anchor's USDC.
 - Instance TTL: about 30 days, renewed by any call once below half. Extending a 50 KB contract to the network maximum costs more rent than one transaction may pay.
-- `Payee { id, owner, kind: Human | Agent, agent: Option<Address>, accepted, active }`.
+- `Payee { id, employer, owner, kind: Human | Agent, agent: Option<Address>, accepted, active }`. `employer` is the account that invited it; only that account can pay, remove or reinvite it.
 - `Destination { naira_bps, usdc_wallet, bank_ref: BytesN<32> }` under its own key per payee. `bank_ref` is an **HMAC-SHA256** of the bank code and account number under a server-held key (`BANK_REF_SECRET`); a plain hash of a 10-digit NUBAN could be reversed by brute force.
 - `Receipt { source: Payroll(run_id, payee_id) | Payout(payout_id), usdc_wallet, bank_ref, gross_usdc, usdc_leg, naira_leg_usdc, ngn_out, executed_rate, reference_rate, reference_date, gap_bps, fee_usdc, quote_id, status: Settled | Paid | Refunded, bank_reference, refund_tx, ledger }`.
 
@@ -65,12 +65,12 @@ Deployed on testnet: [`CBQEWOQEK4E25HB2WOOVEVTTP3BLCBWRKCQL5ZV2Z7BELXXPVARWDGR6`
 
 | Function | Signed by | What it does |
 |---|---|---|
-| constructor `(admin, treasury, token, anchor, settler, fee_to, fee_bps)` | Deployer | Fixed config |
-| `invite_payee(owner, kind, agent)` | Admin | Creates an inactive payee; an agent payee must name an agent address other than its owner |
+| constructor `(admin, token, anchor, settler, fee_to, fee_bps, rate_guard)` | Deployer | Fixed config |
+| `invite_payee(employer, owner, kind, agent)` | Employer | Creates an inactive payee of that employer; an agent payee must name an agent address other than its owner |
 | `accept_invite(payee_id, destination)` | Owner only | Sets the first destination and activates the payee, so nobody is added against their will |
-| `set_destination(payee_id, destination)` | Owner only | Changes the split or accounts; the admin, the treasury and an agent's own key are refused |
-| `remove_payee(payee_id)` | Admin | Stops future pay; cannot redirect it |
-| `run_payroll(run_id, chunk, legs, reference_rate, reference_date)` | Treasury | Pays up to 50 legs and writes every receipt in one call; one `RunSettled` event |
+| `set_destination(payee_id, destination)` | Owner only | Changes the split or accounts; the admin, the employer and an agent's own key are refused |
+| `remove_payee(payee_id)`, `reinvite_payee(payee_id)` | The payee's employer | Stops future pay, or invites a removed payee back (paid again only once its owner accepts again); cannot redirect it |
+| `run_payroll(employer, run_id, chunk, legs, reference_rate, reference_date)` | Employer | Pays up to 50 of that employer's own payees from its balance and writes every receipt in one call; another employer's payee is refused (`NotEmployer`); one `RunSettled` event with the employer as its first topic |
 | `record_payout(record)` | Settler | Receipt for a single payout after its USDC settled |
 | `mark_bank_paid(source, bank_reference)` | Settler | `Settled` to `Paid`, once |
 | `mark_refunded(source, refund_tx)` | Settler | `Settled` to `Refunded`, once |

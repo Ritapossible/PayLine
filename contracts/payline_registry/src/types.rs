@@ -4,10 +4,9 @@ use soroban_sdk::{contracterror, contracttype, Address, BytesN, String, Symbol, 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Config {
-    /// Manages payees: invites and removals. Cannot change any destination.
+    /// The operator: may once require bank proofs (`set_bank_proof`). It has no
+    /// say over payees, destinations or payroll.
     pub admin: Address,
-    /// Holds the employer's USDC and signs payroll runs.
-    pub treasury: Address,
     /// The USDC Stellar Asset Contract.
     pub token: Address,
     /// Receives the USDC for naira legs and pays the banks.
@@ -119,6 +118,10 @@ pub struct Destination {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Payee {
     pub id: u32,
+    /// The business that invited this payee and pays them. Only it can run
+    /// payroll for them, remove them or invite them back. It can't change
+    /// where their pay goes.
+    pub employer: Address,
     /// The person or company that controls this payee's destination.
     pub owner: Address,
     pub kind: PayeeKind,
@@ -267,6 +270,8 @@ pub enum Error {
     PayeeNotRemoved = 33,
     /// `reference_date` is not a plausible YYYYMMDD date.
     InvalidDate = 34,
+    /// A payroll leg names a payee of another employer.
+    NotEmployer = 35,
 }
 
 /// A Groth16 proof over BN254, in the host's encoding: G1 is be(x) || be(y);

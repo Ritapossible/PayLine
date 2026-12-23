@@ -36,7 +36,6 @@ fn setup<'a>() -> Setup<'a> {
         PaylineRegistry,
         (
             admin.clone(),
-            treasury.clone(),
             sac.address(),
             anchor.clone(),
             settler,
@@ -74,7 +73,7 @@ fn destination(env: &Env, naira_bps: u32, wallet: &Address, bank_no: u8) -> Dest
 fn add_human(s: &Setup, naira_bps: u32, bank_no: u8) -> (u32, Address, Address) {
     let owner = Address::generate(&s.env);
     let wallet = Address::generate(&s.env);
-    let id = s.client.invite_payee(&owner, &PayeeKind::Human, &None);
+    let id = s.client.invite_payee(&s.treasury, &owner, &PayeeKind::Human, &None);
     s.client
         .accept_invite(&id, &destination(&s.env, naira_bps, &wallet, bank_no));
     (id, owner, wallet)
@@ -115,7 +114,7 @@ fn payroll_pays_every_leg_and_writes_receipts() {
         leg(&s, tunde, 500 * USDC, 10_000, 2, 79_012_500),
         leg(&s, chika, 200 * USDC, 0, 3, 0),
     ];
-    let spent = s.client.run_payroll(&42, &0, &legs, &CBN, &20_261_215);
+    let spent = s.client.run_payroll(&s.treasury, &42, &0, &legs, &CBN, &20_261_215);
 
     // Fees: 0.5% of each gross = 5 + 2.5 + 1 USDC.
     let fee = 85 * USDC / 10;
@@ -140,7 +139,7 @@ fn payroll_pays_every_leg_and_writes_receipts() {
     let chika_receipt = s.client.receipt(&ReceiptSource::Payroll(42, chika));
     assert_eq!(chika_receipt.status, ReceiptStatus::Paid);
     assert_eq!(chika_receipt.bank_ref, None);
-    assert_eq!(s.client.run(&42, &0), Some(3));
+    assert_eq!(s.client.run(&s.treasury, &42, &0), Some(3));
 }
 
 #[test]
@@ -150,13 +149,13 @@ fn receipts_are_kept_alive_for_days_not_months() {
     let s = setup();
     let (ada, _, _) = add_human(&s, 7000, 1);
     let legs = vec![&s.env, leg(&s, ada, 100 * USDC, 7000, 1, 11_061_750)];
-    s.client.run_payroll(&7, &0, &legs, &CBN, &20_261_215);
+    s.client.run_payroll(&s.treasury, &7, &0, &legs, &CBN, &20_261_215);
     s.client.receipt(&ReceiptSource::Payroll(7, ada));
     s.env.as_contract(&s.client.address, || {
         use soroban_sdk::testutils::storage::Persistent as _;
         let keys = [
             DataKey::PayrollReceipt(7, ada),
-            DataKey::Run(7, 0),
+            DataKey::Run(s.treasury.clone(), 7, 0),
             DataKey::Owed,
             DataKey::Payee(ada),
         ];
@@ -220,7 +219,7 @@ fn an_agent_cannot_redirect_its_own_pay() {
     let wallet = Address::generate(&s.env);
     let id = s
         .client
-        .invite_payee(&owner, &PayeeKind::Agent, &Some(agent.clone()));
+        .invite_payee(&s.treasury, &owner, &PayeeKind::Agent, &Some(agent.clone()));
     s.client
         .accept_invite(&id, &destination(&s.env, 5000, &wallet, 1));
 
@@ -246,17 +245,17 @@ fn invites_must_match_their_kind() {
     let s = setup();
     let owner = Address::generate(&s.env);
     assert_eq!(
-        s.client.try_invite_payee(&owner, &PayeeKind::Agent, &None),
+        s.client.try_invite_payee(&s.treasury, &owner, &PayeeKind::Agent, &None),
         Err(Ok(Error::InvalidPayee))
     );
     assert_eq!(
         s.client
-            .try_invite_payee(&owner, &PayeeKind::Agent, &Some(owner.clone())),
+            .try_invite_payee(&s.treasury, &owner, &PayeeKind::Agent, &Some(owner.clone())),
         Err(Ok(Error::InvalidPayee))
     );
     assert_eq!(
         s.client
-            .try_invite_payee(&owner, &PayeeKind::Human, &Some(Address::generate(&s.env))),
+            .try_invite_payee(&s.treasury, &owner, &PayeeKind::Human, &Some(Address::generate(&s.env))),
         Err(Ok(Error::InvalidPayee))
     );
 }
@@ -266,7 +265,7 @@ fn invites_are_accepted_once_with_a_valid_split() {
     let s = setup();
     let owner = Address::generate(&s.env);
     let wallet = Address::generate(&s.env);
-    let id = s.client.invite_payee(&owner, &PayeeKind::Human, &None);
+    let id = s.client.invite_payee(&s.treasury, &owner, &PayeeKind::Human, &None);
     assert!(!s.client.payee(&id).active);
     assert_eq!(
         s.client
@@ -290,7 +289,7 @@ fn a_destination_changed_after_preview_stops_the_run() {
         .set_destination(&ada, &destination(&s.env, 7000, &wallet, 2));
     let legs = vec![&s.env, leg(&s, ada, 100 * USDC, 7000, 1, 11_061_750)];
     assert_eq!(
-        s.client.try_run_payroll(&1, &0, &legs, &CBN, &20_261_215),
+        s.client.try_run_payroll(&s.treasury, &1, &0, &legs, &CBN, &20_261_215),
         Err(Ok(Error::DestinationChanged))
     );
     assert_eq!(s.token.balance(&s.treasury), 10_000 * USDC);
@@ -313,7 +312,7 @@ fn a_destination_changed_mid_run_stops_every_leg() {
     s.client
         .set_destination(&tunde, &destination(&s.env, 7000, &tunde_wallet, 9));
     assert_eq!(
-        s.client.try_run_payroll(&5, &0, &legs, &CBN, &20_261_215),
+        s.client.try_run_payroll(&s.treasury, &5, &0, &legs, &CBN, &20_261_215),
         Err(Ok(Error::DestinationChanged))
     );
     assert_eq!(s.token.balance(&ada_wallet), 0);
@@ -323,7 +322,7 @@ fn a_destination_changed_mid_run_stops_every_leg() {
         s.client.try_receipt(&ReceiptSource::Payroll(5, ada)),
         Err(Ok(Error::ReceiptNotFound))
     );
-    assert_eq!(s.client.run(&5, &0), None);
+    assert_eq!(s.client.run(&s.treasury, &5, &0), None);
 
     // A fresh preview with Tunde's new bank goes through.
     let legs = vec![
@@ -332,7 +331,7 @@ fn a_destination_changed_mid_run_stops_every_leg() {
         leg(&s, tunde, 100 * USDC, 7000, 9, 11_061_750),
         leg(&s, chika, 100 * USDC, 0, 3, 0),
     ];
-    s.client.run_payroll(&5, &0, &legs, &CBN, &20_261_215);
+    s.client.run_payroll(&s.treasury, &5, &0, &legs, &CBN, &20_261_215);
     assert_eq!(s.token.balance(&ada_wallet), 100 * USDC);
 }
 
@@ -348,17 +347,17 @@ fn a_short_treasury_is_refused_before_anything_moves() {
         leg(&s, tunde, 3_000 * USDC, 10_000, 2, 480_000_000),
     ];
     assert_eq!(
-        s.client.try_run_payroll(&6, &0, &legs, &CBN, &20_261_215),
+        s.client.try_run_payroll(&s.treasury, &6, &0, &legs, &CBN, &20_261_215),
         Err(Ok(Error::InsufficientBalance))
     );
     assert_eq!(s.token.balance(&ada_wallet), 0);
     assert_eq!(s.token.balance(&s.anchor), 0);
     assert_eq!(s.token.balance(&s.treasury), 10_000 * USDC);
-    assert_eq!(s.client.run(&6, &0), None);
+    assert_eq!(s.client.run(&s.treasury, &6, &0), None);
 
     // Exactly enough is fine: 9,950 gross + 49.75 fee = 9,999.75.
     let legs = vec![&s.env, leg(&s, ada, 9_950 * USDC, 0, 1, 0)];
-    s.client.run_payroll(&6, &0, &legs, &CBN, &20_261_215);
+    s.client.run_payroll(&s.treasury, &6, &0, &legs, &CBN, &20_261_215);
     assert_eq!(s.token.balance(&ada_wallet), 9_950 * USDC);
 }
 
@@ -369,7 +368,7 @@ fn absurd_rates_and_amounts_are_refused() {
     let ok = vec![&s.env, leg(&s, ada, 100 * USDC, 7000, 1, 11_061_750)];
     assert_eq!(
         s.client
-            .try_run_payroll(&7, &0, &ok, &(math::MAX_RATE + 1), &20_261_215),
+            .try_run_payroll(&s.treasury, &7, &0, &ok, &(math::MAX_RATE + 1), &20_261_215),
         Err(Ok(Error::InvalidRate))
     );
     let huge_gross = vec![
@@ -378,7 +377,7 @@ fn absurd_rates_and_amounts_are_refused() {
     ];
     assert_eq!(
         s.client
-            .try_run_payroll(&7, &0, &huge_gross, &CBN, &20_261_215),
+            .try_run_payroll(&s.treasury, &7, &0, &huge_gross, &CBN, &20_261_215),
         Err(Ok(Error::InvalidAmount))
     );
     let huge_naira = vec![
@@ -387,10 +386,10 @@ fn absurd_rates_and_amounts_are_refused() {
     ];
     assert_eq!(
         s.client
-            .try_run_payroll(&7, &0, &huge_naira, &CBN, &20_261_215),
+            .try_run_payroll(&s.treasury, &7, &0, &huge_naira, &CBN, &20_261_215),
         Err(Ok(Error::InvalidAmount))
     );
-    s.client.run_payroll(&7, &0, &ok, &CBN, &20_261_215);
+    s.client.run_payroll(&s.treasury, &7, &0, &ok, &CBN, &20_261_215);
 }
 
 #[test]
@@ -398,14 +397,14 @@ fn runs_and_payees_cannot_be_paid_twice() {
     let s = setup();
     let (ada, _, _) = add_human(&s, 7000, 1);
     let legs = vec![&s.env, leg(&s, ada, 100 * USDC, 7000, 1, 11_061_750)];
-    s.client.run_payroll(&7, &0, &legs, &CBN, &20_261_215);
+    s.client.run_payroll(&s.treasury, &7, &0, &legs, &CBN, &20_261_215);
     assert_eq!(
-        s.client.try_run_payroll(&7, &0, &legs, &CBN, &20_261_215),
+        s.client.try_run_payroll(&s.treasury, &7, &0, &legs, &CBN, &20_261_215),
         Err(Ok(Error::RunExists))
     );
     // Same payee in a second chunk of the same run.
     assert_eq!(
-        s.client.try_run_payroll(&7, &1, &legs, &CBN, &20_261_215),
+        s.client.try_run_payroll(&s.treasury, &7, &1, &legs, &CBN, &20_261_215),
         Err(Ok(Error::DuplicatePayee))
     );
     // Same payee twice in one chunk.
@@ -415,7 +414,7 @@ fn runs_and_payees_cannot_be_paid_twice() {
         leg(&s, ada, 100 * USDC, 7000, 1, 11_061_750),
     ];
     assert_eq!(
-        s.client.try_run_payroll(&8, &0, &twice, &CBN, &20_261_215),
+        s.client.try_run_payroll(&s.treasury, &8, &0, &twice, &CBN, &20_261_215),
         Err(Ok(Error::DuplicatePayee))
     );
 }
@@ -426,7 +425,7 @@ fn run_input_is_validated() {
     let (ada, _, _) = add_human(&s, 7000, 1);
     let empty: Vec<PayrollLeg> = vec![&s.env];
     assert_eq!(
-        s.client.try_run_payroll(&1, &0, &empty, &CBN, &20_261_215),
+        s.client.try_run_payroll(&s.treasury, &1, &0, &empty, &CBN, &20_261_215),
         Err(Ok(Error::EmptyRun))
     );
 
@@ -435,24 +434,24 @@ fn run_input_is_validated() {
         many.push_back(leg(&s, ada, USDC, 7000, 1, 1_106_175));
     }
     assert_eq!(
-        s.client.try_run_payroll(&1, &0, &many, &CBN, &20_261_215),
+        s.client.try_run_payroll(&s.treasury, &1, &0, &many, &CBN, &20_261_215),
         Err(Ok(Error::TooManyLegs))
     );
 
     let no_quote = vec![&s.env, leg(&s, ada, 100 * USDC, 7000, 1, 0)];
     assert_eq!(
         s.client
-            .try_run_payroll(&1, &0, &no_quote, &CBN, &20_261_215),
+            .try_run_payroll(&s.treasury, &1, &0, &no_quote, &CBN, &20_261_215),
         Err(Ok(Error::MissingQuote))
     );
     let legs = vec![&s.env, leg(&s, ada, 100 * USDC, 7000, 1, 11_061_750)];
     assert_eq!(
-        s.client.try_run_payroll(&1, &0, &legs, &0, &20_261_215),
+        s.client.try_run_payroll(&s.treasury, &1, &0, &legs, &0, &20_261_215),
         Err(Ok(Error::InvalidRate))
     );
     let zero = vec![&s.env, leg(&s, ada, 0, 7000, 1, 11_061_750)];
     assert_eq!(
-        s.client.try_run_payroll(&1, &0, &zero, &CBN, &20_261_215),
+        s.client.try_run_payroll(&s.treasury, &1, &0, &zero, &CBN, &20_261_215),
         Err(Ok(Error::InvalidAmount))
     );
 }
@@ -464,16 +463,16 @@ fn removed_or_unaccepted_payees_are_not_paid() {
     s.client.remove_payee(&ada);
     let legs = vec![&s.env, leg(&s, ada, 100 * USDC, 7000, 1, 11_061_750)];
     assert_eq!(
-        s.client.try_run_payroll(&1, &0, &legs, &CBN, &20_261_215),
+        s.client.try_run_payroll(&s.treasury, &1, &0, &legs, &CBN, &20_261_215),
         Err(Ok(Error::PayeeInactive))
     );
 
     let pending = s
         .client
-        .invite_payee(&Address::generate(&s.env), &PayeeKind::Human, &None);
+        .invite_payee(&s.treasury, &Address::generate(&s.env), &PayeeKind::Human, &None);
     let legs = vec![&s.env, leg(&s, pending, 100 * USDC, 7000, 1, 11_061_750)];
     assert_eq!(
-        s.client.try_run_payroll(&2, &0, &legs, &CBN, &20_261_215),
+        s.client.try_run_payroll(&s.treasury, &2, &0, &legs, &CBN, &20_261_215),
         Err(Ok(Error::PayeeInactive))
     );
 }
@@ -494,7 +493,7 @@ fn payroll_needs_the_treasury_signature() {
                 sub_invokes: &[],
             },
         }])
-        .try_run_payroll(&1, &0, &legs, &CBN, &20_261_215);
+        .try_run_payroll(&s.treasury, &1, &0, &legs, &CBN, &20_261_215);
     assert!(result.is_err());
 }
 
@@ -603,7 +602,7 @@ fn a_usdc_wallet_changed_after_preview_stops_the_run() {
         .set_destination(&ada, &destination(&s.env, 5000, &moved, 1));
     let legs = vec![&s.env, previewed];
     assert_eq!(
-        s.client.try_run_payroll(&1, &0, &legs, &CBN, &20_261_215),
+        s.client.try_run_payroll(&s.treasury, &1, &0, &legs, &CBN, &20_261_215),
         Err(Ok(Error::DestinationChanged))
     );
     assert_eq!(s.token.balance(&wallet), 0);
@@ -615,12 +614,12 @@ fn a_usdc_wallet_changed_after_preview_stops_the_run() {
     stale.expected_usdc_wallet = Address::generate(&s.env);
     assert_eq!(
         s.client
-            .try_run_payroll(&2, &0, &vec![&s.env, stale], &CBN, &20_261_215),
+            .try_run_payroll(&s.treasury, &2, &0, &vec![&s.env, stale], &CBN, &20_261_215),
         Err(Ok(Error::DestinationChanged))
     );
 
     let legs = vec![&s.env, leg(&s, ada, 100 * USDC, 5000, 1, 7_901_250)];
-    s.client.run_payroll(&1, &0, &legs, &CBN, &20_261_215);
+    s.client.run_payroll(&s.treasury, &1, &0, &legs, &CBN, &20_261_215);
     assert_eq!(s.token.balance(&moved), 50 * USDC);
 }
 
@@ -662,7 +661,7 @@ fn a_removed_payee_comes_back_only_when_its_owner_accepts_again() {
     // Still not payable, and nobody but the owner can set where pay goes.
     let legs = vec![&s.env, leg(&s, ada, 100 * USDC, 7000, 1, 11_061_750)];
     assert_eq!(
-        s.client.try_run_payroll(&1, &0, &legs, &CBN, &20_261_215),
+        s.client.try_run_payroll(&s.treasury, &1, &0, &legs, &CBN, &20_261_215),
         Err(Ok(Error::PayeeInactive))
     );
     let grab = destination(&s.env, 0, &s.admin, 9);
@@ -700,7 +699,7 @@ fn a_removed_payee_comes_back_only_when_its_owner_accepts_again() {
 fn a_withdrawn_invite_can_no_longer_be_accepted() {
     let s = setup();
     let owner = Address::generate(&s.env);
-    let id = s.client.invite_payee(&owner, &PayeeKind::Human, &None);
+    let id = s.client.invite_payee(&s.treasury, &owner, &PayeeKind::Human, &None);
     s.client.remove_payee(&id);
     let wallet = Address::generate(&s.env);
     assert_eq!(
@@ -728,7 +727,7 @@ fn reference_dates_must_be_plausible() {
         0u32, 19_991_231, 21_010_101, 20_261_301, 20_260_010, 20_261_200, 20_261_232,
     ] {
         assert_eq!(
-            s.client.try_run_payroll(&1, &0, &legs, &CBN, &bad),
+            s.client.try_run_payroll(&s.treasury, &1, &0, &legs, &CBN, &bad),
             Err(Ok(Error::InvalidDate)),
             "{bad}"
         );
@@ -739,7 +738,7 @@ fn reference_dates_must_be_plausible() {
             Err(Ok(Error::InvalidDate))
         );
     }
-    s.client.run_payroll(&1, &0, &legs, &CBN, &20_261_231);
+    s.client.run_payroll(&s.treasury, &1, &0, &legs, &CBN, &20_261_231);
 }
 
 #[test]
@@ -867,4 +866,79 @@ fn with_bank_proofs_required_a_receipt_is_paid_only_with_a_final_proof() {
         &BytesN::from_array(&s.env, &[2; 32]),
     );
     assert_eq!(s.client.reserves().open_receipts, 0);
+}
+
+// ------------------------------------------------------------ many employers
+
+/// A second business with its own USDC, inviting and paying its own payee (USDC only).
+fn second_employer(s: &Setup) -> (Address, u32) {
+    let boss = Address::generate(&s.env);
+    StellarAssetClient::new(&s.env, &s.token.address).mint(&boss, &(1_000 * USDC));
+    let owner = Address::generate(&s.env);
+    let wallet = Address::generate(&s.env);
+    let id = s.client.invite_payee(&boss, &owner, &PayeeKind::Human, &None);
+    s.client.accept_invite(&id, &destination(&s.env, 0, &wallet, 0));
+    (boss, id)
+}
+
+#[test]
+fn every_employer_pays_only_its_own_payees_from_its_own_account() {
+    let s = setup();
+    let (ada, _, ada_wallet) = add_human(&s, 0, 1);
+    let (boss, bola) = second_employer(&s);
+    assert_eq!(s.client.payee(&ada).employer, s.treasury);
+    assert_eq!(s.client.payee(&bola).employer, boss);
+
+    // The second business can't pay the first one's payee, even with its own money...
+    assert_eq!(
+        s.client.try_run_payroll(&boss, &1, &0, &vec![&s.env, leg(&s, ada, 10 * USDC, 0, 1, 0)], &CBN, &20_261_215),
+        Err(Ok(Error::NotEmployer))
+    );
+    // ...or mix one into its own run.
+    let mixed = vec![&s.env, leg(&s, bola, 10 * USDC, 0, 0, 0), leg(&s, ada, 10 * USDC, 0, 1, 0)];
+    assert_eq!(s.client.try_run_payroll(&boss, &1, &0, &mixed, &CBN, &20_261_215), Err(Ok(Error::NotEmployer)));
+
+    // Each pays its own, from its own account; run ids are per employer, so both can use run 1.
+    let before = s.token.balance(&s.treasury);
+    s.client.run_payroll(&boss, &1, &0, &vec![&s.env, leg(&s, bola, 10 * USDC, 0, 0, 0)], &CBN, &20_261_215);
+    assert_eq!(s.token.balance(&s.treasury), before, "the first employer paid nothing for the second");
+    assert_eq!(s.token.balance(&boss), 1_000 * USDC - 10 * USDC - 10 * USDC / 200);
+    s.client.run_payroll(&s.treasury, &1, &0, &vec![&s.env, leg(&s, ada, 10 * USDC, 0, 1, 0)], &CBN, &20_261_215);
+    assert_eq!(s.token.balance(&ada_wallet), 10 * USDC);
+    assert_eq!(s.client.run(&boss, &1, &0), Some(1));
+    assert_eq!(s.client.run(&s.treasury, &1, &0), Some(1));
+    assert_eq!(s.client.run(&Address::generate(&s.env), &1, &0), None);
+}
+
+/// Calls `fn_name` on the registry with only `who`'s signature mocked; true if the call succeeded.
+fn signed_by(s: &Setup, who: &Address, fn_name: &'static str, args: soroban_sdk::Vec<soroban_sdk::Val>) -> bool {
+    let auths = [MockAuth {
+        address: who,
+        invoke: &MockAuthInvoke { contract: &s.client.address, fn_name, args: args.clone(), sub_invokes: &[] },
+    }];
+    s.env.mock_auths(&auths);
+    let ok = s.env.try_invoke_contract::<soroban_sdk::Val, soroban_sdk::Error>(&s.client.address, &soroban_sdk::Symbol::new(&s.env, fn_name), args).is_ok();
+    s.env.mock_all_auths();
+    ok
+}
+
+#[test]
+fn only_the_payees_employer_signs_its_invite_removal_and_reinvite() {
+    let s = setup();
+    let (boss, bola) = second_employer(&s);
+    // The operator and the other business can't remove the second business's payee.
+    assert!(!signed_by(&s, &s.admin, "remove_payee", (bola,).into_val(&s.env)));
+    assert!(!signed_by(&s, &s.treasury, "remove_payee", (bola,).into_val(&s.env)));
+    assert!(s.client.payee(&bola).active);
+    assert!(signed_by(&s, &boss, "remove_payee", (bola,).into_val(&s.env)));
+    assert!(!s.client.payee(&bola).active);
+    assert!(!signed_by(&s, &s.admin, "reinvite_payee", (bola,).into_val(&s.env)));
+    assert!(signed_by(&s, &boss, "reinvite_payee", (bola,).into_val(&s.env)));
+
+    // Inviting in a business's name needs that business's signature, not the operator's.
+    let owner = Address::generate(&s.env);
+    let args = (boss.clone(), owner.clone(), PayeeKind::Human, Option::<Address>::None).into_val(&s.env);
+    assert!(!signed_by(&s, &s.admin, "invite_payee", args));
+    let args = (boss.clone(), owner, PayeeKind::Human, Option::<Address>::None).into_val(&s.env);
+    assert!(signed_by(&s, &boss, "invite_payee", args));
 }

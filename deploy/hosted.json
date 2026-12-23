@@ -33,10 +33,10 @@
     "source": "CoinGecko usd-coin in NGN and USD"
   },
   "registry": {
-    "contractId": "CCSVKSGEU2JJBP5NLHEW2WGCIUMTO7CFLPG5FBXXSJPBHMQEJE4BVYHJ",
-    "wasmHash": "85c44788f4b2258e74c15910ad1befed644e1afb3b2f8e8d404812eb1bdda164",
-    "deployTx": "22df693071d01fab83b385aaccc19d1fb280d26d28636bccf4757e73284498c0",
-    "deployedAt": "2026-12-22T15:26:48.085Z",
+    "contractId": "CBDVMNABESLB7NRZQWPFMCND4VM2NBRBZKWSAT7QWHA43QX5MVC7EZUL",
+    "wasmHash": "a446eb0e3950866115a3f621a24b4f929a238602381317315878ab29256b61a1",
+    "deployTx": "97a1e9e46766a26e02546ade769f753910f6282afde7156d9a702547080a62bb",
+    "deployedAt": "2026-12-23T12:25:44.875Z",
     "feeBps": 50,
     "roles": {
       "admin": "GB57GP75A6QCKKFNABINASPLS252MCL5ZQCDRNN3EKNFRXNPUWRNAJBN",
@@ -59,7 +59,7 @@
       },
       "maxReferenceDriftBps": 500,
       "maxExecutedGapBps": 700,
-      "firstOracleRate": "13988532455"
+      "firstOracleRate": "13980064373"
     }
   },
   "demo": {
@@ -102,5 +102,15 @@
     "amountNgn": "3322.09",
     "nairaLegs": "paying_bank (Nomba sandbox)",
     "secondClick": "429 rate_limited until five minutes after the first run"
+  },
+  "smoke": {
+    "ranAt": "2026-12-23T12:27:39.953Z",
+    "contractId": "CBDVMNABESLB7NRZQWPFMCND4VM2NBRBZKWSAT7QWHA43QX5MVC7EZUL",
+    "payeeId": 2,
+    "cbnRate": "1398.0854",
+    "cbnRateDate": "2026-12-22",
+    "inviteTx": "5b871de1139e2a145a591f69d0ab16c5a952e9245f1a3236da37a1724a1be1ef",
+    "acceptTx": "fc6b7c0b58c918bb8e30ebf2699e6454707d7e51e0601f861d9e8f82f9660928",
+    "payrollTx": "2a7b0f0b988b561c94e58ff8aad5523bf055bce5bf2e51c5c5da295c02294f5e"
   }
 }

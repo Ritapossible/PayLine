@@ -70,6 +70,7 @@ describe.skipIf(!url)("payroll: payees, bank accounts, runs", () => {
     h.registry.reset();
     h.clock.offsetMs = 0;
     employer = await h.stellarToken(h.registry.treasury);
+    await h.app.inject({ method: "PUT", url: "/v1/organization/kind", headers: bearer(employer), payload: { kind: "business" } });
     owner = Keypair.random();
     ownerToken = await h.stellarToken(owner);
   });
@@ -83,7 +84,7 @@ describe.skipIf(!url)("payroll: payees, bank accounts, runs", () => {
   /** Owner registers their bank account and accepts with this split. Returns the payee id. */
   async function onboard(who: Keypair, token: string, nairaBps: number, accountNumber = "0123456789"): Promise<{ id: number; bankRef: string }> {
     const invite = await call<TxBody>("POST", "/v1/payees", employer, { owner: who.publicKey(), kind: "human" });
-    expect(invite.status).toBe(201);
+    expect(invite.status, JSON.stringify(invite.body)).toBe(201);
     const landed = await submit(invite.body, employer, h.registry.treasury);
     expect(landed.body, JSON.stringify(landed.body)).toMatchObject({ status: "succeeded" });
     const id = landed.body.payee_id as number;
@@ -121,14 +122,60 @@ describe.skipIf(!url)("payroll: payees, bank accounts, runs", () => {
     expect((await call<TxBody>("POST", `/v1/transactions/${invite.body.id}/submit`, employer, { envelope: bump.toXDR() })).body.status).toBe("succeeded");
   });
 
-  it("serves payroll only to the organization that signs in with the treasury", async () => {
+  it("needs an account to pay from, and never pays another business's payee", async () => {
+    // Signed in by email with no wallet: nothing to pay from.
     const stranger = await h.privyToken("did:privy:stranger");
     expect((await call("GET", "/v1/payroll-runs", stranger)).status).toBe(403);
     expect((await call("POST", "/v1/payees", stranger, { owner: owner.publicKey(), kind: "human" })).body.code).toBe("forbidden");
-    expect((await call("POST", "/v1/payroll-runs", ownerToken, { lines: [{ payee_id: 1, gross_usdc: "1" }] })).status).toBe(403);
+    // Another business with its own wallet runs its own payroll, but can't pay the first one's payee.
+    const someone = Keypair.random();
+    const { id } = await onboard(someone, await h.stellarToken(someone), 0);
+    const refused = await call("POST", "/v1/payroll-runs", ownerToken, { lines: [{ payee_id: id, gross_usdc: "1" }] });
+    expect(refused.body.code, JSON.stringify(refused.body)).toBe("payee_not_ready");
+    expect(refused.body.message).toContain(`${id} (no such payee)`);
     // API keys never reach payroll: each step is signed by a person.
     const key = await h.app.inject({ method: "POST", url: "/v1/api-keys", headers: bearer(employer), payload: { name: "server" } });
     expect((await call("GET", "/v1/payroll-runs", key.json<{ secret: string }>().secret)).status).toBe(403);
+  });
+
+  it("lets any business invite and pay its own team from its own account, apart from every other business", async () => {
+    // The first business has a payee.
+    const someone = Keypair.random();
+    const first = await onboard(someone, await h.stellarToken(someone), 0);
+    // A second business: its own wallet, its own payee.
+    const boss = Keypair.random();
+    const bossToken = await h.stellarToken(boss);
+    expect((await call("PUT", "/v1/organization/kind", bossToken, { kind: "business" })).status).toBe(200);
+    h.registry.balances.set(boss.publicKey(), 100n * USDC);
+    const worker = Keypair.random();
+    const workerToken = await h.stellarToken(worker);
+    const invite = await call<TxBody>("POST", "/v1/payees", bossToken, { owner: worker.publicKey(), kind: "human" });
+    expect(invite.body).toMatchObject({ kind: "invite_payee", source: boss.publicKey() });
+    const landed = await submit(invite.body, bossToken, boss);
+    expect(landed.body.status).toBe("succeeded");
+    const mine = landed.body.payee_id as number;
+    const accept = await call<TxBody>("POST", `/v1/payees/${mine}/accept`, workerToken, { naira_bps: 0, usdc_wallet: worker.publicKey() });
+    expect((await submit(accept.body, workerToken, worker)).body.status).toBe("succeeded");
+
+    // Each business sees only its own payees.
+    expect((await call<{ data: PayeeBody[] }>("GET", "/v1/payees", bossToken)).body.data.map((p) => p.id)).toEqual([mine]);
+    expect((await call<{ data: PayeeBody[] }>("GET", "/v1/payees", employer)).body.data.map((p) => p.id)).toEqual([first.id]);
+    expect((await call("GET", `/v1/payees/${mine}`, employer)).status).toBe(404);
+    expect((await call<{ account: string }>("GET", "/v1/treasury", bossToken)).body.account).toBe(boss.publicKey());
+
+    // The second business pays its worker from its own account; the first one's balance is untouched.
+    const before = h.registry.balances.get(h.registry.treasury.publicKey());
+    const run = await call<RunBody>("POST", "/v1/payroll-runs", bossToken, { lines: [{ payee_id: mine, gross_usdc: "10" }] });
+    expect(run.status, JSON.stringify(run.body)).toBe(201);
+    expect(run.body.transactions[0]).toMatchObject({ source: boss.publicKey() });
+    expect((await submit(run.body.transactions[0] as TxBody, bossToken, boss)).body.status).toBe("succeeded");
+    expect(h.registry.balances.get(worker.publicKey())).toBe(10n * USDC);
+    expect(h.registry.balances.get(boss.publicKey())).toBe(100n * USDC - 10n * USDC - 5n * USDC / 100n);
+    expect(h.registry.balances.get(h.registry.treasury.publicKey())).toBe(before);
+
+    // The business's account is fixed now: a teammate signed in with another wallet can't pay from it.
+    const { rows } = await h.db.query<{ employer_account: string }>("select employer_account from organizations o join memberships m on m.organization_id = o.id join identities i on i.user_id = m.user_id where i.subject = $1", [boss.publicKey()]);
+    expect(rows[0]?.employer_account).toBe(boss.publicKey());
   });
 
   it("refuses payroll to the treasury's organization while it is an individual account, and serves it again as a business", async () => {
@@ -538,6 +585,7 @@ describe.skipIf(!url)("payroll: payees, bank accounts, runs", () => {
       fee_bps: 50,
       url: `https://stellar.expert/explorer/testnet/account/${h.registry.treasury.publicKey()}`,
     });
+    // Anyone who isn't a business sees no treasury at all.
     expect((await call("GET", "/v1/treasury", ownerToken)).status).toBe(403);
   });
 

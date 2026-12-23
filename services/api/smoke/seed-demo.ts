@@ -11,10 +11,10 @@
  * the accounts are funded by friendbot with a USDC trustline. Safe to run
  * again. The team is saved under "demo" in the deploy file.
  *
- * With PAYLINE_ENV=hosted (.env.hosted, deploy/hosted.json) the registry's
- * admin is REGISTRY_ADMIN_SECRET, not the treasury: invites are signed on
- * chain here with that key, which never goes to the API or a server. Point
- * API_BASE_URL at the hosted API (https://api.payline.r3ta.xyz) to seed it.
+ * The treasury is the demo business: it invites its own payees and pays them
+ * from its own account, like any business. With PAYLINE_ENV=hosted
+ * (.env.hosted, deploy/hosted.json), point API_BASE_URL at the hosted API
+ * (https://api.payline.r3ta.xyz) to seed it.
  *
  * Needs the anchor and the API running (pnpm anchor, pnpm api) and the
  * treasury set up (pnpm setup:testnet). Bank accounts default to the Nomba
@@ -24,8 +24,8 @@
 import { appendFileSync, chmodSync, existsSync, readFileSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Keypair, Operation, scValToNative } from "@stellar/stellar-sdk";
-import { DEPLOY_FILE, ENV_FILE, USDC, balanceOf, call, fundWithFriendbot, horizon, invoke, mergeDeploy, optionAddress, payeeKind, scv, submitClassic } from "@payline/stellar";
+import { Keypair, Operation } from "@stellar/stellar-sdk";
+import { DEPLOY_FILE, ENV_FILE, USDC, balanceOf, fundWithFriendbot, horizon, mergeDeploy, submitClassic } from "@payline/stellar";
 import { loadEnvFile } from "../src/config.js";
 import { seedDemoTeam, type ApiCall } from "./demo-team.js";
 
@@ -86,26 +86,10 @@ const supportAgent = keyFromEnv("DEMO_SUPPORT_AGENT_SECRET", "Support Agent");
 await ensureAccount("Ada", ada);
 await ensureAccount("Tunde", tunde);
 
-// A separate admin (the hosted registry): invites are signed here, on chain, with the admin key.
-const adminSecret = process.env["REGISTRY_ADMIN_SECRET"]?.trim();
-const admin = adminSecret ? Keypair.fromSecret(adminSecret) : null;
-const contractId = process.env["PAYLINE_CONTRACT_ID"]?.trim();
-if (admin && !contractId) throw new Error("PAYLINE_CONTRACT_ID is not set; run pnpm deploy:registry");
-
 const adaBank = bankFromEnv("DEMO_ADA_BANK");
 const team = await seedDemoTeam({
   api,
   employer: treasury,
-  ...(admin && contractId
-    ? {
-        invite: async (p: { owner: string; kind: "human" | "agent"; agent: string | null }) => {
-          const landed = await invoke(admin, call(contractId, "invite_payee", scv.address(p.owner), payeeKind(p.kind === "agent" ? "Agent" : "Human"), optionAddress(p.agent)));
-          const payeeId = landed.returnValue === undefined ? undefined : scValToNative(landed.returnValue);
-          if (typeof payeeId !== "number") throw new Error(`invite_payee for ${p.owner} returned no payee id`);
-          return { payeeId, url: `https://stellar.expert/explorer/testnet/tx/${landed.hash}` };
-        },
-      }
-    : {}),
   members: [
     { name: "ada", owner: ada, kind: "human", nairaBps: 7000, usdcWallet: ada.publicKey(), bank: adaBank },
     { name: "tunde", owner: tunde, kind: "human", nairaBps: 10_000, usdcWallet: tunde.publicKey(), bank: bankFromEnv("DEMO_TUNDE_BANK") },

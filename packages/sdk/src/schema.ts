@@ -593,7 +593,7 @@ export interface paths {
         get: operations["listPayees"];
         put?: never;
         /**
-         * Prepare an invite for the admin to sign
+         * Prepare an invite for the employer to sign
          * @description The payee earns nothing until its owner accepts with a destination. The new payee's id is on the transaction once it lands.
          */
         post: operations["invitePayee"];
@@ -771,7 +771,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The employer's treasury account and its USDC */
+        /** The account this business pays payroll from, and its USDC */
         get: operations["getTreasury"];
         put?: never;
         post?: never;
@@ -1105,8 +1105,8 @@ export interface paths {
         };
         /**
          * The hosted demo payroll's treasury, balance and next allowed run (120 a minute per caller)
-         * @description Only on the hosted demo (API_DEMO_PAYROLL_SECRET set). The demo treasury is the registry's
-         *     treasury, never its admin, and holds a small testnet balance.
+         * @description Only on the hosted demo (API_DEMO_PAYROLL_SECRET set). The demo treasury is the demo business's
+         *     own account, never the registry's admin, and holds a small testnet balance.
          */
         get: operations["getDemoPayroll"];
         put?: never;

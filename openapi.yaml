@@ -29,8 +29,10 @@ tags:
     description: Banks, name checks, quotes, payouts and receipts, with an API key or a session.
   - name: Payroll
     description: |
-      Payees, bank accounts and payroll runs for the one employer the payline_registry contract serves
-      (the organization that signs in with the contract's treasury account). A signed-in person only.
+      Payees, bank accounts and payroll runs. Any business account is an employer: it invites its own
+      payees and pays them from its own account (its Stellar sign-in, or its passkey wallet), fixed on its
+      first invite or run. The contract keeps each employer's payees apart: a run pays only the signing
+      employer's payees, from that employer's balance. A signed-in person only.
       The API never signs: each change comes back as a prepared transaction for the right person to sign
       in their own wallet and send with `POST /v1/transactions/{id}/submit`. Only a payee's owner can
       choose or change where their pay goes.
@@ -880,7 +882,7 @@ paths:
     post:
       tags: [Payroll]
       operationId: invitePayee
-      summary: Prepare an invite for the admin to sign
+      summary: Prepare an invite for the employer to sign
       description: The payee earns nothing until its owner accepts with a destination. The new payee's id is on the transaction once it lands.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -1141,7 +1143,7 @@ paths:
     get:
       tags: [Payroll]
       operationId: getTreasury
-      summary: The employer's treasury account and its USDC
+      summary: The account this business pays payroll from, and its USDC
       responses:
         "200":
           description: The treasury.
@@ -1625,8 +1627,8 @@ paths:
       operationId: getDemoPayroll
       summary: The hosted demo payroll's treasury, balance and next allowed run (120 a minute per caller)
       description: |
-        Only on the hosted demo (API_DEMO_PAYROLL_SECRET set). The demo treasury is the registry's
-        treasury, never its admin, and holds a small testnet balance.
+        Only on the hosted demo (API_DEMO_PAYROLL_SECRET set). The demo treasury is the demo business's
+        own account, never the registry's admin, and holds a small testnet balance.
       security: []
       responses:
         "200":

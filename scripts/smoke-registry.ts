@@ -2,7 +2,10 @@
  * End-to-end check of the deployed payline_registry on testnet:
  *   1. the admin invites a payee and the payee's owner accepts with a destination,
  *   2. one payroll call pays the payee and writes a receipt with the live CBN rate,
- *   3. the admin/treasury tries to redirect the payee's pay and is refused.
+ *   3. the admin/treasury tries to redirect the payee's pay and is refused,
+ *   4. another business (the payee's owner, acting as an employer) tries to
+ *      pay the treasury's payee, from its own account or the treasury's, and
+ *      is refused both ways.
  *
  * The smoke payee takes 100% USDC, so no bank transfer is involved; its
  * bank_ref is the HMAC of a placeholder account that is never paid.
@@ -44,7 +47,7 @@ async function main(): Promise<void> {
 
   const invited = await invoke(
     treasury,
-    call(contractId, "invite_payee", scv.address(owner.publicKey()), payeeKind("Human"), optionAddress(null)),
+    call(contractId, "invite_payee", scv.address(treasury.publicKey()), scv.address(owner.publicKey()), payeeKind("Human"), optionAddress(null)),
   );
   const payeeId = invited.returnValue === undefined ? undefined : scValToNative(invited.returnValue);
   assert(typeof payeeId === "number", "invite_payee returned an id");
@@ -69,6 +72,7 @@ async function main(): Promise<void> {
     call(
       contractId,
       "run_payroll",
+      scv.address(treasury.publicKey()),
       scv.u64(runId),
       scv.u32(0),
       xdr.ScVal.scvVec([
@@ -109,6 +113,23 @@ async function main(): Promise<void> {
   const current = (await read(treasury.publicKey(), contractId, "destination", scv.u32(payeeId))) as Record<string, unknown>;
   assert(current.usdc_wallet === owner.publicKey(), "destination is unchanged");
   console.log("treasury's attempt to redirect pay was refused; destination unchanged");
+
+  // 4. Another employer can't pay this payee: not from its own balance (NotEmployer, #35)...
+  const leg = payrollLeg({ payeeId, grossUsdc: 1n, expectedNairaBps: 0, expectedBankRef: ref, expectedUsdcWallet: owner.publicKey(), ngnOut: 0n, quoteId: "" });
+  const otherRun = (employer: string) =>
+    invoke(owner, call(contractId, "run_payroll", scv.address(employer), scv.u64(runId + 1n), scv.u32(0), xdr.ScVal.scvVec([leg]), scv.i128(cbn.rate), scv.u32(cbn.rateDateNumber)));
+  const ownBalance = await otherRun(owner.publicKey()).then(
+    () => "paid",
+    (error: unknown) => String(error instanceof Error ? error.message : error),
+  );
+  assert(/Error\(Contract, #35\)/.test(ownBalance), `another employer must not pay this payee (got ${ownBalance.split("\n")[0]})`);
+  // ...nor by naming the treasury as the employer: only the treasury can sign for it.
+  const asTreasury = await otherRun(treasury.publicKey()).then(
+    () => "paid",
+    () => "refused",
+  );
+  assert(asTreasury === "refused", "another employer must not pay from the treasury's account");
+  console.log("another employer's attempts to pay this payee were refused (NotEmployer, and no treasury signature)");
 
   mergeDeploy({
     smoke: {

@@ -53,6 +53,8 @@ describe.skipIf(!url)("treasury funding over CCTP", () => {
     h.receiver.reset();
     h.clock.offsetMs = 0;
     employer = await h.stellarToken(h.registry.treasury);
+    // A business funds the account it pays payroll from.
+    await h.app.inject({ method: "PUT", url: "/v1/organization/kind", headers: bearer(employer), payload: { kind: "business" } });
   });
 
   const call = async <T>(method: "GET" | "POST", path: string, token: string, payload?: object) => {

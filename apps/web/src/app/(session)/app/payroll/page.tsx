@@ -11,19 +11,21 @@ import { fromUnits, ngn, parseUsdcInput, toUnits, usdc, USDC_DECIMALS } from "@/
 import { errorMessage, isForbidden } from "@/lib/source";
 import { lastPaidAmounts } from "@/lib/payroll";
 
-/** For an account that isn't the registry's employer: the API runs payroll only for the treasury's organization. */
-function NotEmployer() {
+/** For an account that doesn't run payroll: a payee, or a business with nothing to pay from yet. The API says which. */
+function NotEmployer({ reason }: { reason: string }) {
   return (
     <div className="space-y-8">
-      <PageHeader back={{ href: "/app", label: "Overview" }} eyebrow="Payroll" title="Payroll is run by your employer" description="This account isn't the employer, so it can't run payroll." />
+      <PageHeader back={{ href: "/app", label: "Overview" }} eyebrow="Payroll" title="Payroll" description="Any business runs payroll for its own team, from its own account." />
       <Card className="flex gap-3 p-6">
         <Lock className="mt-0.5 size-5 shrink-0" aria-hidden />
         <div className="min-w-0 text-sm [overflow-wrap:anywhere]">
-          <p className="font-medium">Only the treasury&apos;s organization runs payroll</p>
-          <p className="mt-1 text-muted">
-            Payroll is for the employer&apos;s treasury account. Getting paid? Go to My pay.
-          </p>
+          <p className="font-medium">This account can&apos;t run payroll yet</p>
+          <p className="mt-1 text-muted">{reason}</p>
+          <p className="mt-1 text-muted">Getting paid? Go to My pay.</p>
           <div className="mt-4 flex flex-wrap gap-3">
+            <ButtonLink href="/app/settings" variant="secondary">
+              Open Settings
+            </ButtonLink>
             <ButtonLink href="/app/me" variant="secondary">
               Open My pay
             </ButtonLink>
@@ -84,7 +86,7 @@ export default function Payroll() {
     }
   }
 
-  if (data.error && isForbidden(data.error)) return <NotEmployer />;
+  if (data.error && isForbidden(data.error)) return <NotEmployer reason={errorMessage(data.error)} />;
   if (data.error) return <ErrorPanel error={data.error} retry={data.reload} />;
   if (!data.data) return <LoadingCard rows={8} />;
   const { runs, treasury } = data.data;

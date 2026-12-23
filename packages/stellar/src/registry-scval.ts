@@ -170,6 +170,7 @@ export const RegistryError = {
   BankProofWrongRegistry: 32,
   PayeeNotRemoved: 33,
   InvalidDate: 34,
+  NotEmployer: 35,
 } as const;
 
 /** The rate guard's refusals: the payment itself was fine, the price check was not. */
