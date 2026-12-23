@@ -1,10 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, EyeOff, ShieldCheck, X } from "lucide-react";
 import { Button, Card, CopyButton, Notice } from "@/components/ui";
 import { useSession } from "@/lib/session";
-import { errorMessage } from "@/lib/source";
+import { API_URL, errorMessage } from "@/lib/source";
 import { ngn } from "@/lib/money";
 import { defaultRanges, newContext, tampered, type PrivateProof, type ProofRanges } from "@/lib/private-proof";
 import type { ReceiptClaim } from "@/lib/judge/evidence";
@@ -25,6 +25,15 @@ async function verify(proof: PrivateProof, claim: ReceiptClaim): Promise<Check> 
   return body;
 }
 
+/** Whether this API can make private proofs (its /health says private_receipts). Asked once per page load. */
+let proofsOn: Promise<boolean> | null = null;
+function privateProofsAvailable(): Promise<boolean> {
+  proofsOn ??= fetch(`${API_URL}/health`)
+    .then(async (r) => ((await r.json()) as { private_receipts?: boolean }).private_receipts === true)
+    .catch(() => false);
+  return proofsOn;
+}
+
 /**
  * Private receipt: proves this paid payout's amount band, rate band, CBN date,
  * gap and fee without saying who was paid, which payout it was or which bank
@@ -37,6 +46,16 @@ export function PrivateProofCard({ payoutId, receipt }: { payoutId: string; rece
   const [checks, setChecks] = useState<{ real: boolean; tampered: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Sample mode always shows the card (with its button off); a live server only when it can make proofs.
+  const [available, setAvailable] = useState<boolean | null>(session?.mode === "sample" ? true : null);
+  useEffect(() => {
+    if (session?.mode === "sample") return;
+    let live = true;
+    void privateProofsAvailable().then((on) => live && setAvailable(on));
+    return () => {
+      live = false;
+    };
+  }, [session?.mode]);
 
   async function prove() {
     if (!source) return;
@@ -63,6 +82,8 @@ export function PrivateProofCard({ payoutId, receipt }: { payoutId: string; rece
       setBusy(false);
     }
   }
+
+  if (available !== true) return null;
 
   return (
     <Card className="p-6">

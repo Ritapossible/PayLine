@@ -131,6 +131,16 @@ describe.skipIf(!url)("payroll: payees, bank accounts, runs", () => {
     expect((await call("GET", "/v1/payroll-runs", key.json<{ secret: string }>().secret)).status).toBe(403);
   });
 
+  it("refuses payroll to the treasury's organization while it is an individual account, and serves it again as a business", async () => {
+    expect((await call("PUT", "/v1/organization/kind", employer, { kind: "individual" })).status).toBe(200);
+    const refused = await call("GET", "/v1/payroll-runs", employer);
+    expect(refused.status).toBe(403);
+    expect(JSON.stringify(refused.body)).toContain("business accounts");
+    expect((await call("POST", "/v1/payees", employer, { owner: owner.publicKey(), kind: "human" })).status).toBe(403);
+    expect((await call("PUT", "/v1/organization/kind", employer, { kind: "business" })).status).toBe(200);
+    expect((await call("GET", "/v1/payroll-runs", employer)).status).toBe(200);
+  });
+
   it("invites a payee; only the owner can choose where the pay goes", async () => {
     const invite = await call<TxBody>("POST", "/v1/payees", employer, { owner: owner.publicKey(), kind: "human" });
     expect(invite.body).toMatchObject({ kind: "invite_payee", status: "prepared", source: h.registry.treasury.publicKey(), network_passphrase: "Test SDF Network ; September 2015" });

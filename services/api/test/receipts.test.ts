@@ -110,6 +110,8 @@ describe("reading receipts from the contract", () => {
 interface ReceiptBody {
   payout_id: string;
   status: string;
+  reference: string | null;
+  bank: { account_number: string; account_name: string | null };
   on_chain: { state: string; contract_id: string; payout_id: string | null; call: string | null; receipt: Record<string, unknown> | null; mismatches: string[]; message?: string };
 }
 

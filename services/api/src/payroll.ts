@@ -459,6 +459,12 @@ export class PayrollService {
    * refused before anything is read or built.
    */
   async employer(session: Session, role: "treasury" | "admin" = "treasury"): Promise<RegistryConfig> {
+    // An individual account pays and gets paid; only a business (or an account from before
+    // account types, which has none) runs payroll.
+    const kind = await this.#db.query<{ kind: string | null }>("select kind from organizations where id = $1", [session.organizationId]);
+    if (kind.rows[0]?.kind === "individual") {
+      throw new ApiError("forbidden", "payroll is for business accounts; switch to a business account in Settings");
+    }
     const config = await this.#config();
     const account = role === "admin" ? config.admin : config.treasury;
     if (!(await this.#orgHolds(session.organizationId, account))) {

@@ -12,6 +12,10 @@ import { useSession } from "@/lib/session";
 import { errorMessage } from "@/lib/source";
 import type { AccountKind } from "@/lib/types";
 
+
+/** The 800px copy of a welcome photo (public/photos/*-800.jpg), for phones and narrow panels. */
+const small = (src: string) => src.replace(/\.jpg$/, "-800.jpg");
+
 const OPTIONS: { kind: AccountKind; title: string; body: string }[] = [
   { kind: "business", title: "For a business", body: "Pay staff and contractors, and invite them by email." },
   { kind: "individual", title: "For myself", body: "Get paid by an employer, and send naira to any Nigerian bank." },
@@ -92,7 +96,7 @@ export default function WelcomePage() {
         </div>
         <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center py-10">
           <div className="relative mb-8 h-40 overflow-hidden rounded-[var(--radius-card)] bg-canvas lg:hidden">
-            <img src={photo.src} alt={photo.alt} className="absolute inset-0 size-full object-cover" style={{ objectPosition: photo.position }} />
+            <img src={small(photo.src)} alt={photo.alt} className="absolute inset-0 size-full object-cover" style={{ objectPosition: photo.position }} />
           </div>
 
           {walletStep && <p className="text-sm text-muted">Step 1 of 2</p>}
@@ -157,7 +161,7 @@ export default function WelcomePage() {
 
       <div className="hidden p-4 lg:block">
         <div className="relative h-full overflow-hidden rounded-[var(--radius-card)] bg-ink">
-          <img key={photo.src} src={photo.src} alt={photo.alt} className="absolute inset-0 size-full object-cover" style={{ objectPosition: photo.position }} />
+          <img key={photo.src} src={photo.src} srcSet={`${small(photo.src)} 800w, ${photo.src} 1400w`} sizes="50vw" alt={photo.alt} className="absolute inset-0 size-full object-cover" style={{ objectPosition: photo.position }} />
           <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent p-12 pt-32 text-white">
             <p className="max-w-md text-2xl font-semibold tracking-tight">{photo.line}</p>
             <p className="mt-2 max-w-md text-white/80">{photo.sub}</p>

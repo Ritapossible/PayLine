@@ -178,12 +178,19 @@ are read at build time. `LIVE_DEMO_PAYER_SECRET` is server-only.
 `docker compose pull && docker compose up -d`. Every image is also tagged with
 its commit SHA, so a release can be pinned and rolled back exactly:
 `PAYLINE_TAG=<commit sha> docker compose up -d` (put `PAYLINE_TAG=…` in
-`deploy/vps/.env` to keep it).
+`deploy/vps/.env` to keep it). For judging, pin the release you tested
+rather than following `main`, so a later push can't change what judges see
+until you pull it on purpose.
 
 **Backups.** The `backup` service writes a compressed `pg_dump` of the payline
 database to `deploy/vps/backups/` once a day (the first one when it starts) and
 keeps 14 days; a failed dump leaves no file and logs `backup: pg_dump failed`
-(`docker compose logs backup`). Copy the folder off the server now and then.
+(`docker compose logs backup`). These copies live on the same disk as the
+database, so they don't survive losing the server: copy them off it regularly,
+for example from your own computer once a day:
+`rsync -a root@SERVER:/opt/payline/vps/backups/ ./payline-backups/`
+(or `scp`). A dump holds bank account names and email addresses, so keep the copy
+somewhere private.
 Restore into an empty database with
 `gunzip -c backups/payline-DATE.sql.gz | docker compose exec -T postgres psql -U payline payline`
 (as the `payline` role, so the restored tables belong to it).
@@ -447,6 +454,7 @@ step on `/demo`, goes on the web host as a server-only variable (no
 | `FAUCET_USDC_PER_CLAIM` | no | no | USDC per claim (default `25`, at most 100). One claim per person and per wallet per 24 hours |
 | `FAUCET_USDC_PER_DAY` | no | no | USDC for everyone per 24 hours (default `500`, at most 10,000) |
 | `X402_FACILITATOR_MAX_FEE_XLM` | no | no | Most network fee the facilitator pays for one agent payment (default `0.05`, about five times today's cost); a dearer payment is refused before anything is sent |
+| `X402_FACILITATOR_MAX_SETTLES_PER_DAY` | no | no | Most agent payments the facilitator settles in a UTC day, across every API copy (default 500, so at most 25 XLM a day at the default fee ceiling); past it a payment answers 402 `facilitator_daily_budget` and nothing is sent |
 | `AGENT_CAP_PER_PAYMENT_NGN` | no | no | Largest single agent payout in naira |
 | `AGENT_CAP_PER_DAY_NGN` | no | no | Agent naira per 24 hours, per wallet and per bank account |
 | `PRIVY_APP_ID` | no | no | Payline's own Privy app id (public); empty turns Privy sign-in off |

@@ -17,14 +17,23 @@ import type { PaymentPayload, PaymentRequirements, SettleResponse, SupportedResp
 import { createEd25519Signer } from "@x402/stellar";
 import { ExactStellarScheme } from "@x402/stellar/exact/facilitator";
 import type { LocalFacilitatorConfig } from "./config.js";
+import type { RateStore } from "./rate-limit.js";
+
+const DAY_MS = 24 * 60 * 60_000;
 
 export const X402_TESTNET = "stellar:testnet" as const;
 
 export class LocalFacilitator implements FacilitatorClient {
   readonly address: string;
   readonly #facilitator: x402Facilitator;
+  readonly #budget: { store: RateStore; maxPerDay: number; now: () => number } | undefined;
 
-  constructor(config: LocalFacilitatorConfig, options: { rpcUrl?: string } = {}) {
+  /**
+   * `budget` caps settlements per UTC day across every API copy (a shared store), so the XLM the
+   * facilitator can spend in a day is at most maxSettlesPerDay × maxFeeStroops.
+   */
+  constructor(config: LocalFacilitatorConfig, options: { rpcUrl?: string; store?: RateStore; now?: () => number } = {}) {
+    this.#budget = options.store ? { store: options.store, maxPerDay: config.maxSettlesPerDay, now: options.now ?? Date.now } : undefined;
     if (config.maxFeeStroops > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error("the facilitator's fee ceiling is too large");
     const signer = createEd25519Signer(config.signer.secret(), X402_TESTNET);
     this.address = signer.address;
@@ -41,7 +50,15 @@ export class LocalFacilitator implements FacilitatorClient {
     return this.#facilitator.verify(payload, requirements);
   }
 
-  settle(payload: PaymentPayload, requirements: PaymentRequirements): Promise<SettleResponse> {
+  async settle(payload: PaymentPayload, requirements: PaymentRequirements): Promise<SettleResponse> {
+    if (this.#budget) {
+      const now = this.#budget.now();
+      const count = await this.#budget.store.increment("x402_facilitator_settle", now - (now % DAY_MS), DAY_MS);
+      if (count > this.#budget.maxPerDay) {
+        // Nothing is sent, so nothing moved: the payout stays payable, through the next day's budget.
+        return { success: false, errorReason: "facilitator_daily_budget", errorMessage: `the facilitator settles at most ${this.#budget.maxPerDay} payments a day; try again tomorrow (UTC)`, transaction: "", network: requirements.network };
+      }
+    }
     return this.#facilitator.settle(payload, requirements);
   }
 

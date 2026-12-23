@@ -387,6 +387,8 @@ export interface LocalFacilitatorConfig {
   readonly signer: Keypair;
   /** The most network fee (resource fee and inclusion fee) one payment may cost the facilitator. */
   readonly maxFeeStroops: bigint;
+  /** Most payments it settles in a UTC day, across every API copy (X402_FACILITATOR_MAX_SETTLES_PER_DAY, default 500). */
+  readonly maxSettlesPerDay: number;
 }
 
 /**
@@ -403,7 +405,9 @@ export function readLocalFacilitatorConfig(env: NodeJS.ProcessEnv): LocalFacilit
     throw new ConfigError("X402_FACILITATOR_MAX_FEE_XLM must be an XLM amount above 0 and at most 10");
   }
   const [whole = "0", fraction = ""] = raw.split(".");
-  return { signer: Keypair.fromSecret(secret), maxFeeStroops: BigInt(whole) * 10_000_000n + BigInt(fraction.padEnd(7, "0")) };
+  const perDay = env["X402_FACILITATOR_MAX_SETTLES_PER_DAY"]?.trim() || "500";
+  if (!/^[0-9]{1,6}$/.test(perDay) || Number(perDay) < 1) throw new ConfigError("X402_FACILITATOR_MAX_SETTLES_PER_DAY must be a whole number from 1 to 999999");
+  return { signer: Keypair.fromSecret(secret), maxFeeStroops: BigInt(whole) * 10_000_000n + BigInt(fraction.padEnd(7, "0")), maxSettlesPerDay: Number(perDay) };
 }
 
 export function readPasskeyConfig(env: NodeJS.ProcessEnv): PasskeyConfig | undefined {

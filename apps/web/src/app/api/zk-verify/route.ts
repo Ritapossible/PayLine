@@ -1,5 +1,5 @@
 import { StrKey } from "@stellar/stellar-sdk";
-import type { ReceiptClaim } from "@/lib/judge/evidence";
+import { VERIFIABLE_REGISTRIES, type ReceiptClaim } from "@/lib/judge/evidence";
 import { verifyOnChain, type ProofHex } from "@/lib/judge/zk-check";
 
 export const runtime = "nodejs";
@@ -9,7 +9,9 @@ const HEX = (bytes: number) => new RegExp(`^[0-9a-f]{${bytes * 2}}$`);
 const U256 = /^0x[0-9a-fA-F]{1,64}$/;
 const INT = /^-?[0-9]{1,40}$/;
 
-// A simulation only, but still an RPC call: a few per minute per address is plenty.
+// A simulation only, but still an RPC call: a few per minute per address is plenty. The count is
+// per server instance (Vercel runs several), so it slows a caller down rather than capping them;
+// what bounds the route is that it only asks PayLine's own registries (VERIFIABLE_REGISTRIES).
 const WINDOW_MS = 60_000;
 const PER_WINDOW = 20;
 const hits = new Map<string, number[]>();
@@ -25,7 +27,7 @@ function limited(ip: string): boolean {
 function parse(body: unknown): { contractId: string; proof: ProofHex; claim: ReceiptClaim } | null {
   if (!body || typeof body !== "object") return null;
   const { contract_id, proof, claim } = body as Record<string, unknown>;
-  if (typeof contract_id !== "string" || !StrKey.isValidContract(contract_id)) return null;
+  if (typeof contract_id !== "string" || !StrKey.isValidContract(contract_id) || !VERIFIABLE_REGISTRIES.has(contract_id)) return null;
   const p = proof as Record<string, unknown> | undefined;
   if (!p || typeof p.a !== "string" || typeof p.b !== "string" || typeof p.c !== "string") return null;
   if (!HEX(64).test(p.a) || !HEX(128).test(p.b) || !HEX(64).test(p.c)) return null;
@@ -45,7 +47,7 @@ export async function POST(request: Request): Promise<Response> {
   const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
   if (limited(ip)) return Response.json({ error: { code: "rate_limited", message: "Too many checks. Try again in a minute." } }, { status: 429 });
   const input = parse(await request.json().catch(() => null));
-  if (!input) return Response.json({ error: { code: "invalid_request", message: "Send contract_id, proof {a, b, c} and claim as the API returns them." } }, { status: 400 });
+  if (!input) return Response.json({ error: { code: "invalid_request", message: "Send contract_id (a PayLine registry), proof {a, b, c} and claim as the API returns them." } }, { status: 400 });
   try {
     const result = await verifyOnChain(input.contractId, input.proof, input.claim);
     return Response.json({ ...result, contract_id: input.contractId, checked_at: new Date().toISOString() }, { headers: { "Cache-Control": "no-store" } });

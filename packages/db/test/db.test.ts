@@ -62,6 +62,14 @@ describe.skipIf(!url)("Leadership", () => {
     const leader = await Leadership.tryAcquire(a, KEY);
     expect(leader).not.toBeNull();
     expect(await leader?.held()).toBe(true);
+    // Every worker loop asks at once: one query on the lock's connection, the same answer for all.
+    const warnings: string[] = [];
+    const onWarning = (w: Error) => warnings.push(w.message);
+    process.on("warning", onWarning);
+    expect(await Promise.all([1, 2, 3, 4].map(() => leader?.held()))).toEqual([true, true, true, true]);
+    await new Promise((resolve) => setImmediate(resolve));
+    process.off("warning", onWarning);
+    expect(warnings.filter((m) => m.includes("already executing a query"))).toEqual([]);
     expect(await Leadership.tryAcquire(b, KEY)).toBeNull();
 
     // The standby polls; it gives up cleanly when told to stop.

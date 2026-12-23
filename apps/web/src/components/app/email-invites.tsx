@@ -2,13 +2,15 @@
 
 import { useState, type FormEvent } from "react";
 import { Mail, X } from "lucide-react";
-import { Button, Card, Field, Input, Notice } from "@/components/ui";
+import { Button, Card, CopyButton, Field, Input, Notice } from "@/components/ui";
 import { SignerFeedback, useSignAndSubmit } from "@/components/app/common";
 import { useData, useSession } from "@/lib/session";
 import { errorMessage } from "@/lib/source";
 import type { EmailInvite } from "@/lib/types";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+/** Where an invited person signs up; the site's own address, so it works on any deployment. */
+const SIGN_UP_URL = typeof window === "undefined" ? "https://payline.r3ta.xyz/sign-in" : `${window.location.origin}/sign-in`;
 
 const STATE: Record<EmailInvite["state"], string> = {
   waiting_for_signup: "Waiting for them to join",
@@ -42,7 +44,11 @@ export function EmailInvites({ employer, onAdded }: { employer: boolean; onAdded
     setBusy("new");
     try {
       const made = await source.createEmailInvite(email.trim(), name.trim() || null);
-      setDone(made.state === "waiting_for_signup" ? `Invited. Ask ${made.email} to sign in to PayLine with that email.` : `${made.email} is on PayLine already.`);
+      setDone(
+        made.state === "waiting_for_signup"
+          ? `Saved. PayLine doesn't email anyone for you yet: send ${made.email} the sign-up link below and ask them to sign in with that email.`
+          : `${made.email} is on PayLine already.`,
+      );
       setEmail("");
       setName("");
       list.reload();
@@ -100,6 +106,10 @@ export function EmailInvites({ employer, onAdded }: { employer: boolean; onAdded
             <Mail className="size-4" aria-hidden /> {session?.mode === "sample" ? "Invite (sample)" : "Invite by email"}
           </Button>
         </form>
+        <div className="mt-4 flex items-center justify-between gap-3 rounded-lg bg-canvas p-3 text-xs text-muted">
+          <span>PayLine doesn&apos;t send the email yet. Share this sign-up link with the person; once they sign in with the email you entered, they show up here.</span>
+          <CopyButton value={SIGN_UP_URL} label="Copy link" />
+        </div>
       </Card>
 
       <SignerFeedback signer={signer} error={error} />

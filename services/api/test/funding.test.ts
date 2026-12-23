@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Keypair } from "@stellar/stellar-sdk";
-import { buildEvmBurnIntent, decodeBurnMessageV2, mockBurnMessage, parseForwarderHookData, SOURCES, STELLAR_TESTNET, hexToBytes, type BurnMessageV2 } from "@payline/chains";
+import { buildEvmBurnIntent, decodeBurnMessageV2, parseForwarderHookData, SOURCES, STELLAR_TESTNET, hexToBytes, type BurnMessageV2 } from "@payline/chains";
+import { mockBurnMessage } from "@payline/chains/testing";
 import { bearer, harness, truncate, url, type Harness } from "./helpers.js";
 
 interface FundingBody {

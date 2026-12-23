@@ -180,9 +180,22 @@ export class Leadership {
     return null;
   }
 
-  /** True while the lock is still held on its own connection. Never throws. */
-  async held(): Promise<boolean> {
-    if (this.#lost || this.#released) return false;
+  #checking: Promise<boolean> | null = null;
+
+  /**
+   * True while the lock is still held on its own connection. Never throws.
+   * Callers at the same moment (each worker loop asks before its step) share
+   * one check: a pg client runs one query at a time.
+   */
+  held(): Promise<boolean> {
+    if (this.#lost || this.#released) return Promise.resolve(false);
+    this.#checking ??= this.#check().finally(() => {
+      this.#checking = null;
+    });
+    return this.#checking;
+  }
+
+  async #check(): Promise<boolean> {
     const key = this.#key;
     const classid = (key >> 32n) & 0xffffffffn;
     const objid = key & 0xffffffffn;
@@ -211,6 +224,8 @@ export class Leadership {
   async release(): Promise<void> {
     if (this.#released) return;
     this.#released = true;
+    // Let a check already running on the connection finish before the connection is handed back.
+    await this.#checking?.catch(() => undefined);
     if (this.#lost) {
       this.#client.release(this.#lost);
       return;

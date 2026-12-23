@@ -94,7 +94,7 @@ No new features after this point. Only the items in this plan and fixes.
 ### Step 6: SDK, docs, deploy, video (27-28 Dec)
 - [x] `@payline/sdk` generated types + client + `verifyWebhook()` (16 Dec, done early): types from `openapi.yaml` with a drift test, payout methods with `PaylineError`, `raw` for every route, Web Crypto `verifyWebhook()` checked against real deliveries; private until we publish
 - [x] README in the judges' order (16 Dec): a quick live check first (an agent pays a bank over x402), a status column on every surface, and what is live, built but not yet run on testnet, and not built, said plainly
-- [ ] Docs page; AGENTS.md (optional, not built)
+- [x] AGENTS.md (notes for AI coding assistants). [ ] A developer docs page: not built; `API.md`, `openapi.yaml` and the SDK README cover the API
 - [x] Hosted demo payroll (22 Dec): a separate hosted deployment (`PAYLINE_ENV=hosted`, `deploy/hosted.json`) with its own registry `CCNZ52VEBRMEXLNKOUWJS7Q4O4K4Z6Y6V2L6BNMYPIWCJT5TJE2HHOZ3` whose admin is not its treasury; `pnpm seed:demo` signs invites on chain with that admin; `POST /v1/demo/payroll` and the "Run the demo payroll" card on /demo pay the seeded team, signed by the API with the treasury key only (live run `8e955024aa77…`). VPS files in `deploy/vps` (Compose, Caddy, `pnpm hosted:env`), image built by GitHub Actions
 - [ ] Balance mode: not built, and not before 29 Dec (needs the smart account as the employer treasury and an API signing path). Deposit mode stays the only funding mode
 - [x] `/judge` page (21 Dec): one click runs the live checks (`verify_receipt_proof` on testnet, the API refusing an agent over its cap), five refused attacks, every proven transaction linked; drift test against `deploy/testnet.json`. `ROADMAP.md` written
@@ -104,8 +104,9 @@ No new features after this point. Only the items in this plan and fixes.
 - [x] Pre-hosting audit (21 Dec, PR #5) and testnet redeploy: `payline_registry` `CBQEWOQEK4E25HB2WOOVEVTTP3BLCBWRKCQL5ZV2Z7BELXXPVARWDGR6`, `payline_bank_proof` `CAX2GBGRDXNQWYV4F5S745KMHKX6THADAIIQHOYMVUEJJIOHPMFTWJ2U` and a new treasury kit; every live smoke rerun on them (registry, treasury account, anchor with a bank proof, SEP-6/24/31, API key, payouts, payroll, x402 agent, private receipt), `/judge` evidence updated. The CCTP funding run (18 Dec) does not touch the registry
 - [x] Full anchor standards (21 Dec): SEP-6 withdraw with no amount (memo first, the quote fixed for what arrives, anything else returned), SEP-9 fields on `/sep6/withdraw`; every SEP-6 and SEP-24 withdrawal check of the suite passes (deposits are not offered); `pnpm smoke:sep` paid live through SEP-6, 24 and 31 with bank proofs
 - [x] Deploy setup for the API, anchor and MCP server (16 Dec): one `Dockerfile`, `PORT` from the host, proxy hop counts for the rate limits, every setting in `DEPLOY.md`; nothing deployed yet
-- [ ] Web on Vercel (live at https://payline.r3ta.xyz, 19 Dec), API, anchor and MCP server on Railway at `api.`, `anchor.` and `mcp.payline.r3ta.xyz`
-- [ ] Demo video under 3 minutes; check git history for secrets
+- [x] Web on Vercel (live at https://payline.r3ta.xyz, 19 Dec); API, anchor and MCP server on a VPS with Docker Compose and Caddy (`deploy/vps`, 22 Dec) at `api.`, `anchor.` and `mcp.payline.r3ta.xyz`. The hosted registry is `CCSVKSGEU2JJBP5NLHEW2WGCIUMTO7CFLPG5FBXXSJPBHMQEJE4BVYHJ` (`deploy/hosted.json`); the anchor renews its storage hourly (23 Dec)
+- [x] Git history checked for secrets (23 Dec audit): no secret keys in the tree or history
+- [ ] Demo video under 3 minutes
 
 ### Step 6b: Treasury funding over CCTP, Could (16 Dec)
 - [x] `packages/chains`: Circle CCTP V2 inbound to Stellar (burn calls with the CctpForwarder hook, V2 message decoder and checks, attestation client, `mint_and_forward` sender), Circle's testnet addresses only, from Circle's docs

@@ -10,6 +10,7 @@ import { SnarkjsProver } from "@payline/zk/snarkjs";
 import type { FastifyInstance } from "fastify";
 import { AnchorClient } from "./anchor.js";
 import { CachedReceiptReader, RpcReceiptReader } from "./chain-receipts.js";
+import { PgRateStore } from "./rate-limit.js";
 import { LocalFacilitator } from "./local-facilitator.js";
 import { Authenticator } from "./auth.js";
 import { Banks } from "./banks.js";
@@ -137,7 +138,7 @@ export async function createRuntime(config: ApiConfig, options: RuntimeOptions =
 
   // Likewise the x402 facilitator: x402 routes answer 503 x402_unavailable until it has been reached once.
   // With X402_FACILITATOR_SECRET, PayLine settles payments itself (see local-facilitator.ts); otherwise at FACILITATOR_URL.
-  const localFacilitator = config.localFacilitator ? new LocalFacilitator(config.localFacilitator, { rpcUrl: config.rpcUrl }) : undefined;
+  const localFacilitator = config.localFacilitator ? new LocalFacilitator(config.localFacilitator, { rpcUrl: config.rpcUrl, store: new PgRateStore(db) }) : undefined;
   const facilitatorName = localFacilitator ? `PayLine's own (${localFacilitator.address})` : config.facilitatorUrl;
   const resourceServer = new x402ResourceServer(localFacilitator ?? new HTTPFacilitatorClient({ url: config.facilitatorUrl })).register(
     X402_NETWORK,

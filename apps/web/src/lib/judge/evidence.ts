@@ -22,6 +22,12 @@ export const REGISTRY = {
   treasury: "GBHT4FUDJDVIQQ4OAWZUWA5MLHAUKL7HOTQXCH7ANG4D5GJU5VFRMYIX",
 } as const;
 
+/** The hosted demo's registry (deploy/hosted.json), which the hosted API writes receipts to. */
+export const HOSTED_REGISTRY_ID = "CCSVKSGEU2JJBP5NLHEW2WGCIUMTO7CFLPG5FBXXSJPBHMQEJE4BVYHJ";
+
+/** The only contracts /api/zk-verify asks: PayLine's own registries, so the route isn't a free simulator for any contract. */
+export const VERIFIABLE_REGISTRIES: ReadonlySet<string> = new Set([REGISTRY.contractId, HOSTED_REGISTRY_ID]);
+
 export interface EvidenceLink {
   readonly label: string;
   readonly href: string;
