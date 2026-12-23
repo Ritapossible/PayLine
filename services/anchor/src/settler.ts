@@ -8,6 +8,7 @@ import {
   deferPayout,
   getQuote,
   payoutsIn,
+  toPayout,
   transition,
   updateBankStatus,
   type PayoutRow,
@@ -74,6 +75,7 @@ export class Settler {
         ["settled", each("settled", (p) => this.#sendToBank(p))],
         ["paying_bank", each("paying_bank", (p) => this.#checkBank(p))],
         ["refunding", each("refunding", (p) => this.#refund(p))],
+        ["private receipts", () => this.#commitEarlierReceipts()],
       ],
       this.#o.log,
     );
@@ -343,15 +345,41 @@ export class Settler {
    * is paid either way, so a refusal is logged and never stops it. A busy
    * chain retries on the next tick like any other step.
    */
-  async #commitReceipt(payout: PayoutRow, proofSecret: string): Promise<void> {
+  async #commitReceipt(payout: PayoutRow, proofSecret: string): Promise<boolean> {
     try {
       await this.#o.chain.once(payout.id, "commit_receipt", () =>
         this.#o.chain.prepareContractCall(this.#o.settler, this.#o.contractId, "commit_receipt", commitReceiptArgs(proofSecret, payout.muxId)),
       );
+      return true;
     } catch (error) {
       if (error instanceof ChainBusy) throw error;
-      if (error instanceof SimulationRefused && registryErrorCode(error.message) === RegistryError.AlreadyCommitted) return;
+      if (error instanceof SimulationRefused && registryErrorCode(error.message) === RegistryError.AlreadyCommitted) return false;
       this.#o.log?.(`${payout.id}: private-receipt commit skipped: ${error instanceof Error ? error.message : String(error)}`);
+      return false;
+    }
+  }
+
+  /** Paid payouts the tree turned down for good (already committed, or refused); asked again only after a restart. */
+  readonly #notCommittable = new Set<string>();
+
+  /**
+   * Adds receipts paid before PROOF_SECRET was set (or whose commit was
+   * skipped) to the private-receipt tree, a few per pass, newest first.
+   */
+  async #commitEarlierReceipts(): Promise<void> {
+    const secret = this.#o.proofSecret;
+    if (!secret) return;
+    const { rows } = await this.#o.db.query(
+      `select p.* from payouts p
+        where p.status = 'paid'
+          and not exists (select 1 from chain_ops o where o.subject = p.id and o.kind = 'commit_receipt' and o.status in ('prepared', 'succeeded', 'failed'))
+          and not (p.id = any($1::text[]))
+        order by p.updated_at desc limit 5`,
+      [[...this.#notCommittable]],
+    );
+    for (const payout of rows.map((r) => toPayout(r as Parameters<typeof toPayout>[0]))) {
+      const committed = await this.#commitReceipt(payout, secret);
+      if (!committed) this.#notCommittable.add(payout.id);
     }
   }
 

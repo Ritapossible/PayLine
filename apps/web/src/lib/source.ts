@@ -1,4 +1,5 @@
 import { Payline, PaylineError } from "@payline/sdk";
+import type { PrivateProof, ProofRanges } from "./private-proof";
 import { bearerFetch } from "./auth-fetch";
 import { signingKeyFromToml } from "./toml";
 import type {
@@ -102,6 +103,8 @@ export interface DataSource {
   /** Totals over every payout, counted on the server. */
   payoutSummary(): Promise<PayoutSummary>;
   receipt(payoutId: string): Promise<Receipt>;
+  /** A zero-knowledge proof that a paid receipt falls in these ranges, without naming it. */
+  privateProof(payoutId: string, ranges: ProofRanges): Promise<PrivateProof>;
   payees(): Promise<Payee[]>;
   invitePayee(input: { owner: string; kind: "human" | "agent"; agent?: string }): Promise<PreparedTransaction>;
   registerBankAccount(input: BankAccountInput): Promise<RegisteredBankAccount>;
@@ -219,6 +222,8 @@ export class LiveSource implements DataSource {
     return { data: answer.data, next_cursor: answer.next_cursor ?? null };
   };
   receipt = (payoutId: string) => this.client.receipts.get(payoutId);
+  privateProof = async (payoutId: string, ranges: ProofRanges) =>
+    (await unwrap(this.raw.GET("/v1/receipts/{id}/private-proof", { params: { path: { id: payoutId }, query: { ...ranges } } }))) as unknown as PrivateProof;
   payees = async () => (await unwrap(this.raw.GET("/v1/payees"))).data;
   invitePayee = (input: { owner: string; kind: "human" | "agent"; agent?: string }) => unwrap(this.raw.POST("/v1/payees", { body: input }));
   registerBankAccount = (input: BankAccountInput) => unwrap(this.raw.POST("/v1/bank-accounts", { body: input }));

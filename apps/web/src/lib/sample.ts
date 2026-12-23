@@ -2,6 +2,7 @@
 // Every screen in sample mode carries a "Sample data" badge. Nothing here
 // touches the network, and none of these accounts or hashes exist on-chain.
 
+import type { PrivateProof } from "./private-proof";
 import { bps, fromUnits, toUnits, USDC_DECIMALS } from "./money";
 import type { BankAccountInput, DataSource, PayoutPage, PayrollLineInput } from "./source";
 import type {
@@ -523,6 +524,10 @@ export class SampleSource implements DataSource {
 
   async sendEmailInvite(): Promise<PreparedTransaction> {
     throw new Error(SAMPLE_ONLY);
+  }
+
+  async privateProof(): Promise<PrivateProof> {
+    throw new Error("Sample mode has no real receipts. Sign in and pay out once to prove your own.");
   }
 
   async signOut(): Promise<void> {}

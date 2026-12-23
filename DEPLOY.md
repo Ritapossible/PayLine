@@ -192,6 +192,30 @@ Restore into an empty database with
 about 3. `PAYLINE_ENV=hosted pnpm setup:testnet` tops it up again (it buys test
 USDC with friendbot XLM); nothing on the server changes.
 
+## Private receipts on the hosted site
+
+The hosted registry was deployed from the same contract, so it already has the
+private-receipt tree and `verify_receipt_proof`. Turning it on takes one shared
+secret on the anchor and the API, the same value in both, made on the VPS and
+never printed:
+
+```sh
+cd /opt/payline/vps/secrets
+S=$(openssl rand -hex 32)
+for f in anchor.env api.env; do grep -q '^PROOF_SECRET=' "$f" || echo "PROOF_SECRET=$S" >> "$f"; done
+unset S
+cd .. && docker compose up -d anchor api
+```
+
+Never change it afterwards: proofs for receipts already in the tree need the
+same value. Within a minute the anchor commits paid payouts to the tree, five
+per pass, earlier ones included. `https://api.payline.r3ta.xyz/health` then
+shows `"private_receipts": true`, and every paid payout in the dashboard gets a
+**Private receipt** card: it makes the proof and has the contract check it,
+plus a tampered copy it must refuse. The check runs through the site's
+`POST /api/zk-verify` (a simulation of `verify_receipt_proof` on testnet;
+nothing is signed).
+
 ## Test USDC faucet
 
 People who sign in with email or Google get a passkey wallet, a contract

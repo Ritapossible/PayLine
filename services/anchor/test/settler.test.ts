@@ -130,6 +130,45 @@ describe.skipIf(!url)("settler retries, refunds and support", () => {
     await db.query("truncate deposits, payouts, quotes, chain_ops restart identity cascade");
   });
 
+  it("commits receipts paid before private receipts were on, once each, and leaves ones the tree refuses alone", async () => {
+    const withProofs = new Settler({
+      db,
+      chain: chain as unknown as Chain,
+      rail,
+      contractId: CONTRACT,
+      settler: Keypair.random(),
+      anchor,
+      feesAccount: Keypair.random().publicKey(),
+      usdc: new Asset("USDC", "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"),
+      senderName: "Payline",
+      proofSecret: "p".repeat(32),
+    });
+    const earlier = await funded("b3-earlier-paid");
+    await db.query("update payouts set status = 'paid', deposit_tx = null where id = $1", [earlier.id]);
+    const done = await funded("b3-already-committed");
+    await db.query("update payouts set status = 'paid' where id = $1", [done.id]);
+    // done's commit already landed: the anchor knows from its own record and asks nothing.
+    await db.query(
+      "insert into chain_ops (subject, kind, tx_hash, envelope_xdr, max_time, status) values ($1, 'commit_receipt', $2, 'x', now(), 'succeeded')",
+      [done.id, "cd".repeat(32)],
+    );
+    await withProofs.tick();
+    expect(chain.ops).toEqual(["commit_receipt:commit_receipt"]);
+
+    // Already in the tree (committed by an earlier run): not asked again by this process.
+    await db.query("delete from chain_ops");
+    chain.ops.length = 0;
+    chain.fail.set("commit_receipt", () => new SimulationRefused("HostError: Error(Contract, #21)"));
+    await withProofs.tick();
+    chain.fail.clear();
+    await withProofs.tick();
+    expect(chain.ops).toEqual([]);
+
+    // Without PROOF_SECRET nothing is committed.
+    await settler().tick();
+    expect(chain.ops).toEqual([]);
+  });
+
   it("waits out an RPC outage instead of parking the payout for support", async () => {
     const payout = await funded("b3-busy");
     chain.fail.set("record_payout", () => Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } }));

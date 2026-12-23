@@ -1948,6 +1948,9 @@ components:
                         type: [string, "null"]
                         enum: [failed, null]
                         description: Set to failed once a pass of this loop has failed (when is last_error_at); the error text is only in the logs.
+        x402_facilitator: { type: object, description: The x402 facilitator this API settles agent payments with }
+        faucet: { type: string, description: The test USDC faucet's public account, when the faucet is on }
+        private_receipts: { type: boolean, description: "Whether GET /v1/receipts/{id}/private-proof is on (PROOF_SECRET set)" }
         network: { $ref: "#/components/schemas/Network" }
 
     Error:

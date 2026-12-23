@@ -217,7 +217,7 @@ export function buildServer(o: ServerOptions): FastifyInstance {
           ),
         }
       : null;
-    return reply.status(dbUp ? 200 : 503).send({ ok: dbUp, database: dbUp ? "up" : "down", worker, ...(o.x402Facilitator ? { x402_facilitator: o.x402Facilitator } : {}), ...(o.faucet ? { faucet: o.faucet.account } : {}) });
+    return reply.status(dbUp ? 200 : 503).send({ ok: dbUp, database: dbUp ? "up" : "down", worker, ...(o.x402Facilitator ? { x402_facilitator: o.x402Facilitator } : {}), ...(o.faucet ? { faucet: o.faucet.account } : {}), private_receipts: !!o.payouts?.privateProofs });
   });
 
   app.get("/.well-known/stellar.toml", (_request, reply) =>

@@ -51,8 +51,13 @@ const bytes = (hex: string) => xdr.ScVal.scvBytes(Buffer.from(hex, "hex"));
 const u256 = (hex: string) => nativeToScVal(BigInt(hex), { type: "u256" });
 const i128 = (v: string) => nativeToScVal(BigInt(v), { type: "i128" });
 
-export function proofArg(): xdr.ScVal {
-  const p = PRIVATE_RECEIPT.proof;
+export interface ProofHex {
+  readonly a: string;
+  readonly b: string;
+  readonly c: string;
+}
+
+export function proofArg(p: ProofHex = PRIVATE_RECEIPT.proof): xdr.ScVal {
   return struct({ a: bytes(p.a), b: bytes(p.b), c: bytes(p.c) });
 }
 
@@ -78,6 +83,25 @@ export interface ZkCheckResult {
   readonly contractId: string;
   readonly checkedAt: string;
   readonly latestLedger: number;
+}
+
+/**
+ * Simulates verify_receipt_proof(proof, claim) on any registry contract on
+ * testnet: true or false from the contract itself. Nothing is signed or sent.
+ */
+export async function verifyOnChain(contractId: string, proof: ProofHex, claim: ReceiptClaim, server = new rpc.Server(RPC_URL)): Promise<{ verified: boolean; latestLedger: number }> {
+  const source = new Account(REGISTRY.treasury, "0");
+  const tx = new TransactionBuilder(source, { fee: BASE_FEE, networkPassphrase: Networks.TESTNET })
+    .addOperation(new Contract(contractId).call("verify_receipt_proof", proofArg(proof), claimArg(claim)))
+    .setTimeout(30)
+    .build();
+  const sim = await server.simulateTransaction(tx);
+  if (rpc.Api.isSimulationError(sim)) throw new Error(`simulation failed: ${sim.error}`);
+  const value = sim.result?.retval;
+  if (value === undefined) throw new Error("the contract returned nothing");
+  const verified = scValToNative(value);
+  if (typeof verified !== "boolean") throw new Error("the contract did not return true or false");
+  return { verified, latestLedger: sim.latestLedger };
 }
 
 /** Simulates verify_receipt_proof on testnet. Throws if the RPC cannot answer. */

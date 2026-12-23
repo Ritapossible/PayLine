@@ -1,5 +1,6 @@
 "use client";
 
+import { PrivateProofCard } from "@/components/app/private-proof";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -233,6 +234,7 @@ export default function PayoutDetail() {
               </dl>
             </Card>
           )}
+          {receipt && payout.status === "paid" && <PrivateProofCard payoutId={payout.id} receipt={receipt} />}
           <Card className="p-6">
             <div className="flex items-center justify-between">
               <p className="font-semibold">On-chain proof</p>
