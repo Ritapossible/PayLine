@@ -1,7 +1,9 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { ArrowLeft } from "lucide-react";
 import { LogoMark } from "@/components/logo";
 import { Button, Field, Input, Notice, cx } from "@/components/ui";
 import { useAccount } from "@/lib/account";
@@ -70,7 +72,14 @@ export default function WelcomePage() {
   return (
     <div className="grid min-h-dvh lg:grid-cols-[1fr_1.05fr]">
       <div className="flex flex-col px-6 py-8 sm:px-12">
-        <LogoMark className="size-9" />
+        <div className="flex items-center justify-between">
+          <Link href="/" aria-label="PayLine home">
+            <LogoMark className="size-9" />
+          </Link>
+          <Link href="/" className="inline-flex items-center gap-2 text-sm text-muted hover:text-ink">
+            <ArrowLeft className="size-4" aria-hidden /> Back to PayLine
+          </Link>
+        </div>
         <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center py-10">
           <div className="relative mb-8 h-40 overflow-hidden rounded-[var(--radius-card)] bg-canvas lg:hidden">
             <img src={photo.src} alt={photo.alt} className="absolute inset-0 size-full object-cover" style={{ objectPosition: photo.position }} />
