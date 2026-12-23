@@ -88,9 +88,12 @@ fn legs(r: &Run, split: impl Fn(u32) -> u32) -> Vec<PayrollLeg> {
         bank[..4].copy_from_slice(&i.to_be_bytes());
         bank[4] = 1;
         let bank_ref = BytesN::from_array(env, &bank);
-        let id = r
-            .client
-            .invite_payee(&r.treasury, &Address::generate(env), &PayeeKind::Human, &None);
+        let id = r.client.invite_payee(
+            &r.treasury,
+            &Address::generate(env),
+            &PayeeKind::Human,
+            &None,
+        );
         r.client.accept_invite(
             &id,
             &Destination {
@@ -199,7 +202,9 @@ fn measure(name: &str, split: impl Fn(u32) -> u32) {
     // network's per-invocation limits by `Env::default()`, and to 85% of
     // them by the asserts below, from the metered resources of this one call.
     r.env.cost_estimate().budget().reset_unlimited();
-    let spent = r.client.run_payroll(&r.treasury, &1, &0, &legs, &CBN, &20_261_231u32);
+    let spent = r
+        .client
+        .run_payroll(&r.treasury, &1, &0, &legs, &CBN, &20_261_231u32);
     let used = r.env.cost_estimate().resources();
     assert!(spent > 0);
     assert_eq!(r.client.run(&r.treasury, &1, &0), Some(MAX_LEGS));
@@ -331,7 +336,8 @@ fn wasm_fifty_split_legs_fit_one_transaction() {
     };
     let legs = legs(&r, |_| 5_000);
     r.env.cost_estimate().budget().reset_unlimited();
-    r.client.run_payroll(&r.treasury, &1, &0, &legs, &CBN, &20_261_231u32);
+    r.client
+        .run_payroll(&r.treasury, &1, &0, &legs, &CBN, &20_261_231u32);
     let used = r.env.cost_estimate().resources();
     let limit = InvocationResourceLimits::mainnet();
     std::println!(

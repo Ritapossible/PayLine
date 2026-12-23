@@ -44,6 +44,7 @@ interface TxBody {
   xdr: string;
   hash: string;
   error_code: string | null;
+  payee_id?: number | null;
 }
 
 describe.skipIf(!url)("passkey wallets", () => {

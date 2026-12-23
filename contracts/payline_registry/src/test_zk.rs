@@ -277,7 +277,9 @@ fn only_the_settler_commits_a_payout_and_only_the_owner_a_payroll_leg() {
     s.env.mock_all_auths();
     let owner = Address::generate(&s.env);
     let wallet = Address::generate(&s.env);
-    let payee = s.client.invite_payee(&s.treasury, &owner, &PayeeKind::Human, &None);
+    let payee = s
+        .client
+        .invite_payee(&s.treasury, &owner, &PayeeKind::Human, &None);
     s.client.accept_invite(
         &payee,
         &Destination {
@@ -298,7 +300,8 @@ fn only_the_settler_commits_a_payout_and_only_the_owner_a_payroll_leg() {
             quote_id: String::from_str(&s.env, ""),
         },
     ];
-    s.client.run_payroll(&s.treasury, &1, &0, &legs, &CBN, &20_261_215);
+    s.client
+        .run_payroll(&s.treasury, &1, &0, &legs, &CBN, &20_261_215);
     let leg = ReceiptSource::Payroll(1, payee);
     for who in [&s.settler, &stranger] {
         s.env.mock_auths(&[MockAuth {

@@ -116,7 +116,9 @@ fn setup<'a>() -> Setup<'a> {
 
 fn add_human(s: &Setup, naira_bps: u32, bank_no: u8) -> u32 {
     let owner = Address::generate(&s.env);
-    let id = s.client.invite_payee(&s.treasury, &owner, &PayeeKind::Human, &None);
+    let id = s
+        .client
+        .invite_payee(&s.treasury, &owner, &PayeeKind::Human, &None);
     s.client.accept_invite(
         &id,
         &Destination {
@@ -191,7 +193,8 @@ fn receipts_carry_the_oracle_rate() {
         leg(&s, ada, 1000 * USDC, 7000, 1, 110_617_500),
         leg(&s, chika, 200 * USDC, 0, 2, 0),
     ];
-    s.client.run_payroll(&s.treasury, &1, &0, &legs, &CBN, &20_261_215);
+    s.client
+        .run_payroll(&s.treasury, &1, &0, &legs, &CBN, &20_261_215);
     assert_eq!(
         s.client
             .receipt(&ReceiptSource::Payroll(1, ada))
@@ -240,7 +243,8 @@ fn a_quote_far_from_the_oracle_is_refused_in_either_direction() {
     // 100 USDC for 1500 NGN per USD: 6.25% fewer naira than the oracle.
     let low = vec![&s.env, leg(&s, ada, 100 * USDC, 10_000, 1, 15_000_000)];
     assert_eq!(
-        s.client.try_run_payroll(&s.treasury, &1, &0, &low, &CBN, &20_261_215),
+        s.client
+            .try_run_payroll(&s.treasury, &1, &0, &low, &CBN, &20_261_215),
         Err(Ok(Error::RateOffOracle))
     );
     // And far more naira than the oracle is refused too: the inputs are wrong.
@@ -261,7 +265,8 @@ fn a_stale_or_missing_price_stops_naira_legs_but_not_usdc_legs() {
     assert_eq!(s.client.try_oracle_rate(), Err(Ok(Error::OracleStale)));
     let naira = vec![&s.env, leg(&s, ada, 100 * USDC, 10_000, 1, 15_802_500)];
     assert_eq!(
-        s.client.try_run_payroll(&s.treasury, &1, &0, &naira, &CBN, &20_261_215),
+        s.client
+            .try_run_payroll(&s.treasury, &1, &0, &naira, &CBN, &20_261_215),
         Err(Ok(Error::OracleStale))
     );
     assert_eq!(
@@ -270,7 +275,8 @@ fn a_stale_or_missing_price_stops_naira_legs_but_not_usdc_legs() {
     );
     // A run with no naira leg needs no oracle.
     let usdc_only = vec![&s.env, leg(&s, chika, 100 * USDC, 0, 2, 0)];
-    s.client.run_payroll(&s.treasury, &2, &0, &usdc_only, &CBN, &20_261_215);
+    s.client
+        .run_payroll(&s.treasury, &2, &0, &usdc_only, &CBN, &20_261_215);
 
     // A fresh naira price alone is not enough: the USDC price is stale too.
     s.feeds
@@ -280,7 +286,8 @@ fn a_stale_or_missing_price_stops_naira_legs_but_not_usdc_legs() {
     s.feeds
         .usdc
         .set_price(&usdc_asset(&s.env), &ONE, &(NOW + 3_601));
-    s.client.run_payroll(&s.treasury, &1, &0, &naira, &CBN, &20_261_215);
+    s.client
+        .run_payroll(&s.treasury, &1, &0, &naira, &CBN, &20_261_215);
 }
 
 #[test]
@@ -365,7 +372,8 @@ fn reserves_follow_every_open_naira_leg() {
         leg(&s, tunde, 500 * USDC, 10_000, 2, 79_012_500),
         leg(&s, chika, 200 * USDC, 0, 3, 0),
     ];
-    s.client.run_payroll(&s.treasury, &1, &0, &legs, &CBN, &20_261_215);
+    s.client
+        .run_payroll(&s.treasury, &1, &0, &legs, &CBN, &20_261_215);
     let after_run = s.client.reserves();
     assert_eq!(after_run.owed_usdc, 1200 * USDC);
     assert_eq!(after_run.owed_kobo, 110_617_500 + 79_012_500);

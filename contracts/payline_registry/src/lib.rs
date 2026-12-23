@@ -941,7 +941,9 @@ impl PaylineRegistry {
     /// Number of legs settled in a run chunk, or none if it has not run.
     /// Legs paid in `employer`'s chunk `chunk` of run `run_id`, if it ran.
     pub fn run(env: Env, employer: Address, run_id: u64, chunk: u32) -> Option<u32> {
-        env.storage().persistent().get(&DataKey::Run(employer, run_id, chunk))
+        env.storage()
+            .persistent()
+            .get(&DataKey::Run(employer, run_id, chunk))
     }
 }
 
