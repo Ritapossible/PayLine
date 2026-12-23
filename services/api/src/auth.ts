@@ -65,6 +65,18 @@ export class Authenticator {
     }
   }
 
+  /** The Privy user and the email Privy verified, from a Privy identity token. */
+  async privyEmail(token: string): Promise<{ subject: string; email: string | null }> {
+    const { privy } = this.#o;
+    if (!privy) throw new ApiError("sign_in_unavailable", "email and Google sign-in are not set up on this server");
+    try {
+      return await privy.verifyIdentity(token);
+    } catch (error) {
+      if (error instanceof PrivyTokenError) throw new ApiError("unauthorized", error.message);
+      throw error;
+    }
+  }
+
   /** Any caller: an API key or a signed-in user. */
   async principal(authorization: string | undefined): Promise<Principal> {
     const token = bearer(authorization);

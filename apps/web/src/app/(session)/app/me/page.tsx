@@ -5,6 +5,7 @@ import { useState } from "react";
 import { BadgeCheck, Lock, Wallet } from "lucide-react";
 import { WalletSetup } from "@/components/app/wallet-setup";
 import { ErrorPanel, formatDate, LoadingCard, PayeeName, SectionTitle, SignerFeedback, SplitBar, useSignAndSubmit, useSignVerb } from "@/components/app/common";
+import { ReceivedInvites } from "@/components/app/received-invites";
 import { Button, Card, EmptyState, Field, Input, Notice, PageHeader, Select, StatusBadge, Table } from "@/components/ui";
 import { useData, useSession } from "@/lib/session";
 import { ngn, shortAddress, usdc } from "@/lib/money";
@@ -140,6 +141,7 @@ function NoWallet() {
         title="My pay"
         description="Your pay shows here once you have a wallet. Make a passkey wallet or link Freighter."
       />
+      <ReceivedInvites />
       <WalletSetup />
     </div>
   );
@@ -177,6 +179,8 @@ function MyPayFor({ viewer, session }: Pick<ReturnType<typeof useSession>, "view
           </>
         }
       />
+
+      <ReceivedInvites />
 
       {saved && <Notice tone="ok">Saved on-chain. The next payroll run pays to the new destination.</Notice>}
 

@@ -20,6 +20,8 @@ export interface PrivyApi {
   /** Opens Privy's email and Google modal; resolves once the person is signed in. */
   login(): Promise<void>;
   getAccessToken(): Promise<string | null>;
+  /** Privy's identity token, which carries the verified email; null when identity tokens are off. */
+  getIdentityToken(): Promise<string | null>;
   logout(): Promise<void>;
 }
 
@@ -29,6 +31,8 @@ export interface PrivyAuth {
   login(): Promise<void>;
   /** A fresh Privy access token, used as the bearer token on API calls. */
   getToken(): Promise<string>;
+  /** Privy's identity token (with the verified email), or null. */
+  identityToken(): Promise<string | null>;
   logout(): Promise<void>;
 }
 
@@ -36,6 +40,7 @@ const OFF: PrivyAuth = {
   configured: false,
   login: () => Promise.reject(new Error("Email and Google sign-in isn't set up here.")),
   getToken: () => Promise.reject(new Error("Email and Google sign-in isn't set up here.")),
+  identityToken: () => Promise.resolve(null),
   logout: () => Promise.resolve(),
 };
 
@@ -112,6 +117,7 @@ function ConfiguredProvider({ appId, children }: { appId: string; children: Reac
         if (!token) throw new Error("Your email or Google sign-in has ended. Sign in again.");
         return token;
       },
+      identityToken: async () => (await whenReady()).getIdentityToken(),
       logout: async () => (await whenReady()).logout(),
     }),
     [failed, whenReady],

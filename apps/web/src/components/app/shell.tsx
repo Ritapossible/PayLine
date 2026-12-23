@@ -3,33 +3,43 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowDownToLine, Code2, FileText, KeyRound, LayoutGrid, Link2, LogOut, Menu, Send, Users, Wallet, WalletCards, X } from "lucide-react";
+import { ArrowDownToLine, Code2, FileText, KeyRound, LayoutGrid, Link2, LogOut, Menu, Send, Settings, Users, Wallet, WalletCards, X } from "lucide-react";
 import { Logo } from "../logo";
 import { cx, Mono } from "../ui";
-import { useData, useSession } from "@/lib/session";
+import { useSession } from "@/lib/session";
 import { usePrivyAuth } from "@/lib/privy";
 import { errorMessage } from "@/lib/source";
-import type { Me } from "@/lib/types";
+import type { AccountKind, Me } from "@/lib/types";
+import { AccountProvider, useAccount } from "@/lib/account";
 import { shortAddress } from "@/lib/money";
 import { SETTLEMENT_LABEL } from "@/lib/types";
 
-const NAV = [
-  { href: "/app", label: "Overview", icon: LayoutGrid },
-  { href: "/app/payouts", label: "Payouts", icon: Send },
-  { href: "/app/payroll", label: "Payroll", icon: WalletCards },
-  { href: "/app/payees", label: "Payees", icon: Users },
-  { href: "/app/payslips", label: "Payslips", icon: FileText },
-  { href: "/app/me", label: "My pay", icon: Wallet },
-  { href: "/app/wallet", label: "Wallet", icon: KeyRound },
-  { href: "/app/fund", label: "Add from Base", icon: ArrowDownToLine },
-  { href: "/app/developers", label: "Developers", icon: Code2 },
-];
+const ITEM = {
+  overview: { href: "/app", label: "Overview", icon: LayoutGrid },
+  payouts: { href: "/app/payouts", label: "Payouts", icon: Send },
+  payroll: { href: "/app/payroll", label: "Payroll", icon: WalletCards },
+  team: { href: "/app/payees", label: "Team", icon: Users },
+  payslips: { href: "/app/payslips", label: "Payslips", icon: FileText },
+  myPay: { href: "/app/me", label: "My pay", icon: Wallet },
+  wallet: { href: "/app/wallet", label: "Wallet", icon: KeyRound },
+  fund: { href: "/app/fund", label: "Add from Base", icon: ArrowDownToLine },
+  developers: { href: "/app/developers", label: "Developers", icon: Code2 },
+  settings: { href: "/app/settings", label: "Settings", icon: Settings },
+};
+
+/** A business pays people; an individual gets paid. Agents and developers connect over MCP, x402 and API keys. */
+const NAV: Record<AccountKind | "choosing", (typeof ITEM)[keyof typeof ITEM][]> = {
+  business: [ITEM.overview, ITEM.payouts, ITEM.payroll, ITEM.team, ITEM.payslips, ITEM.wallet, ITEM.fund, ITEM.developers, ITEM.settings],
+  individual: [ITEM.overview, ITEM.payouts, ITEM.myPay, ITEM.payslips, ITEM.wallet, ITEM.fund, ITEM.settings],
+  choosing: [ITEM.overview, ITEM.settings],
+};
 
 function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
   const path = usePathname();
+  const { kind } = useAccount();
   return (
     <ul className="space-y-1">
-      {NAV.map(({ href, label, icon: Icon }) => {
+      {NAV[kind ?? "choosing"].map(({ href, label, icon: Icon }) => {
         const active = href === "/app" ? path === "/app" : path.startsWith(href);
         return (
           <li key={href}>
@@ -98,7 +108,7 @@ function LinkSignIn({ me, onLinked }: { me: Me; onLinked: () => void }) {
 function AccountCard() {
   const { session, account, signOut } = useSession();
   const router = useRouter();
-  const me = useData((s) => s.me());
+  const { me } = useAccount();
   const sample = session?.mode === "sample";
   const subject = account ?? me.data?.sign_in_methods.find((m) => m.provider === "stellar")?.subject ?? null;
   const viaEmail = session?.mode === "live" && session.via === "privy";
@@ -182,7 +192,26 @@ export function AppShell({ children }: { children: ReactNode }) {
     return <div className="grid min-h-dvh place-items-center text-sm text-muted">Loading…</div>;
   }
 
-  const sample = session.mode === "sample";
+  return (
+    <AccountProvider>
+      <Frame open={open} setOpen={setOpen}>
+        {children}
+      </Frame>
+    </AccountProvider>
+  );
+}
+
+/** Sends someone who hasn't chosen business or individual to the welcome step first. */
+function Frame({ open, setOpen, children }: { open: boolean; setOpen: (open: boolean) => void; children: ReactNode }) {
+  const { session } = useSession();
+  const { me, kind } = useAccount();
+  const router = useRouter();
+  const path = usePathname();
+  const choosing = session?.mode === "live" && !!me.data && kind === null;
+  useEffect(() => {
+    if (choosing && path !== "/app/welcome") router.replace("/app/welcome");
+  }, [choosing, path, router]);
+  const sample = session?.mode === "sample";
 
   return (
     <div className="min-h-dvh lg:grid lg:grid-cols-[264px_1fr]">

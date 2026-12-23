@@ -1,5 +1,6 @@
 "use client";
 
+import { EmailInvites } from "@/components/app/email-invites";
 import { useState, type FormEvent } from "react";
 import { Bot, Lock, ShieldAlert, UserPlus, UserRound } from "lucide-react";
 import { ErrorPanel, LoadingCard, PayeeName, SectionTitle, SignerFeedback, SplitBar, useEmployer, useSignAndSubmit, useSignVerb } from "@/components/app/common";
@@ -102,7 +103,7 @@ export default function Payees() {
 
   return (
     <div className="space-y-8">
-      <PageHeader back={{ href: "/app", label: "Overview" }} eyebrow="Payroll" title="Payees" description="People and agents you pay. You invite them; they decide where their pay goes." />
+      <PageHeader back={{ href: "/app", label: "Overview" }} eyebrow="Payroll" title="Team" description="Invite people by email. They choose where their pay goes." />
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_16rem] 2xl:grid-cols-[2.1fr_1fr]">
         <div>
@@ -114,7 +115,7 @@ export default function Payees() {
             <Card className="overflow-hidden">
               {data.data.length === 0 ? (
                 <EmptyState icon={<UserPlus className="size-5" />} title="No payees yet">
-                  Invite someone by their Stellar address to start.
+                  Invite someone by email to start.
                 </EmptyState>
               ) : (
                 <Table head={["Payee", "Split", "Paid into", "Status"]}>
@@ -160,35 +161,42 @@ export default function Payees() {
         </div>
 
         <div className="space-y-4">
-          <SectionTitle>Invite a payee</SectionTitle>
-          <Card className="p-6">
-            <form onSubmit={invite} className="space-y-4">
-              <div className="grid grid-cols-2 gap-2 rounded-full bg-canvas p-1">
-                {(["human", "agent"] as const).map((k) => (
-                  <button
-                    key={k}
-                    type="button"
-                    onClick={() => setKind(k)}
-                    className={cx("flex items-center justify-center gap-2 rounded-full py-2 text-sm font-medium transition-colors", kind === k ? "bg-card shadow-sm" : "text-muted")}
-                  >
-                    {k === "human" ? <UserRound className="size-4" aria-hidden /> : <Bot className="size-4" aria-hidden />}
-                    {k === "human" ? "Person" : "Agent"}
-                  </button>
-                ))}
-              </div>
-              <Field label={kind === "agent" ? "Owner's Stellar address" : "Their Stellar address"} hint={kind === "agent" ? "The agent's owner. They choose where its pay goes." : "They accept and choose their own split."}>
-                <Input value={owner} onChange={(e) => setOwner(e.target.value)} placeholder="G… or C…" className="font-mono text-sm" spellCheck={false} />
-              </Field>
-              {kind === "agent" && (
-                <Field label="Agent's key" hint="The agent's own account. It can't change where its pay goes.">
-                  <Input value={agent} onChange={(e) => setAgent(e.target.value)} placeholder="G…" className="font-mono text-sm" spellCheck={false} />
+          <SectionTitle>Invite by email</SectionTitle>
+          <EmailInvites employer={!!treasury} onAdded={data.reload} />
+          <details className="group">
+            <summary className="cursor-pointer list-none text-sm font-medium text-muted hover:text-ink">
+              <span className="group-open:hidden">Invite by Stellar address or add an agent</span>
+              <span className="hidden group-open:inline">Invite by Stellar address</span>
+            </summary>
+            <Card className="mt-3 p-6">
+              <form onSubmit={invite} className="space-y-4">
+                <div className="grid grid-cols-2 gap-2 rounded-full bg-canvas p-1">
+                  {(["human", "agent"] as const).map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => setKind(k)}
+                      className={cx("flex items-center justify-center gap-2 rounded-full py-2 text-sm font-medium transition-colors", kind === k ? "bg-card shadow-sm" : "text-muted")}
+                    >
+                      {k === "human" ? <UserRound className="size-4" aria-hidden /> : <Bot className="size-4" aria-hidden />}
+                      {k === "human" ? "Person" : "Agent"}
+                    </button>
+                  ))}
+                </div>
+                <Field label={kind === "agent" ? "Owner's Stellar address" : "Their Stellar address"} hint={kind === "agent" ? "The agent's owner. They choose where its pay goes." : "They accept and choose their own split."}>
+                  <Input value={owner} onChange={(e) => setOwner(e.target.value)} placeholder="G… or C…" className="font-mono text-sm" spellCheck={false} />
                 </Field>
-              )}
-              <Button type="submit" className="w-full" busy={busy || signer.busy !== null}>
-                {verb === "sample" ? "Invite (sample)" : `Invite and ${verb}`}
-              </Button>
-            </form>
-          </Card>
+                {kind === "agent" && (
+                  <Field label="Agent's key" hint="The agent's own account. It can't change where its pay goes.">
+                    <Input value={agent} onChange={(e) => setAgent(e.target.value)} placeholder="G…" className="font-mono text-sm" spellCheck={false} />
+                  </Field>
+                )}
+                <Button type="submit" className="w-full" busy={busy || signer.busy !== null}>
+                  {verb === "sample" ? "Invite (sample)" : `Invite and ${verb}`}
+                </Button>
+              </form>
+            </Card>
+          </details>
           <SignerFeedback signer={signer} error={error} />
           {done && <Notice tone="ok">{done}</Notice>}
           <Card className="flex gap-3 p-5">

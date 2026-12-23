@@ -9,7 +9,7 @@ import { useData } from "@/lib/session";
 import { errorMessage } from "@/lib/source";
 
 /** The signed-in person's main wallet balance, first thing on the dashboard. A passkey wallet comes first. */
-export function WalletHero() {
+export function WalletHero({ title }: { title?: string } = {}) {
   const balances = useData((s) => s.balances());
   const { reload } = balances;
   useEffect(() => {
@@ -24,7 +24,7 @@ export function WalletHero() {
   return (
     <div className="relative overflow-hidden rounded-[var(--radius-card)] bg-ink p-7 text-white">
       <div className="flex items-center justify-between gap-3">
-        <p className="text-sm font-medium text-white/60">{main?.kind === "passkey_wallet" ? "Passkey wallet balance" : "Wallet balance"}</p>
+        <p className="text-sm font-medium text-white/60">{title ?? (main?.kind === "passkey_wallet" ? "Passkey wallet balance" : "Wallet balance")}</p>
         <button
           type="button"
           onClick={reload}

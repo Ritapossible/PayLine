@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { PrivyProvider, useLogin, usePrivy } from "@privy-io/react-auth";
+import { PrivyProvider, useIdentityToken, useLogin, usePrivy } from "@privy-io/react-auth";
 import type { PrivyApi } from "./privy";
 
 interface Pending {
@@ -17,6 +17,10 @@ function loginError(code: string): Error {
 /** Reports Privy's login, token and logout functions once Privy is ready. */
 function Reporter({ onApi }: { onApi: (api: PrivyApi) => void }) {
   const { ready, authenticated, getAccessToken, logout } = usePrivy();
+  // Privy's signed identity token carries the verified email (when identity tokens are on in Privy's dashboard).
+  const { identityToken } = useIdentityToken();
+  const identity = useRef(identityToken);
+  identity.current = identityToken;
   // Read at call time: Privy may already hold a sign-in (after Google's redirect back, or an earlier try).
   const signedIn = useRef(authenticated);
   signedIn.current = authenticated;
@@ -47,6 +51,7 @@ function Reporter({ onApi }: { onApi: (api: PrivyApi) => void }) {
           login();
         }),
       getAccessToken,
+      getIdentityToken: () => Promise.resolve(identity.current),
       logout,
     });
   }, [ready, login, getAccessToken, logout, onApi]);

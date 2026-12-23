@@ -318,6 +318,9 @@ For each service, after it is running on its Railway domain:
 
 Set `API_CORS_ORIGINS=https://payline.r3ta.xyz` on the API, and add
 `https://payline.r3ta.xyz` to the allowed origins of Payline's Privy app.
+In the Privy dashboard, also turn on identity tokens ("Return user data in an
+identity token"): invites by email use the email Privy verified, which arrives
+only in that token.
 Passkeys are tied to the site's host name, so send everyone to
 `payline.r3ta.xyz` only (redirect the `vercel.app` domain to it in Vercel).
 

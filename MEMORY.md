@@ -197,6 +197,12 @@ Full Orbit asks for something built with what Stellar shipped in 2026: post-quan
 - **API keys:** `pl_test_` + 192 random bits, shown once, stored as SHA-256. Created and revoked only by a signed-in person (a key cannot manage keys). At most 20 active keys per organization. Revocation takes effect on the next request.
 - The dashboard sends bearer tokens, never cookies, and CORS allows only the origins in `API_CORS_ORIGINS`. Request bodies with unknown fields are refused, not silently trimmed.
 
+### Account types and invites by email (decided 23 Dec)
+- **Two account types, chosen at the first sign-in:** business (pays a team, invites by email, has Developers) or individual (gets paid, sends single payouts). Changeable in Settings. AI agents and developers don't get an account type: agents connect over MCP and x402, developers with API keys and the SDK.
+- **The email comes only from Privy's signed identity token** (`POST /v1/me/email`), for one of the person's own Privy sign-ins. The browser never states an email. One account per email (409).
+- **The employer never picks an address.** An email invite resolves to the invitee's own wallet (passkey wallet first, else their Stellar sign-in) on the server, and the on-chain `invite_payee` names that address. The invitee still accepts and chooses their destination with their own key.
+- A business without its own payroll contract can invite and send single payouts; adding people on-chain needs the payroll contract (one employer per contract). Self-serve contracts per business are on the roadmap.
+
 ### Wording
 - Every naira screen says: **"Live Stellar Testnet settlement · sandbox bank payout"**.
 - A payslip status reads "Settled on Stellar", then "Paid to bank".

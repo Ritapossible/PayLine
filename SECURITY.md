@@ -57,6 +57,10 @@ Fixed since the audit: webhooks refuse private, local, NAT64 and 6to4 addresses 
 
 **Sign-out ends the session on the server** (fixed 22 Dec). Signing out refuses that token at once on every copy of the API, and for email or Google sign-in it ends the Privy session, so tokens Privy refreshes it with are refused too. "Sign out on every device" refuses every token issued until then and every session PayLine has seen the person use. API keys are revoked from the dashboard.
 
+## Invites by email
+
+An employer types an email, never an address. The API finds the person by the email Privy signed for them (identity token, checked with Privy's keys and tied to the person's own sign-in) and uses the wallet from their own account. Someone who signs up with another person's email cannot claim it: Privy has to have verified it. The on-chain rule is unchanged: only the payee's own key accepts and sets where pay goes.
+
 ## Trust model: what each key can and cannot do
 
 The contracts limit what each key can do, but several facts on chain are still one key's word. This is the honest list for the registry (`contracts/payline_registry`), its bank-proof contract and the treasury account.

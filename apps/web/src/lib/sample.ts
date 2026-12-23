@@ -10,6 +10,8 @@ import type {
   DestinationInput,
   Me,
   PasskeyWallet,
+  EmailInvite,
+  ReceivedInvite,
   FaucetClaim,
   FundingIntent,
   FaucetState,
@@ -471,6 +473,8 @@ class SampleRefusal extends Error {
 
 const NO_PASSKEY = "Sample mode has no passkey wallet. Sign in with email or Google to make one.";
 
+const SAMPLE_ONLY = "Sample mode is read-only. Sign in to change your account.";
+
 export class SampleSource implements DataSource {
   readonly mode = "sample" as const;
   readonly labels = SAMPLE_LABELS;
@@ -480,9 +484,45 @@ export class SampleSource implements DataSource {
       id: "usr_sample",
       created_at: ago(60 * 24 * 30),
       sign_in_methods: [{ provider: "stellar", subject: TREASURY, linked_at: ago(60 * 24 * 30) }],
-      organization: { id: "org_sample", name: "Acme Foods (sample)", role: "owner" },
+      organization: { id: "org_sample", name: "Acme Foods (sample)", role: "owner", kind: "business" },
+      email: "finance@acme.example",
       network: NETWORK,
     } as Me;
+  }
+
+  async setAccountKind(): Promise<Me> {
+    throw new Error(SAMPLE_ONLY);
+  }
+
+  async renameOrganization(): Promise<Me> {
+    throw new Error(SAMPLE_ONLY);
+  }
+
+  async verifyEmail(): Promise<Me> {
+    return this.me();
+  }
+
+  async myInvites(): Promise<ReceivedInvite[]> {
+    return [];
+  }
+
+  async emailInvites(): Promise<EmailInvite[]> {
+    return [
+      { id: "inv_sample1", email: "ngozi@example.com", name: "Ngozi", state: "ready", owner: "CBNM2GO7XL2QZQUQRPIXTKCWBGCJO2O7G45O4EGGU76Q2TFDXFN5HUDP", sent_tx_id: null, created_at: ago(60 * 5) },
+      { id: "inv_sample2", email: "emeka@example.com", name: "Emeka", state: "waiting_for_signup", owner: null, sent_tx_id: null, created_at: ago(60 * 30) },
+    ];
+  }
+
+  async createEmailInvite(): Promise<EmailInvite> {
+    throw new Error(SAMPLE_ONLY);
+  }
+
+  async cancelEmailInvite(): Promise<void> {
+    throw new Error(SAMPLE_ONLY);
+  }
+
+  async sendEmailInvite(): Promise<PreparedTransaction> {
+    throw new Error(SAMPLE_ONLY);
   }
 
   async signOut(): Promise<void> {}

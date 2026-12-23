@@ -57,6 +57,8 @@ export const PUBLIC_LIMITS = {
   demo_payroll: 3,
   /** POST /v1/me/faucet, per person and per caller IP. Each person also gets one claim per day (faucet.ts). */
   faucet: 5,
+  /** POST /v1/email-invites, per person. */
+  invites: 60,
 } as const;
 
 export type LimitGroup = keyof typeof PUBLIC_LIMITS;

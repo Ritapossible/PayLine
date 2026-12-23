@@ -5,6 +5,7 @@ import { ArrowUpRight, Droplets, Lock, Send, UserPlus, WalletCards } from "lucid
 import { ErrorPanel, formatDate, LoadingCard, RefreshNote, SectionTitle, SettlementLine, TxLink, useEmployer } from "@/components/app/common";
 import { BalancesCard } from "@/components/app/balances";
 import { WalletHero } from "@/components/app/wallet-hero";
+import { ReceivedInvites } from "@/components/app/received-invites";
 import { FaucetCard } from "@/components/app/faucet";
 import { ButtonLink, Card, CopyButton, EmptyState, Mono, PageHeader, StatusBadge, Table } from "@/components/ui";
 import { useData, useSession } from "@/lib/session";
@@ -27,7 +28,7 @@ export default function Overview() {
   if (employer.error) return <ErrorPanel error={employer.error} retry={employer.reload} />;
   if (!data.data || !employer.data) return <LoadingCard rows={6} />;
   const { treasury } = employer.data;
-  if (!treasury) return <PayeeOverview {...data.data} />;
+  if (!treasury) return data.data.me.organization.kind === "business" ? <BusinessOverview {...data.data} /> : <PayeeOverview {...data.data} />;
   return <EmployerOverview {...data.data} treasury={treasury} runs={runs.data ?? []} runsError={runs.error} refreshError={data.refreshError} />;
 }
 
@@ -87,7 +88,81 @@ function RecentPayouts({ payouts }: { payouts: Payout[] }) {
   );
 }
 
-/** For an account that isn't the registry's employer: its own payouts, its pay, and how payroll reaches it. */
+/**
+ * A business that doesn't run a payroll contract yet: its wallet, its team
+ * (invited by email) and its single payouts. Payroll needs a payroll contract
+ * for the business, which the testnet pilot sets up on request.
+ */
+function BusinessOverview({ me, payouts, summary }: { me: Me; payouts: Payout[]; summary: PayoutSummary; payees: Payee[] }) {
+  const { account } = useSession();
+  const invites = useData((s) => s.emailInvites());
+  const team = invites.data ?? [];
+  const ready = team.filter((i) => i.state === "ready").length;
+  return (
+    <div className="space-y-8">
+      <PageHeader
+        eyebrow={me.organization.name}
+        title="Overview"
+        description="Your business wallet, your team and your payouts."
+        actions={
+          <>
+            <ButtonLink href="/app/payees" variant="secondary">
+              Invite by email
+            </ButtonLink>
+            <ButtonLink href="/app/payouts/new" arrow>
+              New payout
+            </ButtonLink>
+          </>
+        }
+      />
+
+      <div className="grid gap-4 lg:grid-cols-[1.25fr_1fr]">
+        <WalletHero title="Business wallet" />
+        <div className="grid grid-cols-2 gap-4">
+          <PaidCard summary={summary} />
+          <Link href="/app/payees" className="group">
+            <Card className="flex h-full flex-col justify-between p-4 transition-colors sm:p-5 group-hover:border-ink/30">
+              <p className="text-sm font-medium text-muted">Team</p>
+              <p className="tabular mt-2 text-lg font-semibold tracking-tight sm:text-2xl">{team.length}</p>
+              <p className="mt-1 text-sm text-muted">{ready > 0 ? `${ready} ready to add` : "invited by email"}</p>
+            </Card>
+          </Link>
+          <Link href="/app/payouts/new" className="group">
+            <Card className="flex h-full items-center gap-3 p-4 transition-colors sm:p-5 group-hover:border-ink/30">
+              <Send className="size-5" aria-hidden />
+              <span className="text-sm font-medium">Pay a bank account</span>
+            </Card>
+          </Link>
+          <Link href="/app/payees" className="group">
+            <Card className="flex h-full items-center gap-3 p-4 transition-colors sm:p-5 group-hover:border-ink/30">
+              <UserPlus className="size-5" aria-hidden />
+              <span className="text-sm font-medium">Invite by email</span>
+            </Card>
+          </Link>
+        </div>
+      </div>
+
+      <div className="grid gap-4 md:grid-cols-2">
+        <Card className="p-4 sm:p-5">
+          <p className="flex items-center gap-2 text-sm font-medium text-muted">
+            <WalletCards className="size-3.5" aria-hidden /> Payroll
+          </p>
+          <p className="mt-2 text-sm text-muted">Payroll runs from a payroll contract made for your business. On testnet, PayLine sets it up on request.</p>
+          <Link href="/demo#payroll" className="mt-3 inline-flex items-center gap-1 text-sm font-medium hover:underline">
+            See a live payroll run <ArrowUpRight className="size-3.5" aria-hidden />
+          </Link>
+        </Card>
+        <div id="free-funds" className="scroll-mt-24">
+          <FaucetCard account={account} />
+        </div>
+      </div>
+
+      <RecentPayouts payouts={payouts} />
+    </div>
+  );
+}
+
+/** For an individual: their own payouts, their pay, and how payroll reaches them. */
 function PayeeOverview({ me, payouts, summary, payees }: { me: Me; payouts: Payout[]; summary: PayoutSummary; payees: Payee[] }) {
   const { viewer, account } = useSession();
   const mine = payees.filter((p) => p.owner === viewer);
@@ -104,6 +179,8 @@ function PayeeOverview({ me, payouts, summary, payees }: { me: Me; payouts: Payo
           </ButtonLink>
         }
       />
+
+      <ReceivedInvites />
 
       <div className="grid gap-4 lg:grid-cols-[1.25fr_1fr]">
         <WalletHero />

@@ -165,6 +165,12 @@ Keys are self-serve in the dashboard (Settings, Developers). `pl_test_` keys onl
 | `POST /v1/me/faucet` | Sends a fixed amount of test USDC (25 by default) to the signed-in person's own passkey wallet; the caller chooses neither. One claim per person and per wallet per 24 hours, under a daily total for everyone. `201` with the transaction; `404` without a passkey wallet, `429` when already claimed or spent for today, `503` if it did not land (nothing recorded) |
 | `POST /v1/me/sign-out-everywhere` | Ends every session of the signed-in person, on every device, this one included. `204` |
 | `PATCH /v1/organization` | `{ name }` |
+| `PUT /v1/organization/kind` | `{ kind: "business" \| "individual" }`. Chosen at the first sign-in (`organization.kind` is `null` until then), changeable in Settings |
+| `POST /v1/me/email` | `{ identity_token }` (Privy's identity token) records the email Privy verified for this person. Only a token for one of the person's own Privy sign-ins counts; `409 email_in_use` if another account has the email |
+| `GET /v1/me/invites` | Businesses that invited this person's verified email, with each invite's state |
+| `GET /v1/email-invites`, `POST /v1/email-invites` | A business's open invites; invite `{ email, name? }` (business accounts only, one open invite per email, at most 200). States: `waiting_for_signup`, `waiting_for_wallet`, `ready`, `sent` |
+| `DELETE /v1/email-invites/{id}` | Cancels an invite. `204` |
+| `POST /v1/email-invites/{id}/send` | For the payroll employer, once the invitee has a wallet: the `invite_payee` transaction for the invitee's own address (their passkey wallet, else their Stellar sign-in), for the employer to sign |
 | `GET /v1/api-keys`, `POST /v1/api-keys`, `DELETE /v1/api-keys/{id}` | List, create (`{ name, daily_limit_ngn?, daily_limit_usdc? }`, secret returned once), revoke |
 | `PATCH /v1/api-keys/{id}` | `{ daily_limit_ngn?, daily_limit_usdc? }` sets or (with `null`) clears a key's daily limits |
 | `POST /v1/passkey-wallet/challenge` | A one-time challenge, valid five minutes, for a new passkey to sign |

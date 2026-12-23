@@ -333,6 +333,149 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
 
+  /v1/organization/kind:
+    put:
+      tags: [Accounts]
+      operationId: setAccountKind
+      summary: Make the account a business or an individual account
+      description: Chosen at the first sign-in and changeable in Settings. A business pays people and invites them by email; an individual gets paid and sends single payouts.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind]
+              additionalProperties: false
+              properties:
+                kind: { type: string, enum: [business, individual] }
+      responses:
+        "200": { $ref: "#/components/responses/Me" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/me/email:
+    post:
+      tags: [Accounts]
+      operationId: verifyMyEmail
+      summary: Record the email Privy verified for the signed-in person
+      description: >
+        Takes a Privy identity token (Privy signs it; turn on identity tokens in Privy's dashboard). Only an
+        email from a token for one of this person's own Privy sign-ins is stored. 409 if another account has it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [identity_token]
+              additionalProperties: false
+              properties:
+                identity_token: { type: string, maxLength: 16384 }
+      responses:
+        "200": { $ref: "#/components/responses/Me" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
+  /v1/me/invites:
+    get:
+      tags: [Accounts]
+      operationId: listMyInvites
+      summary: Businesses that invited the signed-in person's verified email
+      responses:
+        "200":
+          description: Open invites, newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, organization, state, created_at]
+                      properties:
+                        id: { type: string }
+                        organization: { type: string, description: The business's name }
+                        state: { $ref: "#/components/schemas/InviteState" }
+                        created_at: { type: string, format: date-time }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/email-invites:
+    get:
+      tags: [Accounts]
+      operationId: listEmailInvites
+      summary: The business's open invites by email
+      responses:
+        "200":
+          description: Open invites, newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/EmailInvite" } }
+        "401": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [Accounts]
+      operationId: createEmailInvite
+      summary: Invite someone by email
+      description: >
+        Business accounts only. PayLine finds the invitee by the email Privy verified for them and uses the
+        address from their own account (their passkey wallet, else their Stellar sign-in); the employer never
+        chooses it. The same email again returns the open invite (200).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              additionalProperties: false
+              properties:
+                email: { type: string, minLength: 3, maxLength: 254 }
+                name: { type: string, maxLength: 100 }
+      responses:
+        "200": { description: The invite already open for this email, content: { application/json: { schema: { $ref: "#/components/schemas/EmailInvite" } } } }
+        "201": { description: The new invite, content: { application/json: { schema: { $ref: "#/components/schemas/EmailInvite" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
+  /v1/email-invites/{id}:
+    delete:
+      tags: [Accounts]
+      operationId: cancelEmailInvite
+      summary: Cancel an invite
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Cancelled }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/email-invites/{id}/send:
+    post:
+      tags: [Accounts]
+      operationId: sendEmailInvite
+      summary: Prepare the on-chain invite for the invitee's own address
+      description: For the business that runs the payroll contract, once the invitee has a wallet (state ready). The employer signs the returned transaction.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "201": { $ref: "#/components/responses/PreparedTransaction" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
   /v1/api-keys:
     get:
       tags: [API keys]
@@ -1821,6 +1964,7 @@ components:
             - not_found
             - quote_expired
             - identity_in_use
+            - email_in_use
             - identity_conflict
             - idempotency_conflict
             - quote_used
@@ -1866,9 +2010,10 @@ components:
 
     Me:
       type: object
-      required: [id, created_at, sign_in_methods, organization]
+      required: [id, created_at, sign_in_methods, organization, email]
       properties:
-        id: { type: string }
+        id: { type: string, description: "The person's PayLine ID" }
+        email: { type: [string, "null"], description: The email Privy verified for this person (POST /v1/me/email); null until then }
         created_at: { type: string, format: date-time }
         sign_in_methods:
           type: array
@@ -1881,12 +2026,30 @@ components:
               linked_at: { type: string, format: date-time }
         organization:
           type: object
-          required: [id, name, role]
+          required: [id, name, role, kind]
           properties:
             id: { type: string }
             name: { type: string }
             role: { type: string, enum: [owner] }
+            kind: { type: [string, "null"], enum: [business, individual, null], description: Chosen at the first sign-in; null until then }
         network: { $ref: "#/components/schemas/Network" }
+
+    InviteState:
+      type: string
+      enum: [waiting_for_signup, waiting_for_wallet, ready, sent]
+      description: Waiting for the person to join, then to make a wallet; ready to send on chain; sent.
+
+    EmailInvite:
+      type: object
+      required: [id, email, name, state, owner, sent_tx_id, created_at]
+      properties:
+        id: { type: string }
+        email: { type: string }
+        name: { type: [string, "null"] }
+        state: { $ref: "#/components/schemas/InviteState" }
+        owner: { type: [string, "null"], description: "The invitee's own address (C... or G...), once they have one" }
+        sent_tx_id: { type: [string, "null"] }
+        created_at: { type: string, format: date-time }
 
     ApiKey:
       type: object

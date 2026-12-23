@@ -21,8 +21,13 @@ export interface Me {
   readonly userId: string;
   readonly createdAt: Date;
   readonly identities: readonly (Identity & { readonly createdAt: Date })[];
-  readonly organization: { readonly id: string; readonly name: string; readonly role: "owner" };
+  readonly organization: { readonly id: string; readonly name: string; readonly role: "owner"; readonly kind: AccountKind | null };
+  /** Set only from a Privy identity token (setVerifiedEmail), never typed in. */
+  readonly email: string | null;
 }
+
+export const ACCOUNT_KINDS = ["business", "individual"] as const;
+export type AccountKind = (typeof ACCOUNT_KINDS)[number];
 
 const DEFAULT_ORGANIZATION_NAME = "My organization";
 
@@ -96,12 +101,12 @@ export function linkIdentity(db: Db, userId: string, identity: Identity): Promis
 }
 
 export async function getMe(db: Db, session: Session): Promise<Me> {
-  const user = await db.query<{ created_at: Date }>("select created_at from users where id = $1", [session.userId]);
+  const user = await db.query<{ created_at: Date; email: string | null }>("select created_at, email from users where id = $1", [session.userId]);
   const identities = await db.query<{ provider: Provider; subject: string; created_at: Date }>(
     "select provider, subject, created_at from identities where user_id = $1 order by created_at, provider",
     [session.userId],
   );
-  const organization = await db.query<{ id: string; name: string }>("select id, name from organizations where id = $1", [session.organizationId]);
+  const organization = await db.query<{ id: string; name: string; kind: AccountKind | null }>("select id, name, kind from organizations where id = $1", [session.organizationId]);
   const userRow = user.rows[0];
   const organizationRow = organization.rows[0];
   if (!userRow || !organizationRow) throw new Error("session points at a missing user or organization");
@@ -109,10 +114,32 @@ export async function getMe(db: Db, session: Session): Promise<Me> {
     userId: session.userId,
     createdAt: userRow.created_at,
     identities: identities.rows.map((r) => ({ provider: r.provider, subject: r.subject, createdAt: r.created_at })),
-    organization: { id: organizationRow.id, name: organizationRow.name, role: "owner" },
+    organization: { id: organizationRow.id, name: organizationRow.name, role: "owner", kind: organizationRow.kind },
+    email: userRow.email,
   };
 }
 
 export async function renameOrganization(db: Db, session: Session, name: string): Promise<void> {
   await db.query("update organizations set name = $2 where id = $1", [session.organizationId, name]);
+}
+
+/** Business or individual: chosen at the first sign-in, changeable in Settings. */
+export async function setAccountKind(db: Db, session: Session, kind: AccountKind): Promise<void> {
+  await db.query("update organizations set kind = $2 where id = $1", [session.organizationId, kind]);
+}
+
+/**
+ * Records the email Privy vouched for (in a signed identity token) for the
+ * signed-in person. The token must belong to a Privy identity of this same
+ * person. An email already on another account is refused.
+ */
+export async function setVerifiedEmail(db: Db, session: Session, privySubject: string, email: string): Promise<void> {
+  const owns = await db.query("select 1 from identities where user_id = $1 and provider = 'privy' and subject = $2", [session.userId, privySubject]);
+  if (owns.rowCount === 0) throw new ApiError("forbidden", "that Privy sign-in belongs to another account");
+  try {
+    await db.query("update users set email = $2, email_verified_at = now() where id = $1 and email is distinct from $2", [session.userId, email.toLowerCase()]);
+  } catch (error) {
+    if ((error as { code?: string }).code === "23505") throw new ApiError("email_in_use", "this email is already on another PayLine account");
+    throw error;
+  }
 }

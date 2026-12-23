@@ -214,6 +214,121 @@ export interface paths {
         patch: operations["renameOrganization"];
         trace?: never;
     };
+    "/v1/organization/kind": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Make the account a business or an individual account
+         * @description Chosen at the first sign-in and changeable in Settings. A business pays people and invites them by email; an individual gets paid and sends single payouts.
+         */
+        put: operations["setAccountKind"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record the email Privy verified for the signed-in person
+         * @description Takes a Privy identity token (Privy signs it; turn on identity tokens in Privy's dashboard). Only an email from a token for one of this person's own Privy sign-ins is stored. 409 if another account has it.
+         */
+        post: operations["verifyMyEmail"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/invites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Businesses that invited the signed-in person's verified email */
+        get: operations["listMyInvites"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/email-invites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The business's open invites by email */
+        get: operations["listEmailInvites"];
+        put?: never;
+        /**
+         * Invite someone by email
+         * @description Business accounts only. PayLine finds the invitee by the email Privy verified for them and uses the address from their own account (their passkey wallet, else their Stellar sign-in); the employer never chooses it. The same email again returns the open invite (200).
+         */
+        post: operations["createEmailInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/email-invites/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Cancel an invite */
+        delete: operations["cancelEmailInvite"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/email-invites/{id}/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Prepare the on-chain invite for the invitee's own address
+         * @description For the business that runs the payroll contract, once the invitee has a wallet (state ready). The employer signs the returned transaction.
+         */
+        post: operations["sendEmailInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/api-keys": {
         parameters: {
             query?: never;
@@ -1205,12 +1320,15 @@ export interface components {
         };
         Error: {
             /** @enum {string} */
-            code: "invalid_request" | "unauthorized" | "invalid_key" | "forbidden" | "not_found" | "quote_expired" | "identity_in_use" | "identity_conflict" | "idempotency_conflict" | "quote_used" | "reference_used" | "account_not_found" | "invalid_amount" | "over_payment_limit" | "over_daily_limit" | "over_key_limit" | "over_wallet_limit" | "payer_busy" | "too_many_keys" | "too_many_endpoints" | "too_many_funding_intents" | "burn_already_linked" | "invalid_claim" | "receipt_not_paid" | "receipt_not_committed" | "demo_not_ready" | "claim_not_provable" | "private_proofs_unavailable" | "rate_check_failed" | "rate_limited" | "relayer_budget_exceeded" | "upstream_error" | "bank_unavailable" | "anchor_unavailable" | "anchor_busy" | "sign_in_unavailable" | "chain_unavailable" | "network_fee_too_high" | "destination_changed" | "transaction_expired" | "transaction_mismatch" | "fee_bump_required" | "payee_not_ready" | "treasury_short" | "bank_account_unknown" | "x402_unavailable" | "internal";
+            code: "invalid_request" | "unauthorized" | "invalid_key" | "forbidden" | "not_found" | "quote_expired" | "identity_in_use" | "email_in_use" | "identity_conflict" | "idempotency_conflict" | "quote_used" | "reference_used" | "account_not_found" | "invalid_amount" | "over_payment_limit" | "over_daily_limit" | "over_key_limit" | "over_wallet_limit" | "payer_busy" | "too_many_keys" | "too_many_endpoints" | "too_many_funding_intents" | "burn_already_linked" | "invalid_claim" | "receipt_not_paid" | "receipt_not_committed" | "demo_not_ready" | "claim_not_provable" | "private_proofs_unavailable" | "rate_check_failed" | "rate_limited" | "relayer_budget_exceeded" | "upstream_error" | "bank_unavailable" | "anchor_unavailable" | "anchor_busy" | "sign_in_unavailable" | "chain_unavailable" | "network_fee_too_high" | "destination_changed" | "transaction_expired" | "transaction_mismatch" | "fee_bump_required" | "payee_not_ready" | "treasury_short" | "bank_account_unknown" | "x402_unavailable" | "internal";
             message: string;
             network?: components["schemas"]["Network"];
         };
         Me: {
+            /** @description The person's PayLine ID */
             id: string;
+            /** @description The email Privy verified for this person (POST /v1/me/email); null until then */
+            email: string | null;
             /** Format: date-time */
             created_at: string;
             sign_in_methods: {
@@ -1225,8 +1343,29 @@ export interface components {
                 name: string;
                 /** @enum {string} */
                 role: "owner";
+                /**
+                 * @description Chosen at the first sign-in; null until then
+                 * @enum {string|null}
+                 */
+                kind: "business" | "individual" | null;
             };
             network?: components["schemas"]["Network"];
+        };
+        /**
+         * @description Waiting for the person to join, then to make a wallet; ready to send on chain; sent.
+         * @enum {string}
+         */
+        InviteState: "waiting_for_signup" | "waiting_for_wallet" | "ready" | "sent";
+        EmailInvite: {
+            id: string;
+            email: string;
+            name: string | null;
+            state: components["schemas"]["InviteState"];
+            /** @description The invitee's own address (C... or G...), once they have one */
+            owner: string | null;
+            sent_tx_id: string | null;
+            /** Format: date-time */
+            created_at: string;
         };
         ApiKey: {
             id: string;
@@ -2206,6 +2345,183 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
+        };
+    };
+    setAccountKind: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    kind: "business" | "individual";
+                };
+            };
+        };
+        responses: {
+            200: components["responses"]["Me"];
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+        };
+    };
+    verifyMyEmail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    identity_token: string;
+                };
+            };
+        };
+        responses: {
+            200: components["responses"]["Me"];
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            429: components["responses"]["Error"];
+        };
+    };
+    listMyInvites: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Open invites, newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            id: string;
+                            /** @description The business's name */
+                            organization: string;
+                            state: components["schemas"]["InviteState"];
+                            /** Format: date-time */
+                            created_at: string;
+                        }[];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    listEmailInvites: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Open invites, newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["EmailInvite"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    createEmailInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    email: string;
+                    name?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The invite already open for this email */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailInvite"];
+                };
+            };
+            /** @description The new invite */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailInvite"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            429: components["responses"]["Error"];
+        };
+    };
+    cancelEmailInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cancelled */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    sendEmailInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: components["responses"]["PreparedTransaction"];
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
         };
     };
     listApiKeys: {

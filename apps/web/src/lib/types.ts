@@ -28,6 +28,15 @@ export type Me = Schemas["Me"];
 export type PasskeyWallet = Schemas["PasskeyWallet"];
 /** USDC moving in from Base or Ethereum over Circle CCTP. */
 export type FundingIntent = Schemas["FundingIntent"];
+export type AccountKind = "business" | "individual";
+export type EmailInvite = Schemas["EmailInvite"];
+export type InviteState = Schemas["InviteState"];
+export interface ReceivedInvite {
+  id: string;
+  organization: string;
+  state: InviteState;
+  created_at: string;
+}
 export type SourceChain = FundingIntent["source_chain"];
 /** What one of the signed-in person's wallets holds on testnet; null when it can't hold that asset yet. */
 /** The in-app test USDC faucet for passkey wallets (testnet only). */

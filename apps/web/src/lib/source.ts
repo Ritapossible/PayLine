@@ -8,6 +8,9 @@ import type {
   Me,
   NewApiKey,
   PasskeyWallet,
+  AccountKind,
+  EmailInvite,
+  ReceivedInvite,
   FaucetClaim,
   FundingIntent,
   SourceChain,
@@ -70,6 +73,18 @@ export interface PayrollLineInput {
 export interface DataSource {
   readonly mode: "live" | "sample";
   me(): Promise<Me>;
+  /** Business or individual; chosen at the first sign-in, changeable in Settings. */
+  setAccountKind(kind: AccountKind): Promise<Me>;
+  renameOrganization(name: string): Promise<Me>;
+  /** Sends Privy's identity token so the API records the email Privy verified. */
+  verifyEmail(identityToken: string): Promise<Me>;
+  /** Businesses that invited my verified email. */
+  myInvites(): Promise<ReceivedInvite[]>;
+  emailInvites(): Promise<EmailInvite[]>;
+  createEmailInvite(email: string, name: string | null): Promise<EmailInvite>;
+  cancelEmailInvite(id: string): Promise<void>;
+  /** The on-chain invite for the invitee's own address, for the employer to sign. */
+  sendEmailInvite(id: string): Promise<PreparedTransaction>;
   /** Links another sign-in (a Stellar session token or a Privy token) to this account. */
   linkSignInMethod(token: string): Promise<Me>;
   /** Ends this session on the server: the token stops working at once. */
@@ -182,6 +197,14 @@ export class LiveSource implements DataSource {
   }
 
   me = () => unwrap(this.raw.GET("/v1/me"));
+  setAccountKind = (kind: AccountKind) => unwrap(this.raw.PUT("/v1/organization/kind", { body: { kind } }));
+  renameOrganization = (name: string) => unwrap(this.raw.PATCH("/v1/organization", { body: { name } }));
+  verifyEmail = (identityToken: string) => unwrap(this.raw.POST("/v1/me/email", { body: { identity_token: identityToken } }));
+  myInvites = async () => (await unwrap(this.raw.GET("/v1/me/invites"))).data;
+  emailInvites = async () => (await unwrap(this.raw.GET("/v1/email-invites"))).data;
+  createEmailInvite = (email: string, name: string | null) => unwrap(this.raw.POST("/v1/email-invites", { body: name ? { email, name } : { email } }));
+  cancelEmailInvite = async (id: string) => void (await unwrap(this.raw.DELETE("/v1/email-invites/{id}", { params: { path: { id } } })));
+  sendEmailInvite = (id: string) => unwrap(this.raw.POST("/v1/email-invites/{id}/send", { params: { path: { id } } }));
   linkSignInMethod = (token: string) => unwrap(this.raw.POST("/v1/me/sign-in-methods", { body: { token } }));
   signOut = async () => void (await unwrap(this.raw.POST("/v1/me/sign-out", {})));
   signOutEverywhere = async () => void (await unwrap(this.raw.POST("/v1/me/sign-out-everywhere", {})));

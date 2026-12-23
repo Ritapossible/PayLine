@@ -10,6 +10,8 @@ import { registerFundingRoutes } from "./routes-funding.js";
 import type { FundingService } from "./funding.js";
 import { registerPasskeyRoutes } from "./routes-passkey.js";
 import { registerFaucetRoutes } from "./routes-faucet.js";
+import { registerInviteRoutes } from "./routes-invites.js";
+import { EmailInviteService } from "./email-invites.js";
 import type { FaucetService } from "./faucet.js";
 import type { PasskeyWalletService } from "./passkey-wallets.js";
 import type { DemoPayrollService } from "./demo-payroll.js";
@@ -98,6 +100,7 @@ const meBody = (me: Me) => ({
   created_at: me.createdAt.toISOString(),
   sign_in_methods: me.identities.map((i) => ({ provider: i.provider, subject: i.subject, linked_at: i.createdAt.toISOString() })),
   organization: me.organization,
+  email: me.email,
 });
 
 const name = (max: number) => ({ type: "string", minLength: 1, maxLength: max, pattern: "\\S" }) as const;
@@ -358,6 +361,14 @@ export function buildServer(o: ServerOptions): FastifyInstance {
     registerPasskeyRoutes(app, { auth: o.auth, wallets: o.passkeyWallets, payroll: o.payroll, limiter, ...(o.payouts ? { payouts: o.payouts.payouts } : {}) });
   }
   if (o.faucet) registerFaucetRoutes(app, { auth: o.auth, faucet: o.faucet, limiter });
+  registerInviteRoutes(app, {
+    db: o.db,
+    auth: o.auth,
+    invites: new EmailInviteService({ db: o.db, ...(o.payroll ? { payroll: o.payroll } : {}) }),
+    limiter,
+    networkPassphrase: o.payroll?.networkPassphrase ?? o.networkPassphrase,
+    me: async (authorization) => meBody(await getMe(o.db, await o.auth.session(authorization))),
+  });
   if (o.webhooks) registerWebhookRoutes(app, { auth: o.auth, webhooks: o.webhooks });
   if (o.funding) registerFundingRoutes(app, { auth: o.auth, funding: o.funding });
   if (o.payouts && o.x402) registerX402Routes(app, { x402: o.x402, payouts: o.payouts.payouts, contractId: o.payouts.contractId, receipts: o.payouts.receipts, limiter });
