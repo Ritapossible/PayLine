@@ -212,6 +212,8 @@ function Frame({ open, setOpen, children }: { open: boolean; setOpen: (open: boo
     if (choosing && path !== "/app/welcome") router.replace("/app/welcome");
   }, [choosing, path, router]);
   const sample = session?.mode === "sample";
+  // The welcome step comes before there is a dashboard: full screen, like sign-in.
+  if (path === "/app/welcome") return <>{children}</>;
 
   return (
     <div className="min-h-dvh lg:grid lg:grid-cols-[264px_1fr]">

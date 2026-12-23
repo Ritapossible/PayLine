@@ -12,16 +12,16 @@ import type { ReactNode } from "react";
  */
 export const PHOTOS = {
   team: {
-    alt: "A business owner in a small Lagos office checking a payout on her laptop, a printed payslip and tea beside her",
-    by: "Generated for PayLine",
+    alt: "A business owner smiling at her desk in a bright office",
+    by: "Pexels",
   },
   phone: {
-    alt: "A young man in Ibadan reading a bank alert on his phone, his mother beside him on the couch",
-    by: "Generated for PayLine",
+    alt: "A woman smiling on a phone call at home, sunlight through the curtains behind her",
+    by: "Pexels",
   },
   payroll: {
-    alt: "A bakery manager in Lagos handing a printed payslip to a baker at closing time",
-    by: "Generated for PayLine",
+    alt: "A business owner standing in his bright studio office",
+    by: "Pexels",
   },
   market: {
     src: "photo-1785094165709-54fef69c2c4d",

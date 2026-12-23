@@ -2,45 +2,61 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Building2, Check, UserRound } from "lucide-react";
-import { Button, Card, Field, Input, Notice, cx } from "@/components/ui";
+import { LogoMark } from "@/components/logo";
+import { Button, Field, Input, Notice, cx } from "@/components/ui";
 import { useAccount } from "@/lib/account";
+import { shortAddress } from "@/lib/money";
 import { useSession } from "@/lib/session";
 import { errorMessage } from "@/lib/source";
 import type { AccountKind } from "@/lib/types";
 
-const CHOICES: { kind: AccountKind; title: string; body: string; points: string[]; icon: typeof Building2 }[] = [
-  {
-    kind: "business",
-    title: "Business",
-    body: "Pay your team, contractors and AI agents.",
-    points: ["Invite people by email", "Run payroll in one signature", "Pay any Nigerian bank account"],
-    icon: Building2,
-  },
-  {
-    kind: "individual",
-    title: "Individual",
-    body: "Get paid, and send naira from USDC.",
-    points: ["Accept invites from employers", "Choose your naira and USDC split", "Pay any Nigerian bank account"],
-    icon: UserRound,
-  },
+const OPTIONS: { kind: AccountKind; title: string; body: string }[] = [
+  { kind: "business", title: "For a business", body: "Pay staff and contractors, and invite them by email." },
+  { kind: "individual", title: "For myself", body: "Get paid by an employer, and send naira to any Nigerian bank." },
 ];
 
+/** The photo beside the form follows the choice. */
+const PHOTOS: Record<AccountKind | "none", { src: string; alt: string; position: string; line: string; sub: string }> = {
+  none: {
+    src: "/photos/welcome.jpg",
+    alt: "A smiling young woman at her laptop in a bright room, one fist raised in celebration",
+    position: "50% 35%",
+    line: "Payroll for Nigerian teams, settled on Stellar.",
+    sub: "Naira to any bank account, USDC to anyone who wants it.",
+  },
+  business: {
+    src: "/photos/welcome-business.jpg",
+    alt: "A business owner smiling at her desk in a bright office with plants",
+    position: "50% 40%",
+    line: "Pay the whole team in one approval.",
+    sub: "Each person chooses their own bank and split. You can't redirect anyone's pay.",
+  },
+  individual: {
+    src: "/photos/welcome-individual.jpg",
+    alt: "A smiling woman on a phone call with her laptop on her knees",
+    position: "50% 30%",
+    line: "Your pay, on your terms.",
+    sub: "Choose how much lands in your bank and how much stays in USDC.",
+  },
+};
+
 export default function WelcomePage() {
-  const { source, account } = useSession();
+  const { source, account, signOut } = useSession();
   const { me } = useAccount();
   const router = useRouter();
   const [kind, setKind] = useState<AccountKind | null>(null);
   const [company, setCompany] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const photo = PHOTOS[kind ?? "none"];
+  const who = me.data?.email ?? (account ? shortAddress(account, 5) : null);
 
   async function done() {
     if (!source || !kind) return;
     setBusy(true);
     setError(null);
     try {
-      if (kind === "business" && company.trim()) await source.renameOrganization(company.trim());
+      if (kind === "business") await source.renameOrganization(company.trim());
       await source.setAccountKind(kind);
       me.reload();
       // Approving money needs a wallet: make one straight away if there isn't one yet.
@@ -52,54 +68,83 @@ export default function WelcomePage() {
   }
 
   return (
-    <div className="mx-auto max-w-2xl py-4">
-      <h1 className="text-3xl font-semibold tracking-tight">Welcome to PayLine</h1>
-      <p className="mt-2 text-muted">How will you use PayLine? You can change this later in Settings.</p>
+    <div className="grid min-h-dvh lg:grid-cols-[1fr_1.05fr]">
+      <div className="flex flex-col px-6 py-8 sm:px-12">
+        <LogoMark className="size-9" />
+        <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center py-10">
+          <div className="relative mb-8 h-40 overflow-hidden rounded-[var(--radius-card)] bg-canvas lg:hidden">
+            <img src={photo.src} alt={photo.alt} className="absolute inset-0 size-full object-cover" style={{ objectPosition: photo.position }} />
+          </div>
 
-      <div className="mt-8 grid gap-4 sm:grid-cols-2">
-        {CHOICES.map((c) => {
-          const on = kind === c.kind;
-          return (
-            <button key={c.kind} type="button" onClick={() => setKind(c.kind)} aria-pressed={on} className="text-left">
-              <Card className={cx("h-full p-5 transition-colors", on ? "border-ink ring-1 ring-ink" : "hover:border-ink/30")}>
-                <div className="flex items-center justify-between">
-                  <span className="grid size-10 place-items-center rounded-xl bg-canvas">
-                    <c.icon className="size-5" aria-hidden />
+          <p className="text-sm text-muted">Step 1 of 2</p>
+          <h1 className="mt-2 text-3xl font-semibold tracking-tight">How will you use PayLine?</h1>
+          <p className="mt-2 text-muted">We&apos;ll set up your dashboard for it. You can change this later in Settings.</p>
+
+          <div role="radiogroup" aria-label="Account type" className="mt-8 space-y-3">
+            {OPTIONS.map((o) => {
+              const on = kind === o.kind;
+              return (
+                <button
+                  key={o.kind}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  onClick={() => setKind(o.kind)}
+                  className={cx(
+                    "flex w-full items-start gap-4 rounded-xl border bg-card p-4 text-left transition-colors",
+                    on ? "border-ink ring-1 ring-ink" : "border-line hover:border-ink/40",
+                  )}
+                >
+                  <span className={cx("mt-0.5 grid size-5 shrink-0 place-items-center rounded-full border", on ? "border-ink" : "border-line")} aria-hidden>
+                    {on && <span className="size-2.5 rounded-full bg-ink" />}
                   </span>
-                  {on && <Check className="size-5" aria-hidden />}
-                </div>
-                <p className="mt-4 text-lg font-semibold">{c.title}</p>
-                <p className="mt-1 text-sm text-muted">{c.body}</p>
-                <ul className="mt-4 space-y-1.5 text-sm">
-                  {c.points.map((p) => (
-                    <li key={p} className="flex items-center gap-2">
-                      <Check className="size-3.5 text-ok" aria-hidden /> {p}
-                    </li>
-                  ))}
-                </ul>
-              </Card>
-            </button>
-          );
-        })}
+                  <span>
+                    <span className="block font-medium">{o.title}</span>
+                    <span className="mt-0.5 block text-sm text-muted">{o.body}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {kind === "business" && (
+            <div className="mt-6">
+              <Field label="Business name" hint="Shown to the people you invite.">
+                <Input value={company} onChange={(e) => setCompany(e.target.value)} placeholder="Adaeze Foods Ltd" maxLength={100} autoFocus />
+              </Field>
+            </div>
+          )}
+
+          {error && (
+            <div className="mt-4">
+              <Notice tone="bad">{error}</Notice>
+            </div>
+          )}
+
+          <Button className="mt-8 w-full" size="lg" onClick={() => void done()} busy={busy} disabled={!kind || busy || (kind === "business" && !company.trim())}>
+            Continue
+          </Button>
+
+          {who && (
+            <p className="mt-6 text-center text-sm text-muted">
+              Signed in as <span className="text-ink">{who}</span>.{" "}
+              <button type="button" className="underline-offset-4 hover:text-ink hover:underline" onClick={() => void signOut().then(() => router.replace("/sign-in"))}>
+                Not you?
+              </button>
+            </p>
+          )}
+        </div>
       </div>
 
-      {kind === "business" && (
-        <div className="mt-6">
-          <Field label="Business name">
-            <Input value={company} onChange={(e) => setCompany(e.target.value)} placeholder="Acme Foods Ltd" maxLength={100} />
-          </Field>
+      <div className="hidden p-4 lg:block">
+        <div className="relative h-full overflow-hidden rounded-[var(--radius-card)] bg-ink">
+          <img key={photo.src} src={photo.src} alt={photo.alt} className="absolute inset-0 size-full object-cover" style={{ objectPosition: photo.position }} />
+          <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/30 to-transparent p-12 pt-32 text-white">
+            <p className="max-w-md text-2xl font-semibold tracking-tight">{photo.line}</p>
+            <p className="mt-2 max-w-md text-white/80">{photo.sub}</p>
+          </div>
         </div>
-      )}
-
-      {error && (
-        <div className="mt-4">
-          <Notice tone="bad">{error}</Notice>
-        </div>
-      )}
-
-      <Button className="mt-8 w-full sm:w-auto" size="lg" onClick={() => void done()} busy={busy} disabled={!kind || busy || (kind === "business" && !company.trim())}>
-        Continue
-      </Button>
+      </div>
     </div>
   );
 }
