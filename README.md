@@ -31,6 +31,8 @@ The back end runs on a VPS (Docker Compose behind Caddy, [`DEPLOY.md`](DEPLOY.md
 
 ## Try it in two minutes
 
+Recording a demo? Follow [DEMO_GUIDE.md](DEMO_GUIDE.md), a step-by-step phone script with what to show and say.
+
 1. Open [payline.r3ta.xyz](https://payline.r3ta.xyz) and sign in with **email or Google**, or with a **Stellar wallet**: Freighter on a computer, or Albedo in any browser, phones included.
 2. Right after an email or Google sign-in, make a **passkey wallet**: a Stellar smart wallet you approve with your fingerprint, face or screen lock. No extension, and PayLine pays its network fees.
 3. Claim free testnet coins. The dashboard overview has a **Free testnet funds** card with both links:
