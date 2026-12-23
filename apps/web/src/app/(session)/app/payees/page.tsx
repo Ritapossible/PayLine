@@ -2,7 +2,7 @@
 
 import { EmailInvites } from "@/components/app/email-invites";
 import { useState, type FormEvent } from "react";
-import { Bot, Lock, ShieldAlert, UserPlus, UserRound } from "lucide-react";
+import { Bot, ChevronDown, Lock, ShieldAlert, UserPlus, UserRound } from "lucide-react";
 import { ErrorPanel, LoadingCard, PayeeName, SectionTitle, SignerFeedback, SplitBar, useEmployer, useSignAndSubmit, useSignVerb } from "@/components/app/common";
 import { Button, Card, cx, EmptyState, Field, Input, Notice, PageHeader, StatusBadge, Table } from "@/components/ui";
 import { useData, useSession } from "@/lib/session";
@@ -164,9 +164,9 @@ export default function Payees() {
           <SectionTitle>Invite by email</SectionTitle>
           <EmailInvites employer={!!treasury} onAdded={data.reload} />
           <details className="group">
-            <summary className="cursor-pointer list-none text-sm font-medium text-muted hover:text-ink">
-              <span className="group-open:hidden">Invite by Stellar address or add an agent</span>
-              <span className="hidden group-open:inline">Invite by Stellar address</span>
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-[var(--radius-card)] border border-line/70 bg-card px-5 py-4 text-sm font-medium shadow-[var(--shadow-card)] hover:border-ink/30 [&::-webkit-details-marker]:hidden">
+              <span>Invite by Stellar address or add an agent</span>
+              <ChevronDown className="size-4 shrink-0 text-muted transition-transform group-open:rotate-180" aria-hidden />
             </summary>
             <Card className="mt-3 p-6">
               <form onSubmit={invite} className="space-y-4">
