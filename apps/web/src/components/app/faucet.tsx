@@ -65,7 +65,7 @@ function ClaimButton() {
             <Droplets className="size-3.5" aria-hidden /> Get {amount} test USDC
           </Button>
           <p className="mt-2 text-sm text-muted">
-            {f.available ? "Sent straight to your passkey wallet. One claim a day." : "The faucet has given out today's test USDC. Try again later, or use Circle's faucet below."}
+            {f.available ? "One claim a day." : "All given out today. Try again later."}
           </p>
         </>
       )}
@@ -86,7 +86,7 @@ export function FaucetCard({ account }: { account: string | null }) {
         <Droplets className="size-3.5" aria-hidden /> Free testnet funds
       </p>
       <p className="mt-2 text-sm text-muted">
-        PayLine runs on Stellar testnet, so the coins are free and have no value. Claim some to try a payout or a payroll run.
+        Testnet coins are free and have no value.
       </p>
       {account && (
         <p className="mt-3 flex flex-wrap items-center gap-1 text-sm">
@@ -101,7 +101,7 @@ export function FaucetCard({ account }: { account: string | null }) {
             <a href={XLM_FAUCET_URL} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium hover:underline">
               1. Get test XLM <ArrowUpRight className="size-3.5" aria-hidden />
             </a>
-            <span className="block text-muted">Stellar Lab&apos;s friendbot funds your address for network fees. A passkey wallet doesn&apos;t need this: PayLine pays its fees.</span>
+            <span className="block text-muted">For network fees.</span>
           </li>
         )}
         {!contractWallet && (
@@ -117,7 +117,7 @@ export function FaucetCard({ account }: { account: string | null }) {
           <a href={USDC_FAUCET_URL} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium hover:underline">
             {contractWallet ? "Or use Circle's faucet" : "3. Get test USDC"} <ArrowUpRight className="size-3.5" aria-hidden />
           </a>
-          <span className="block text-muted">Circle&apos;s faucet: pick Stellar Testnet and paste your address.</span>
+          <span className="block text-muted">Pick Stellar Testnet and paste your address.</span>
           {contractWallet && (
             <span className="mt-1 block text-muted">
               Your passkey wallet&apos;s address starts with C. If the faucet won&apos;t take it, claim the USDC to any Stellar testnet account (G…) and send it

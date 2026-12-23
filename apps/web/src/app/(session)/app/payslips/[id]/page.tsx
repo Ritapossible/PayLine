@@ -27,7 +27,7 @@ const FIELD: Record<PayslipDetail["on_chain"]["mismatches"][number], string> = {
 function ProofText({ proof }: { proof: PayslipDetail["on_chain"] }) {
   switch (proof.state) {
     case "verified":
-      return <p className="mt-3 text-xs text-muted">PayLine read this receipt back from the contract and every compared field matches its own record.</p>;
+      return <p className="mt-3 text-xs text-muted">Matches the on-chain receipt.</p>;
     case "mismatch":
       return (
         <div className="mt-3">

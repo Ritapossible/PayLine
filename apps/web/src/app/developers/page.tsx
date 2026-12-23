@@ -11,10 +11,10 @@ export const metadata: Metadata = { title: "PayLine for developers: naira payout
 const EVENTS = ["payout.settled", "payout.paid", "payout.refunded", "payout.expired", "payout.needs_support", "payroll_run.settled"];
 
 const FAQ: [string, string][] = [
-  ["How do I get a key?", "Sign in with a Stellar testnet wallet and create one on the Developers page. Test keys start with pl_test_ and you can revoke them yourself."],
+  ["How do I get a key?", "Sign in and create one on the Developers page."],
   ["What happens if I send the same request twice?", "Payouts are idempotent: the same reference returns the same payout, never a second one."],
-  ["How do I verify a webhook?", "Each delivery carries a Payline-Signature header with a timestamp and an HMAC of the body. The SDK checks both for you."],
-  ["Is there a TypeScript SDK?", "Yes, generated from the OpenAPI file and typed end to end. It lives in the repo under packages/sdk and isn't on npm yet."],
+  ["How do I verify a webhook?", "Each one carries a signed Payline-Signature header. The SDK checks it."],
+  ["Is there a TypeScript SDK?", "Yes, typed, in packages/sdk. Not on npm yet."],
 ];
 
 export default function DevelopersPage() {
@@ -29,7 +29,7 @@ export default function DevelopersPage() {
               Naira payouts in a few API calls
             </>
           }
-          body="Quotes, payouts and receipts over REST, signed webhooks in order, and a typed SDK generated from the OpenAPI file. Build naira payouts into your product without building bank rails."
+          body="Add naira payouts to your product with a REST API, webhooks and a typed SDK."
           actions={
             <>
               <ButtonLink href="/sign-in" size="lg" arrow>
@@ -55,8 +55,8 @@ export default function DevelopersPage() {
             <StepCards
               steps={[
                 { icon: Fingerprint, title: "Check the account", body: "POST a bank code and account number; get the holder's name from the bank." },
-                { icon: Braces, title: "Quote", body: "POST the naira amount; get the USDC total, both rates, the gap and the fee." },
-                { icon: Repeat, title: "Pay out", body: "POST the quote with your reference; fund the deposit address and follow the webhooks." },
+                { icon: Braces, title: "Quote", body: "Get the USDC total, both rates and the fee." },
+                { icon: Repeat, title: "Pay out", body: "Create the payout, fund it and follow the webhooks." },
               ]}
             />
           </div>
@@ -107,7 +107,7 @@ export default function DevelopersPage() {
                 See the response before you sign in
               </>
             }
-            body="The demo endpoint returns sample quotes as JSON, so you can see the response before you sign in."
+            body="Try it without signing in."
             primary={{ href: "/demo#agents", label: "Open the demo" }}
             secondary={{ href: "/sign-in", label: "Get an API key" }}
           />

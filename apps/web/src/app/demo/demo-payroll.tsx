@@ -70,8 +70,7 @@ export function DemoPayroll() {
         <Badge tone="info">{SETTLEMENT_LABEL}</Badge>
       </div>
       <p className="mt-2 text-sm text-muted">
-        One click pays the demo team in a single <code>run_payroll</code> call: Ada (70% naira, 30% USDC), Tunde (all naira) and Ada&apos;s support agent, whose pay
-        follows Ada&apos;s split. PayLine&apos;s server signs with a small testnet treasury that can pay them but cannot invite anyone or change where pay goes.
+        One click pays Ada (70% naira, 30% USDC), Tunde (all naira) and Ada&apos;s AI agent in one transaction.
       </p>
 
       {off ? (
@@ -97,7 +96,7 @@ export function DemoPayroll() {
           <Button className="mt-5 w-full" size="lg" onClick={() => void start()} busy={busy} disabled={busy || !status || waiting}>
             <Play className="size-4" aria-hidden /> {waiting && nextRun ? `Next run at ${nextRun.toLocaleTimeString()}` : "Run the demo payroll"}
           </Button>
-          <p className="mt-2 text-xs text-muted">Runs are spaced a few minutes apart for everyone together, so the testnet treasury lasts.</p>
+          <p className="mt-2 text-xs text-muted">One run every few minutes, shared by everyone.</p>
         </>
       )}
 

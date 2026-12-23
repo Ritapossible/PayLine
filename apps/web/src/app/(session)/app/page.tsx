@@ -124,7 +124,7 @@ function PayeeOverview({ me, payouts, summary, payees }: { me: Me; payouts: Payo
             <Lock className="size-3.5" aria-hidden /> How payroll works
           </p>
           <p className="mt-2 text-sm text-muted">
-            An employer&apos;s treasury invites your Stellar address. You accept in My pay and choose your split and bank account with your own signature; only you can change it. Each run pays everyone in one transaction and writes a receipt for every leg.
+            Accept your invite in My pay, then pick your split and bank. Only you can change them.
           </p>
           <Link href="/demo#payroll" className="mt-3 inline-flex items-center gap-1 text-sm font-medium hover:underline">
             Watch a real payroll run <ArrowUpRight className="size-3.5" aria-hidden />

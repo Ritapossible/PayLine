@@ -15,7 +15,7 @@ export default function Payslips() {
         back={{ href: "/app", label: "Overview" }}
         eyebrow="Payroll"
         title="Payslips"
-        description="One per payee per run: naira received, our rate, the CBN rate, the gap and the fee, checked against the contract."
+        description="One per run, checked against the chain."
       />
       {data.error ? (
         <ErrorPanel error={data.error} retry={data.reload} />

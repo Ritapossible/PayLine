@@ -96,7 +96,7 @@ export default function NewPayout() {
       <Link href="/app/payouts" className="inline-flex items-center gap-2 text-sm text-muted hover:text-ink">
         <ArrowLeft className="size-4" aria-hidden /> Payouts
       </Link>
-      <PageHeader eyebrow="New payout" title="Pay a Nigerian bank account" description="The bank confirms whose account it is before any money moves. The quote holds for a few minutes." />
+      <PageHeader eyebrow="New payout" title="Pay a Nigerian bank account" description="You'll see the account name before anything moves." />
       <Steps at={step} />
 
       <div className="grid gap-6 lg:grid-cols-[1.1fr_1fr]">
@@ -220,10 +220,10 @@ export default function NewPayout() {
                     Create payout for {ngn(quote.amount_ngn)}
                   </Button>
                 )}
-                <p className="mt-3 text-xs text-muted">Next you send the USDC total to this payout&apos;s own deposit address. If the bank can&apos;t be paid, the USDC goes back to the wallet that sent it.</p>
+                <p className="mt-3 text-xs text-muted">Next, send the USDC. If the bank payout fails, it is refunded.</p>
               </>
             ) : (
-              <p className="mt-4 text-sm text-muted">Check the account name and enter an amount. The quote shows our rate, the CBN official rate, the gap and the fee on its own line.</p>
+              <p className="mt-4 text-sm text-muted">Check the name, then enter an amount.</p>
             )}
           </Card>
           <div className="mt-4">

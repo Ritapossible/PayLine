@@ -217,15 +217,15 @@ export function LiveDemo() {
         )}
       </div>
       <p className="mt-2 text-sm text-muted">
-        A demo wallet pays PayLine in test USDC over x402, the PayLine contract writes the receipt on Stellar testnet, and a sandbox bank account gets the naira. Every step links to the chain.
+        A demo wallet pays in test USDC, and a sandbox bank gets the naira. Every step links to the chain.
       </p>
 
       {status && !status.enabled && (
         <div className="mt-5">
           <Notice tone="info">
             {status.reason === "api_down"
-              ? "The PayLine API isn't answering right now, so the live step is paused. The sample walk-through above still works."
-              : "This step turns on once the PayLine back end is hosted. Until then, the sample walk-through above shows every step with sample data."}
+              ? "The API isn't answering right now. Try again soon."
+              : "This step isn't live yet."}
           </Notice>
         </div>
       )}
@@ -266,7 +266,7 @@ export function LiveDemo() {
           )}
           {stalled && !done && (
             <div className="mt-5 flex flex-wrap items-center gap-3">
-              <Notice tone="info">Stopped checking after 15 minutes. The payout may still finish: check again, or follow its receipt on stellar.expert.</Notice>
+              <Notice tone="info">Stopped checking after 15 minutes. It may still finish.</Notice>
               <Button variant="secondary" size="sm" onClick={() => follow(payout.id)}>
                 Check again
               </Button>

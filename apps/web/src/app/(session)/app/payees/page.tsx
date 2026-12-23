@@ -40,7 +40,7 @@ function useRedirectAttempt(employerWallet: string | null) {
         payeeId: payee.id,
         tone: "info",
         title: "You own this payee, so this isn't a redirect",
-        detail: `The API prepared transaction ${prepared.id} for the owner's signature. Nothing was signed or sent, and it expires unused.`,
+        detail: `Transaction ${prepared.id} is waiting for the owner's signature. Nothing was sent.`,
       });
     } catch (error) {
       setAttempt(
@@ -88,7 +88,7 @@ export default function Payees() {
       const tx = await source.invitePayee(kind === "agent" ? { owner: owner.trim(), kind, agent: agent.trim() } : { owner: owner.trim(), kind });
       const result = await signer.run(tx);
       if (result) {
-        setDone(kind === "agent" ? "Invite sent. The owner accepts it from My pay and chooses where the agent's pay goes." : "Invite sent. The payee accepts it from My pay with their own wallet.");
+        setDone(kind === "agent" ? "Invite sent. The owner accepts it in My pay." : "Invite sent. The payee accepts it from My pay with their own wallet.");
         setOwner("");
         setAgent("");
         data.reload();
@@ -176,7 +176,7 @@ export default function Payees() {
                   </button>
                 ))}
               </div>
-              <Field label={kind === "agent" ? "Owner's Stellar address" : "Their Stellar address"} hint={kind === "agent" ? "The person who owns the agent. They accept the invite and choose where its pay goes." : "They sign to accept and choose their own split. A passkey wallet address (C…) works too."}>
+              <Field label={kind === "agent" ? "Owner's Stellar address" : "Their Stellar address"} hint={kind === "agent" ? "The agent's owner. They choose where its pay goes." : "They accept and choose their own split."}>
                 <Input value={owner} onChange={(e) => setOwner(e.target.value)} placeholder="G… or C…" className="font-mono text-sm" spellCheck={false} />
               </Field>
               {kind === "agent" && (

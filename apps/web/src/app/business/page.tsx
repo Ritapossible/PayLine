@@ -9,10 +9,10 @@ import { ButtonLink } from "@/components/ui";
 export const metadata: Metadata = { title: "PayLine for business: payroll in USDC and naira" };
 
 const FAQ: [string, string][] = [
-  ["Who decides where each person's pay goes?", "The payee does. Each owner signs their own split and bank account. You, as the employer, can't change it, and neither can anyone at PayLine."],
-  ["How many people can one signature pay?", "Up to 50 payees per Stellar transaction. A larger team gets one signature per group of 50, all from the same preview."],
-  ["Can I pay an AI agent?", "Yes. An agent payee belongs to a person, its owner, who accepts the invite and chooses where its pay goes."],
-  ["What does a payslip show?", "Gross pay, the naira received, our rate, the CBN official rate and its date, the gap in basis points, the fee and the transaction hash."],
+  ["Who decides where each person's pay goes?", "The payee. Not you, and not PayLine."],
+  ["How many people can one signature pay?", "50 per transaction. Bigger teams sign once per 50."],
+  ["Can I pay an AI agent?", "Yes. Its owner chooses where its pay goes."],
+  ["What does a payslip show?", "Gross pay, naira received, both rates, the fee and the transaction."],
 ];
 
 export default function BusinessPage() {
@@ -27,7 +27,7 @@ export default function BusinessPage() {
               Payroll for your team and their agents
             </>
           }
-          body="Pay people and AI agents from one USDC treasury. Each payee picks their own naira and USDC split, and one signature pays everyone and writes every receipt."
+          body="Pay people and AI agents from one USDC treasury, with one signature."
           actions={
             <>
               <ButtonLink href="/demo" size="lg" arrow>
@@ -38,7 +38,7 @@ export default function BusinessPage() {
               </ButtonLink>
             </>
           }
-          note="The dashboard opens with a sample company if you don't have a wallet yet."
+          note="No wallet yet? Explore a sample company."
           photo={
             <HeroPhoto photo="payroll" position="50% center">
               <PhotoFact label="Payroll run" value="3 payees, 1 signature" detail="Every leg and every receipt in one transaction" />
@@ -66,12 +66,12 @@ export default function BusinessPage() {
           <div className="mt-12">
             <FeatureGrid
               features={[
-                { icon: Lock, title: "Owner-only destinations", body: "Only a payee's owner can change where pay goes. The contract refuses anyone else, including you." },
+                { icon: Lock, title: "Owner-only destinations", body: "Only the payee can change where pay goes." },
                 { icon: Layers, title: "All legs or none", body: "USDC and naira legs land in the same transaction as their receipts." },
-                { icon: Bot, title: "Agents on the payroll", body: "Pay an agent like a person. Its pay follows its owner's split, and the agent's own key can't redirect it." },
+                { icon: Bot, title: "Agents on the payroll", body: "Pay an agent like a person. It can't redirect its own pay." },
                 { icon: FileText, title: "Payslips for everyone", body: "Each payee sees naira received, both rates, the gap and the fee." },
-                { icon: Users, title: "One treasury", body: "Your USDC balance and every run in one place, with a CSV export of payouts." },
-                { icon: Timer, title: "Firm quotes", body: "Quotes hold for ten minutes. Sign inside the window or refresh the preview." },
+                { icon: Users, title: "One treasury", body: "Your balance and every run, with CSV export." },
+                { icon: Timer, title: "Firm quotes", body: "Quotes hold for ten minutes." },
               ]}
             />
           </div>
@@ -88,7 +88,7 @@ export default function BusinessPage() {
                 See a payroll run before you sign
               </>
             }
-            body="Explore a sample company with a team, an agent, payslips and a completed run."
+            body="Run a real testnet payroll in the demo."
             primary={{ href: "/demo", label: "Open the demo" }}
             secondary={{ href: "/sign-in", label: "Open dashboard" }}
           />

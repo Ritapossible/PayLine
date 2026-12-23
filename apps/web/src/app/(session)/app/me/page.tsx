@@ -74,7 +74,7 @@ function DestinationEditor({ payee, viewer, onDone, onCancel }: { payee: Payee; 
         label="USDC wallet"
         hint={
           wallet.trim().startsWith("C")
-            ? "Where the USDC share goes, and where a failed bank transfer is refunded. A passkey wallet can hold USDC, but PayLine has no screen to send it on yet, so a Freighter address (G…) is easier to spend from."
+            ? "Gets your USDC share and any refunds. A Freighter address (G…) is easiest to spend from."
             : "Where the USDC share goes, and where a failed bank transfer is refunded."
         }
       >
@@ -138,7 +138,7 @@ function NoWallet() {
         back={{ href: "/app", label: "Overview" }}
         eyebrow="Payee"
         title="My pay"
-        description="Payees are owned by a Stellar address, so your pay shows here once you have one. You signed in with email or Google: make a passkey wallet here, or link Freighter."
+        description="Your pay shows here once you have a wallet. Make a passkey wallet or link Freighter."
       />
       <WalletSetup />
     </div>
@@ -183,7 +183,7 @@ function MyPayFor({ viewer, session }: Pick<ReturnType<typeof useSession>, "view
       {mine.length === 0 ? (
         <Card>
           <EmptyState icon={<Wallet className="size-5" />} title="No pay set up for this wallet">
-            When an employer invites this Stellar address, the invite shows up here for you to accept.
+            Invites to this address show up here.
           </EmptyState>
         </Card>
       ) : (
@@ -244,7 +244,7 @@ function MyPayFor({ viewer, session }: Pick<ReturnType<typeof useSession>, "view
       <Card className="flex gap-3 p-5">
         <Lock className="mt-0.5 size-5 shrink-0" aria-hidden />
         <p className="text-sm text-muted">
-          <b className="text-ink">Your employer can&apos;t change this.</b> Neither can an agent you own. The contract only accepts a new destination signed by you, the owner.
+          <b className="text-ink">Your employer can&apos;t change this.</b> Only your signature can change it.
         </p>
       </Card>
 

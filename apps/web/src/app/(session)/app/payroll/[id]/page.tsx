@@ -151,7 +151,7 @@ export default function PayrollRunPage() {
         </div>
         {expired && run.status !== "completed" && (
           <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-warn-soft px-4 py-3 text-sm text-warn">
-            <span>These quotes have expired, so the contract would refuse this run. Preview it again for fresh quotes; nothing was paid.</span>
+            <span>These quotes expired and nothing was paid. Preview again.</span>
             <Button variant="secondary" size="sm" onClick={() => void fresh.refresh()} busy={fresh.busy}>
               <RefreshCw className="size-3.5" aria-hidden /> Get fresh quotes
             </Button>

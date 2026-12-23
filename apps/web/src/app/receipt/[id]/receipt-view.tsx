@@ -62,7 +62,7 @@ export function ReceiptView({ id }: { id: string }) {
             <AlertTriangle className="mx-auto size-8 text-warn" aria-hidden />
             <p className="mt-4 font-semibold">This receipt isn&apos;t available</p>
             <p className="mt-1 text-sm text-muted">{error}</p>
-            <p className="mt-1 text-sm text-muted">A payout&apos;s public receipt appears once its receipt is written on-chain. Check the link, or ask whoever sent it.</p>
+            <p className="mt-1 text-sm text-muted">This receipt isn&apos;t on-chain yet. Check the link.</p>
             <ButtonLink href="/receipt/sample" variant="secondary" className="mt-6">
               See a sample receipt
             </ButtonLink>

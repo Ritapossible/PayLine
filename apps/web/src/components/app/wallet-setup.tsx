@@ -81,9 +81,9 @@ export function WalletSetup({ onDone }: { onDone?: () => void }) {
             </div>
           </div>
           <ul className="mt-5 space-y-2 text-sm text-muted">
-            <li>A Stellar testnet smart wallet whose only owner is a passkey on this device.</li>
+            <li>A testnet wallet unlocked by this device.</li>
             <li>PayLine pays its network fees and can never sign for it.</li>
-            <li>Your browser asks you twice: once to make the passkey, once to check that it signs.</li>
+            <li>Your browser will ask you twice.</li>
           </ul>
           {passkeys === false ? (
             <div className="mt-5">
@@ -93,7 +93,7 @@ export function WalletSetup({ onDone }: { onDone?: () => void }) {
             <div className="mt-5 flex flex-1 flex-col justify-end gap-4">
               <Field
                 label="Daily spending limit (USDC)"
-                hint="The most USDC this wallet itself can send out in a day, checked on chain. It doesn't limit what you're paid. You can change it later with your passkey."
+                hint="The most USDC this wallet can send in a day. You can change it later."
               >
                 <Input value={limit} onChange={(e) => setLimit(e.target.value)} inputMode="decimal" className="tabular" />
               </Field>
@@ -115,8 +115,7 @@ export function WalletSetup({ onDone }: { onDone?: () => void }) {
             </div>
           </div>
           <p className="mt-5 text-sm text-muted">
-            Your wallet signs a one-time challenge to prove it is yours. Nothing is sent and no fee is charged. Freighter is a desktop extension (switch it
-            to Testnet first); Albedo opens in a new window and works in any browser, phones included.
+            Free, nothing is sent. Freighter is for desktop (set it to Testnet). Albedo works on phones.
           </p>
           <div className="mt-5 grid flex-1 content-end gap-3 sm:grid-cols-2">
             <Button variant="secondary" onClick={() => void run("freighter")} busy={busy === "freighter"} disabled={busy !== null}>
@@ -131,7 +130,7 @@ export function WalletSetup({ onDone }: { onDone?: () => void }) {
       <InlineError message={error} />
       <p className="flex items-start gap-2 text-xs text-muted">
         <ShieldCheck className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-        Stellar testnet only. Either wallet becomes the address that owns your pay settings, and only its signature can change where your pay goes.
+        Testnet only. This wallet will own your pay settings.
       </p>
     </div>
   );

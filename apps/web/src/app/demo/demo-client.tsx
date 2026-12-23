@@ -314,7 +314,7 @@ function AgentDemo() {
           </li>
         </ul>
         <div className="mt-6 border-t border-line pt-5 text-sm text-muted">
-          On live testnet an agent pays over x402 with test USDC, up to ₦50,000 a payout and ₦100,000 a day, checked in code.
+          Live agents can send up to ₦50,000 a payout, ₦100,000 a day.
         </div>
         <ButtonLink href="/agents" variant="secondary" size="sm" className="mt-5">
           How agents pay <ArrowUpRight className="size-3.5" aria-hidden />
@@ -337,7 +337,7 @@ export function DemoClient() {
             <h1 className="mt-5 text-[2.6rem] font-semibold leading-[1.04] tracking-[-0.035em] sm:text-6xl">
               Try PayLine. No sign-up.
             </h1>
-            <p className="mx-auto mt-6 max-w-xl text-lg leading-relaxed text-muted">Walk through a payout as a person, call the endpoint as an agent, or open the whole dashboard with a sample company.</p>
+            <p className="mx-auto mt-6 max-w-xl text-lg leading-relaxed text-muted">Pay as a person, as an agent, or run a payroll.</p>
             <div className="mt-8 flex flex-wrap justify-center gap-3">
               <a href="#people" className="inline-flex h-11 items-center gap-2 rounded-full bg-ink px-5 text-[0.95rem] font-medium text-white">
                 <UserRound className="size-4" aria-hidden /> For people
@@ -367,7 +367,7 @@ export function DemoClient() {
         </Section>
 
         <Section id="agents" className="pt-0">
-          <SectionIntro eyebrow="For agents" title={<>What an agent sees</>} body="Plain JSON over GET, open to any origin, with no key. Every response says sample: true." />
+          <SectionIntro eyebrow="For agents" title={<>What an agent sees</>} body="Plain JSON, no key needed." />
           <div className="mt-10">
             <AgentDemo />
           </div>
@@ -377,7 +377,7 @@ export function DemoClient() {
           <SectionIntro
             eyebrow="Live on testnet"
             title={<>Watch a real payout settle</>}
-            body="The same x402 flow an agent uses, run for you by a demo wallet. Test USDC on Stellar testnet and a sandbox bank, so nothing real moves."
+            body="A demo wallet pays over x402, like an agent would. Nothing real moves."
           />
           <p className="mt-4 text-sm text-muted">
             Judging the hackathon?{" "}
@@ -395,7 +395,7 @@ export function DemoClient() {
           <SectionIntro
             eyebrow="Live on testnet"
             title={<>Run a real payroll</>}
-            body="A seeded team is paid in one Stellar transaction: every leg and every receipt, or nothing. No wallet needed; test USDC and a sandbox bank."
+            body="Pay a demo team in one transaction. No wallet needed."
           />
           <div className="mt-10">
             <DemoPayroll />
@@ -407,7 +407,7 @@ export function DemoClient() {
             <div>
               <Eyebrow>Sample dashboard</Eyebrow>
               <p className="mt-3 text-2xl font-semibold tracking-tight">See payroll, payees, payslips and API keys for a sample company</p>
-              <p className="mt-2 text-sm text-muted">It runs in your browser. Nothing touches the chain, and closing the tab clears it.</p>
+              <p className="mt-2 text-sm text-muted">Sample data only. Nothing touches the chain.</p>
             </div>
             <Button
               size="lg"

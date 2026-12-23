@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
-import { ArrowLeft, Eye, Globe, Mail, ShieldCheck, Wallet } from "lucide-react";
+import { ArrowLeft, Eye, Globe, Mail, PlayCircle, ShieldCheck, Wallet } from "lucide-react";
 import { LogoMark } from "@/components/logo";
 import { Button, Card, Eyebrow, Notice } from "@/components/ui";
 import { PRIVY_APP_ID, usePrivyAuth } from "@/lib/privy";
@@ -76,19 +76,19 @@ function SignInPage() {
           <h1 className="mt-8 text-3xl font-semibold tracking-tight">Sign in to PayLine</h1>
           {(expired || ended) && (
             <div className="mt-4">
-              <Notice tone="warn">Your session ended, so you were signed out. Sign in again to carry on.</Notice>
+              <Notice tone="warn">Your session ended. Sign in again.</Notice>
             </div>
           )}
           {!API_CONFIGURED ? (
             <div className="mt-6">
-              <Notice tone="info">The live back end isn&apos;t up yet, so signing in is off. Explore the whole dashboard with sample data below.</Notice>
+              <Notice tone="info">Signing in is off for now. Try the sample data below.</Notice>
             </div>
           ) : (
             <>
             <p className="mt-2 text-muted">
               {privy
-                ? "Use your email or Google account, or a Stellar testnet wallet. Either one opens the same account once you link them."
-                : "Use a Stellar testnet wallet. Your wallet signs a one-time challenge; nothing is sent and no fee is charged."}
+                ? "Use email, Google or a Stellar testnet wallet."
+                : "Use a Stellar testnet wallet. Signing in is free."}
             </p>
 
             <div className="mt-8 space-y-3">
@@ -112,15 +112,8 @@ function SignInPage() {
                   <Globe className="size-4" aria-hidden /> Albedo
                 </Button>
               </div>
-              <p className="text-xs text-muted">
-                Freighter is a browser extension for desktop. Albedo opens in a new window, so it works in any browser, including on a phone.
-              </p>
+              <p className="text-xs text-muted">{privy ? "On a phone, use email or Albedo." : "On a phone, use Albedo."}</p>
             </div>
-            {privy && (
-              <p className="mt-3 text-xs text-muted">
-                With email or Google, approving money needs a wallet too. Right after you sign in, you can make a passkey wallet (no extension, works on phones) or link Freighter or Albedo.
-              </p>
-            )}
 
             {error && (
               <div className="mt-4">
@@ -134,21 +127,30 @@ function SignInPage() {
             <span className="h-px flex-1 bg-line" /> or <span className="h-px flex-1 bg-line" />
           </div>
 
+          {API_CONFIGURED && (
+            <Link
+              href="/demo#payroll"
+              className="group flex w-full items-center gap-4 rounded-xl border border-line bg-card p-4 text-left transition-colors hover:border-ink/40"
+            >
+              <span className="grid size-10 place-items-center rounded-xl bg-canvas">
+                <PlayCircle className="size-4" aria-hidden />
+              </span>
+              <span className="flex-1">
+                <span className="block font-medium">Try it live, no sign-in</span>
+                <span className="block text-sm text-muted">Run a real payroll on Stellar testnet.</span>
+              </span>
+            </Link>
+          )}
+
           <button
             type="button"
             onClick={() => {
               startSample();
               router.replace("/app");
             }}
-            className="group flex w-full items-center gap-4 rounded-xl border border-dashed border-line-strong bg-card/60 p-4 text-left transition-colors hover:border-ink/40 hover:bg-card"
+            className={`flex w-full items-center gap-2 text-sm text-muted hover:text-ink ${API_CONFIGURED ? "mt-4 justify-center" : "rounded-xl border border-dashed border-line-strong p-4"}`}
           >
-            <span className="grid size-10 place-items-center rounded-xl bg-canvas">
-              <Eye className="size-4" aria-hidden />
-            </span>
-            <span className="flex-1">
-              <span className="block font-medium">Explore with sample data</span>
-              <span className="block text-sm text-muted">A demo company with a team, payouts and payslips. Nothing touches the chain.</span>
-            </span>
+            <Eye className="size-4" aria-hidden /> Explore the dashboard with sample data
           </button>
 
           <p className="mt-8 text-xs leading-relaxed text-faint">
@@ -167,9 +169,9 @@ function SignInPage() {
           <div className="relative max-w-md">
             <Eyebrow className="text-sand">Why a wallet</Eyebrow>
             <p className="mt-4 text-3xl font-semibold leading-tight tracking-tight">
-              The key that signs you in is the key that approves money.
+              Your key signs you in and approves money.
             </p>
-            <p className="mt-4 text-white/65">Payroll runs, invites and changes to where pay goes all need your signature, not just a session.</p>
+            <p className="mt-4 text-white/65">Payroll and pay changes need your signature.</p>
             <Card className="mt-10 flex items-center gap-3 p-4 text-ink">
               <ShieldCheck className="size-5 text-ok" aria-hidden />
               <div className="text-sm">

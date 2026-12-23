@@ -18,10 +18,10 @@ const TOOLS: [string, string][] = [
 ];
 
 const FAQ: [string, string][] = [
-  ["Does my agent need an account or an API key?", "No. Over x402 the agent's USDC payment is the authorisation. The server checks the limits and the bank account before it settles."],
-  ["How are limits enforced?", "In code on the server: a cap per payout and 24-hour totals per wallet and per bank account. A prompt can't change them."],
-  ["Can an agent pay twice by mistake?", "A wallet settles one payment at a time, and the same reference returns the same payout instead of a second one."],
-  ["Can my agent try it without paying?", "Yes. GET /api/demo/quote on this site returns a sample quote as JSON, with no key and no money."],
+  ["Does my agent need an account or an API key?", "No. The agent's x402 payment is the authorisation."],
+  ["How are limits enforced?", "In server code: per-payout and daily caps. A prompt can't change them."],
+  ["Can an agent pay twice by mistake?", "No. The same reference returns the same payout."],
+  ["Can my agent try it without paying?", "Yes. GET /api/demo/quote returns a sample quote."],
 ];
 
 export default function AgentsPage() {
@@ -36,7 +36,7 @@ export default function AgentsPage() {
               Your AI agent can pay a bank account
             </>
           }
-          body="Agents connect over MCP or pay directly with x402. No sign-up and no API key: the agent's USDC payment authorises the payout, and the server holds the spending limits."
+          body="Agents pay over x402 or MCP. No sign-up, no API key."
           actions={
             <>
               <ButtonLink href="/demo#agents" size="lg" arrow>
@@ -64,7 +64,7 @@ export default function AgentsPage() {
                 { icon: Search, title: "Check and quote", body: "The agent checks the account name and gets the USDC price, with no key." },
                 { icon: Coins, title: "Get a 402", body: "Asking for the payout returns 402 Payment Required with the exact amount." },
                 { icon: ShieldCheck, title: "Pay and retry", body: "The agent signs the USDC payment and retries. Limits are checked before settling." },
-                { icon: FileCheck2, title: "Receipt", body: "The contract writes the receipt, the bank is paid, and anyone can read the receipt." },
+                { icon: FileCheck2, title: "Receipt", body: "The receipt is written and the bank is paid." },
               ]}
             />
           </div>
@@ -101,8 +101,8 @@ export default function AgentsPage() {
           <div className="mt-12">
             <FeatureGrid
               features={[
-                { icon: Gauge, title: "Per-payout cap", body: "A ceiling on each payout, checked by the server before the agent's payment settles." },
-                { icon: Ban, title: "24-hour totals", body: "Daily totals per wallet and per bank account, so one agent can't drain a budget." },
+                { icon: Gauge, title: "Per-payout cap", body: "A cap on each payout." },
+                { icon: Ban, title: "24-hour totals", body: "Daily caps per wallet and bank account." },
                 { icon: Bot, title: "One payment at a time", body: "A wallet settles one payment at a time, so nothing pays twice." },
                 { icon: Plug, title: "No keys to leak", body: "x402 needs no API key. The payment itself is the authorisation." },
                 { icon: FileCheck2, title: "Public receipts", body: "Every agent payout has a receipt page anyone can open and check." },

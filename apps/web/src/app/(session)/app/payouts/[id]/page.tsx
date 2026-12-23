@@ -58,11 +58,11 @@ function PayFromWallet({ payout, onSent }: { payout: Payout; onSent: () => void 
   const [error, setError] = useState<string | null>(null);
   const [sentHash, setSentHash] = useState<string | null>(null);
   if (session?.mode !== "live") return <p className="text-sm text-muted">In sample mode nothing is paid. Sign in to pay from your wallet.</p>;
-  if (!account) return <p className="text-sm text-muted">Link a Stellar wallet on the Wallet page to pay from here, or send from any testnet wallet below.</p>;
+  if (!account) return <p className="text-sm text-muted">Link a wallet to pay here, or send from any testnet wallet.</p>;
   if (sentHash) {
     return (
       <Notice tone="ok">
-        Sent in <TxLink hash={sentHash} />. The anchor picks it up within a few seconds, then writes the receipt on-chain.
+        Sent in <TxLink hash={sentHash} />. It's picked up within seconds.
       </Notice>
     );
   }
@@ -163,7 +163,7 @@ export default function PayoutDetail() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <p className="font-semibold">Send the USDC to fund this payout</p>
-              <p className="text-sm text-muted">Pay from your wallet here, or from any Stellar testnet wallet. Send exactly this amount; this address belongs to this payout alone.</p>
+              <p className="text-sm text-muted">Send exactly this amount to this payout's own address.</p>
             </div>
             <Countdown until={payout.funding.funds_deadline} label="Funds due in" />
           </div>
@@ -261,7 +261,7 @@ export default function PayoutDetail() {
                 <Link href={sample ? "/receipt/sample" : `/receipt/${payout.id}`} className="inline-flex items-center gap-1.5 text-sm font-medium hover:underline">
                   Share receipt{sample ? " (sample)" : ""} <ExternalLink className="size-3.5" aria-hidden />
                 </Link>
-                <span className="text-xs text-muted">Anyone with the link sees the rate, the fee, the masked bank account and the on-chain proof.</span>
+                <span className="text-xs text-muted">Shows the rate, fee, masked account and on-chain proof.</span>
               </div>
             )}
           </Card>

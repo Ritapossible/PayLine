@@ -81,7 +81,7 @@ function PasskeyWalletCard() {
         <SectionTitle>Change the daily limit</SectionTitle>
         <Card className="space-y-4 p-6">
           <p className="text-sm text-muted">
-            The limit caps the USDC this wallet itself can send out in a day, and the chain checks it. It is not a cap on what anyone is paid. Only your passkey can change it.
+            The most USDC this wallet can send in a day. It doesn't limit what you're paid.
           </p>
           <Field label="New daily limit (USDC)">
             <Input value={limit} onChange={(e) => setLimit(e.target.value)} inputMode="decimal" placeholder={w.spending_limit?.usdc ?? "100"} className="tabular" />
@@ -107,7 +107,7 @@ function WalletPage() {
     return (
       <div className="space-y-8">
         <PageHeader back={{ href: "/app", label: "Overview" }} eyebrow="Account" title="Wallet" />
-        <Notice tone="info">Sample mode has no wallet of its own. Sign in with email or Google to make a passkey wallet, or with Freighter or Albedo.</Notice>
+        <Notice tone="info">Sample mode has no wallet. Sign in to make one.</Notice>
       </div>
     );
   }
@@ -119,7 +119,7 @@ function WalletPage() {
           back={{ href: "/app", label: "Overview" }}
           eyebrow={welcome ? "One more step" : "Account"}
           title="Set up approvals"
-          description="You signed in with email or Google. Approving money, such as accepting an invite or choosing where your pay goes, needs a Stellar wallet's signature. Pick one."
+          description="Approving money needs a wallet. Pick one."
           actions={
             welcome ? (
               <Link href="/app" className="text-sm text-muted hover:text-ink hover:underline">

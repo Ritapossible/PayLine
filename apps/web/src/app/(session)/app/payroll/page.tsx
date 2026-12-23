@@ -15,13 +15,13 @@ import { lastPaidAmounts } from "@/lib/payroll";
 function NotEmployer() {
   return (
     <div className="space-y-8">
-      <PageHeader back={{ href: "/app", label: "Overview" }} eyebrow="Payroll" title="Payroll is run by your employer" description="This account isn't the payroll registry's employer, so it can't preview or sign a run." />
+      <PageHeader back={{ href: "/app", label: "Overview" }} eyebrow="Payroll" title="Payroll is run by your employer" description="This account isn't the employer, so it can't run payroll." />
       <Card className="flex gap-3 p-6">
         <Lock className="mt-0.5 size-5 shrink-0" aria-hidden />
         <div className="min-w-0 text-sm [overflow-wrap:anywhere]">
           <p className="font-medium">Only the treasury&apos;s organization runs payroll</p>
           <p className="mt-1 text-muted">
-            PayLine runs payroll for the organization that signs in with the registry&apos;s treasury account. If you&apos;re paid through PayLine, your invite and your pay settings are in My pay, and only your own wallet can change them.
+            Payroll is for the employer&apos;s treasury account. Getting paid? Go to My pay.
           </p>
           <div className="mt-4 flex flex-wrap gap-3">
             <ButtonLink href="/app/me" variant="secondary">
@@ -38,8 +38,7 @@ function NotEmployer() {
         <div className="min-w-0 text-sm">
           <p className="font-medium">See payroll run without being an employer</p>
           <p className="mt-1 text-muted">
-            The demo payroll pays a seeded team in one <code>run_payroll</code> call on Stellar testnet: naira to sandbox bank accounts and USDC to wallets, with every
-            receipt written in the same transaction. Anyone can start it, and you get the transaction link and receipts to check.
+            Pay a demo team in one transaction on Stellar testnet. Anyone can run it.
           </p>
         </div>
       </Card>
@@ -96,7 +95,7 @@ export default function Payroll() {
         back={{ href: "/app", label: "Overview" }}
         eyebrow="Payroll"
         title="Pay your team"
-        description="Enter each person's gross pay in USDC. Their own split decides how much lands in naira and how much stays in USDC."
+        description="Enter gross pay in USDC. Each person's split does the rest."
         actions={
           lastAmounts && (
             <Button variant="secondary" onClick={fillFromLastRun}>
@@ -109,7 +108,7 @@ export default function Payroll() {
       <Card className="overflow-hidden">
         {active.length === 0 ? (
           <EmptyState icon={<Users className="size-5" />} title="No active payees yet" action={<ButtonLink href="/app/payees">Invite payees</ButtonLink>}>
-            A payee becomes active once they accept your invite and choose where their pay goes.
+            Payees become active once they accept.
           </EmptyState>
         ) : (
           <>
