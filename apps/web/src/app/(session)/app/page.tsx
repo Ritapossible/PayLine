@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowUpRight, Lock, Send, UserPlus, Wallet, WalletCards } from "lucide-react";
+import { ArrowUpRight, Droplets, Lock, Send, UserPlus, Wallet, WalletCards } from "lucide-react";
 import { ErrorPanel, formatDate, LoadingCard, RefreshNote, SectionTitle, SettlementLine, TxLink, useEmployer } from "@/components/app/common";
 import { BalancesCard } from "@/components/app/balances";
+import { WalletHero } from "@/components/app/wallet-hero";
 import { FaucetCard } from "@/components/app/faucet";
 import { ButtonLink, Card, CopyButton, EmptyState, Mono, PageHeader, StatusBadge, Table } from "@/components/ui";
 import { useData, useSession } from "@/lib/session";
@@ -104,21 +105,35 @@ function PayeeOverview({ me, payouts, summary, payees }: { me: Me; payouts: Payo
         }
       />
 
-      <div className="grid gap-4 md:grid-cols-3">
-        <PaidCard summary={summary} />
-        <Link href="/app/me" className="group">
-          <Card className="flex h-full flex-col justify-between p-4 transition-colors sm:p-5 group-hover:border-ink/30">
-            <p className="flex items-center gap-2 text-sm font-medium text-muted">
-              <Wallet className="size-3.5" aria-hidden /> My pay
-            </p>
-            <p className="mt-2 text-sm">
-              {mine.length === 0 ? "No employer has invited your wallet yet." : invited > 0 ? `${invited} invite${invited === 1 ? "" : "s"} waiting for you to accept.` : `${mine.length} pay setup${mine.length === 1 ? "" : "s"}, all chosen by you.`}
-            </p>
-            <span className="mt-3 inline-flex items-center gap-1 text-sm font-medium">
-              Open My pay <ArrowUpRight className="size-3.5" aria-hidden />
-            </span>
-          </Card>
-        </Link>
+      <div className="grid gap-4 lg:grid-cols-[1.25fr_1fr]">
+        <WalletHero />
+        <div className="grid grid-cols-2 gap-4">
+          <PaidCard summary={summary} />
+          <Link href="/app/me" className="group">
+            <Card className="flex h-full flex-col justify-between p-4 transition-colors sm:p-5 group-hover:border-ink/30">
+              <p className="text-sm font-medium text-muted">My pay</p>
+              <p className="mt-2 text-sm">{mine.length === 0 ? "No invites yet" : invited > 0 ? `${invited} invite${invited === 1 ? "" : "s"} to accept` : `${mine.length} set up`}</p>
+            </Card>
+          </Link>
+          <Link href="/app/payouts/new" className="group">
+            <Card className="flex h-full items-center gap-3 p-4 transition-colors sm:p-5 group-hover:border-ink/30">
+              <Send className="size-5" aria-hidden />
+              <span className="text-sm font-medium">Pay a bank account</span>
+            </Card>
+          </Link>
+          <a href="#free-funds" className="group">
+            <Card className="flex h-full items-center gap-3 p-4 transition-colors sm:p-5 group-hover:border-ink/30">
+              <Droplets className="size-5" aria-hidden />
+              <span className="text-sm font-medium">Get test USDC</span>
+            </Card>
+          </a>
+        </div>
+      </div>
+
+      <div className="grid gap-4 md:grid-cols-2">
+        <div id="free-funds" className="scroll-mt-24">
+          <FaucetCard account={account} />
+        </div>
         <Card className="p-4 sm:p-5">
           <p className="flex items-center gap-2 text-sm font-medium text-muted">
             <Lock className="size-3.5" aria-hidden /> How payroll works
@@ -130,11 +145,6 @@ function PayeeOverview({ me, payouts, summary, payees }: { me: Me; payouts: Payo
             Watch a real payroll run <ArrowUpRight className="size-3.5" aria-hidden />
           </Link>
         </Card>
-      </div>
-
-      <div className="grid gap-4 lg:grid-cols-2">
-        <BalancesCard />
-        <FaucetCard account={account} />
       </div>
 
       <RecentPayouts payouts={payouts} />
