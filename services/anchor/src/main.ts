@@ -65,6 +65,7 @@ if (!controller.signal.aborted) {
     { name: "payroll", run: () => runtime.payroll.tick() },
     ...(runtime.bankProofs ? [{ name: "bank_proofs", run: () => runtime.bankProofs?.tick() ?? Promise.resolve() }] : []),
     { name: "retention", run: () => retention.tick() },
+    { name: "storage_renewal", run: () => runtime.storage.tick() },
   ];
 
   // A stuck stage never ends its tick, so staleness is watched from a timer of its own.

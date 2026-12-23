@@ -9,6 +9,7 @@ import { QuoteService } from "./quotes.js";
 import { Settler } from "./settler.js";
 import { PayrollSettler } from "./payroll.js";
 import { buildServer, type ServerOptions } from "./http/server.js";
+import { StorageRenewal } from "./storage-renewal.js";
 import { Sep10 } from "@payline/stellar";
 import { claimChallenge } from "./http/challenges.js";
 import { CustomerService } from "./sep/customers.js";
@@ -38,6 +39,8 @@ export interface Runtime {
   readonly referenceRate: () => Promise<ReferenceRate>;
   /** Puts zkTLS bank proofs on chain, when RECLAIM_ORG_SECRET and BANK_PROOF_CONTRACT_ID are set. */
   readonly bankProofs: BankProofSubmitter | null;
+  /** Renews the registry's storage before it can be archived. */
+  readonly storage: StorageRenewal;
   /** Builds the HTTP server (SEP-10, SEP-38, payouts). Not listening until the caller says so. */
   readonly http: (logger?: boolean, health?: ServerOptions["health"]) => FastifyInstance;
 }
@@ -188,6 +191,7 @@ export async function createRuntime(config: AnchorConfig, log: (message: string)
     bankProofs: config.bankProof
       ? new BankProofSubmitter({ db, chain, contractId: config.bankProof.contractId, submitter: config.settler, log })
       : null,
+    storage: new StorageRenewal({ server, signer: config.settler, networkPassphrase: Networks.TESTNET, contractId: config.contractId, log }),
     http,
   };
 }

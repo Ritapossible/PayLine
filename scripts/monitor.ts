@@ -38,6 +38,51 @@ interface Deploy {
 }
 
 const problems: string[] = [];
+
+const RPC = "https://soroban-testnet.stellar.org";
+/** Warn when a contract instance has under 2 days left: the anchor renews it below 3. */
+const MIN_INSTANCE_DAYS = 2;
+
+/** The 32-byte id inside a C... address (base32: version byte, 32 bytes, 2-byte checksum). */
+function contractIdBytes(strkey: string): Buffer {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  let bits = 0;
+  let value = 0;
+  const out: number[] = [];
+  for (const c of strkey) {
+    value = (value << 5) | alphabet.indexOf(c);
+    bits += 5;
+    if (bits >= 8) {
+      out.push((value >>> (bits - 8)) & 255);
+      bits -= 8;
+    }
+  }
+  return Buffer.from(out.slice(1, 33));
+}
+
+/** LedgerKey::ContractData(contract, LedgerKeyContractInstance, Persistent) as base64 XDR. */
+function instanceKeyXdr(contract: string): string {
+  const int = (n: number) => { const b = Buffer.alloc(4); b.writeInt32BE(n); return b; };
+  return Buffer.concat([int(6), int(1), contractIdBytes(contract), int(20), int(1)]).toString("base64");
+}
+
+/** Days until a contract's instance (and so the contract) is archived, or null if it can't be read or is gone. */
+async function instanceDaysLeft(contract: string): Promise<number | null> {
+  try {
+    const res = await fetch(RPC, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getLedgerEntries", params: { keys: [instanceKeyXdr(contract)] } }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    const body = (await res.json()) as { result?: { latestLedger: number; entries?: { liveUntilLedgerSeq?: number }[] } };
+    const entry = body.result?.entries?.[0];
+    if (!body.result || !entry?.liveUntilLedgerSeq) return null;
+    return ((entry.liveUntilLedgerSeq - body.result.latestLedger) * 5) / 86_400;
+  } catch {
+    return null;
+  }
+}
 const lines: string[] = [];
 
 async function json(url: string): Promise<{ status: number; body: Record<string, unknown> | null }> {
@@ -133,6 +178,15 @@ async function main(): Promise<void> {
     const low = xlm === null || xlm < min;
     lines.push(`${low ? "LOW " : "ok  "} ${role.padEnd(15)} ${account.slice(0, 8)}… ${xlm === null ? "unreadable" : `${xlm.toFixed(0)} XLM`} (min ${min})`);
     if (low) problems.push(`${role} (${account}) holds ${xlm === null ? "an unreadable amount of" : xlm.toFixed(0)} XLM, below ${min}: top it up with testnet XLM`);
+  }
+
+  for (const [name, entry] of Object.entries(deploy as unknown as Record<string, { contractId?: string }>)) {
+    const contract = entry && typeof entry === "object" ? entry.contractId : undefined;
+    if (!contract) continue;
+    const days = await instanceDaysLeft(contract);
+    const low = days === null || days < MIN_INSTANCE_DAYS;
+    lines.push(`${low ? "LOW " : "ok  "} ${name.padEnd(15)} ${contract.slice(0, 8)}… ${days === null ? "archived or unreadable" : `${days.toFixed(1)} days of storage left`}`);
+    if (low) problems.push(`${name} contract ${contract} ${days === null ? "is archived or unreadable" : `has ${days.toFixed(1)} days before it is archived`}: check the anchor's storage_renewal stage`);
   }
 
   console.log(lines.join("\n"));
