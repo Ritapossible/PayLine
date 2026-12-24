@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { History, Lock, Play, Users, WalletCards } from "lucide-react";
-import { ErrorPanel, formatDate, InlineError, LoadingCard, PayeeName, SectionTitle, SplitBar } from "@/components/app/common";
+import { ErrorPanel, formatDate, InlineError, LoadingCard, PayeeName, SectionTitle, SplitBar, TreasuryNotReady } from "@/components/app/common";
 import { Button, ButtonLink, Card, EmptyState, Input, PageHeader, StatusBadge, Table } from "@/components/ui";
 import { useData, useSession } from "@/lib/session";
 import { fromUnits, ngn, parseUsdcInput, toUnits, usdc, USDC_DECIMALS } from "@/lib/money";
@@ -156,6 +156,7 @@ export default function Payroll() {
                   <span className="text-muted">Gross for {lines.length} payees: </span>
                   <span className="tabular font-semibold">{usdc(gross)} USDC</span>
                 </p>
+                <TreasuryNotReady treasury={treasury} />
                 <p className="text-muted">
                   Treasury holds {usdc(treasury.usdc_balance)} USDC. The fee ({treasury.fee_bps / 100}%) is added on its own line in the preview.
                 </p>

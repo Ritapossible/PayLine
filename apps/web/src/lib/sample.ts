@@ -578,6 +578,10 @@ export class SampleSource implements DataSource {
     throw new Error(NO_PASSKEY);
   }
 
+  async connectWalletRegistry(): Promise<PreparedTransaction> {
+    throw new Error(NO_PASSKEY);
+  }
+
   async setPasskeyWalletLimit(): Promise<PreparedTransaction> {
     throw new Error(NO_PASSKEY);
   }
@@ -587,7 +591,7 @@ export class SampleSource implements DataSource {
   }
 
   async treasury(): Promise<Treasury> {
-    return { account: TREASURY, usdc_balance: usdcStr(db().balance), fee_bps: FEE_BPS, url: "#", network: NETWORK } as Treasury;
+    return { account: TREASURY, usdc_balance: usdcStr(db().balance), usdc_ready: true, fee_bps: FEE_BPS, url: "#", network: NETWORK } as Treasury;
   }
 
   async banks(): Promise<Bank[]> {

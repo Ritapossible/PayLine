@@ -40,6 +40,7 @@ export function walletBody(w: PasskeyWallet, settings?: WalletSettings) {
     spending_limit: settings
       ? { usdc: formatUnits(settings.spendingLimit, USDC_DECIMALS, USDC_DECIMALS), period_ledgers: settings.periodLedgers, per_day: settings.periodLedgers === PER_DAY }
       : null,
+    registry_current: w.registryCurrent,
     deploy_tx: w.deployTx,
     created_at: w.createdAt.toISOString(),
   };
@@ -124,6 +125,15 @@ export function registerPasskeyRoutes(app: FastifyInstance, o: PasskeyRoutesOpti
       return reply.status(201).send(transactionBody(prepared, o.payroll.networkPassphrase));
     },
   );
+
+  // A wallet made for an earlier PayLine registry: a payroll rule for the current one, prepared for
+  // the wallet's passkey to sign (sign_with "auth_entries"). Only the owner passkey can approve it.
+  app.post("/v1/passkey-wallet/registry", async (request, reply) => {
+    const who = await session(request.headers.authorization);
+    await o.limiter.hit("prepare", who.userId);
+    const prepared = await o.payroll.prepareWalletRegistry(who);
+    return reply.status(201).send(transactionBody(prepared, o.payroll.networkPassphrase));
+  });
 
   // Funds one of the organization's payouts from the wallet: a USDC transfer of exactly the
   // payout's amount to its deposit address, prepared for the passkey to sign (sign_with

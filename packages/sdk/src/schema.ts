@@ -893,6 +893,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/passkey-wallet/registry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Prepare a payroll rule for the current registry, for the wallet's passkey to sign
+         * @description For a wallet made when PayLine ran an earlier registry (`registry_current: false`): its rules name
+         *     that registry, so it refuses calls on this one. Returns a `connect_wallet_registry` transaction with
+         *     `sign_with: auth_entries` that adds a payroll rule for the current registry, with the owner passkey as
+         *     its only signer. Only the owner passkey can approve it. Answers 400 when the wallet is already current.
+         */
+        post: operations["preparePasskeyWalletRegistry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/payouts/{id}/fund": {
         parameters: {
             query?: never;
@@ -1632,7 +1655,7 @@ export interface components {
         PreparedTransaction: {
             id: string;
             /** @enum {string} */
-            kind: "invite_payee" | "accept_invite" | "set_destination" | "run_payroll" | "set_wallet_limit" | "fund_payout";
+            kind: "invite_payee" | "accept_invite" | "set_destination" | "run_payroll" | "set_wallet_limit" | "fund_payout" | "connect_wallet_registry";
             /** @enum {string} */
             status: "prepared" | "submitting" | "pending" | "succeeded" | "failed" | "expired";
             /** @description The account that must sign */
@@ -1704,6 +1727,8 @@ export interface components {
                 period_ledgers: number;
                 per_day: boolean;
             };
+            /** @description False when the wallet was made for an earlier PayLine registry and has no payroll rule for the current one yet (see POST /v1/passkey-wallet/registry). */
+            registry_current: boolean;
             deploy_tx: string | null;
             /** Format: date-time */
             created_at: string;
@@ -1844,6 +1869,8 @@ export interface components {
         Treasury: {
             account: components["schemas"]["StellarAddress"];
             usdc_balance: components["schemas"]["Usdc"];
+            /** @description False when the account is not funded on testnet yet or has no USDC trustline. It then holds no USDC and cannot receive any; `usdc_balance` is zero. */
+            usdc_ready: boolean;
             fee_bps: number;
             /** Format: uri */
             url: string;
@@ -3474,6 +3501,22 @@ export interface operations {
                 };
             };
         };
+        responses: {
+            201: components["responses"]["PreparedTransaction"];
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    preparePasskeyWalletRegistry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             201: components["responses"]["PreparedTransaction"];
             400: components["responses"]["Error"];

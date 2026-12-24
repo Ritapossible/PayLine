@@ -62,6 +62,8 @@ export interface FakeWallet {
   settings: WalletSettings;
   /** USDC the wallet sent in the current window, for the spending limit. */
   spent: bigint;
+  /** Rules added after deployment: called contract to rule id. */
+  extraRules: Map<string, number>;
 }
 
 /** Reads a field of an ScVal map by its symbol key. */
@@ -78,6 +80,7 @@ function bytesOf(v: xdr.ScVal | undefined): Buffer {
 }
 
 export class FakeRegistry implements Registry, WalletChain {
+  readonly contractId = CONTRACT_ID;
   readonly treasury = Keypair.random();
   /** The admin, when a test wants it apart from the treasury (as on the hosted registry); otherwise the treasury. */
   admin: Keypair | null = null;
@@ -139,8 +142,12 @@ export class FakeRegistry implements Registry, WalletChain {
     return Promise.resolve({ usdc: this.balances.get(address) ?? null, xlm: this.xlm.get(address) ?? null });
   }
 
+  /** Accounts that can't hold USDC: not funded yet, or no trustline. The token refuses to read them. */
+  readonly noTrustline = new Set<string>();
+
   balance(address: string): Promise<bigint> {
     if (this.failing) return Promise.reject(new ChainUnavailable("rpc down"));
+    if (this.noTrustline.has(address)) return Promise.reject(new ContractRefused("HostError: Error(Contract, #13) trustline entry is missing for account", null));
     return Promise.resolve(this.balances.get(address) ?? 0n);
   }
 
@@ -300,6 +307,7 @@ export class FakeRegistry implements Registry, WalletChain {
       rules: { account: contractId, registry: CONTRACT_ID, usdc: USDC_SAC, adminRule: 0, payrollRule: 1, usdcRule: 2 },
       settings: { spendingLimit: native.spending_limit, periodLedgers: native.period_ledgers },
       spent: 0n,
+      extraRules: new Map(),
     });
     return { contractId, hash: randomBytes(32).toString("hex") };
   }
@@ -308,6 +316,26 @@ export class FakeRegistry implements Registry, WalletChain {
     const w = this.wallets.get(contractId);
     if (!w) throw new ChainUnavailable("no such contract");
     return w.rules;
+  }
+
+  async walletOwner(contractId: string): Promise<xdr.ScVal> {
+    const w = this.wallets.get(contractId);
+    if (!w) throw new ChainUnavailable("no such contract");
+    return xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("External"), xdr.ScVal.scvBytes(Buffer.from(w.publicKey))]);
+  }
+
+  async walletRuleFor(contractId: string, target: string): Promise<number | null> {
+    const w = this.wallets.get(contractId);
+    if (!w) throw new ChainUnavailable("no such contract");
+    if (w.rules.registry === target) return w.rules.payrollRule;
+    return w.extraRules.get(target) ?? null;
+  }
+
+  /** Makes a wallet look like one deployed for an earlier registry. */
+  oldRegistry(contractId: string, registry: string): void {
+    const w = this.wallets.get(contractId);
+    if (!w) throw new Error("no such wallet");
+    (w as { rules: TreasuryRules }).rules = { ...w.rules, registry };
   }
 
   async walletSettings(contractId: string): Promise<WalletSettings> {
@@ -382,6 +410,17 @@ export class FakeRegistry implements Registry, WalletChain {
     }
     if (contractId !== undefined) {
       const wallet = this.wallets.get(contractId);
+      if (wallet && method === "add_context_rule" && source === contractId) {
+        const [type] = args as [[string, string]];
+        if (type[0] !== "CallContract") throw new Error("fake wallet only adds CallContract rules");
+        if (!dryRun) {
+          const id = 3 + wallet.extraRules.size;
+          wallet.extraRules.set(type[1], id);
+          // The signature check here picks the payroll rule from `rules`, as the client does.
+          (wallet as { rules: TreasuryRules }).rules = { ...wallet.rules, registry: type[1], payrollRule: id };
+        }
+        return null;
+      }
       if (!wallet || method !== "set_treasury_limit" || source !== contractId) throw new Error(`fake wallet has no ${method} for ${source}`);
       const [limit] = args as [bigint];
       if (limit <= 0n) this.#refuse(4101);

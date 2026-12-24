@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { ArrowUpRight, Droplets, Lock, Send, UserPlus, WalletCards } from "lucide-react";
-import { ErrorPanel, formatDate, LoadingCard, RefreshNote, SectionTitle, SettlementLine, TxLink, useEmployer } from "@/components/app/common";
+import { ErrorPanel, formatDate, LoadingCard, RefreshNote, SectionTitle, SettlementLine, TreasuryNotReady, TxLink, useEmployer } from "@/components/app/common";
 import { BalancesCard } from "@/components/app/balances";
 import { WalletHero } from "@/components/app/wallet-hero";
 import { ReceivedInvites } from "@/components/app/received-invites";
@@ -270,6 +270,7 @@ function EmployerOverview({
         }
       />
       <RefreshNote error={refreshError} />
+      <TreasuryNotReady treasury={treasury} />
 
       <div className="grid gap-4 lg:grid-cols-[1.25fr_1fr]">
         <div className="relative overflow-hidden rounded-[var(--radius-card)] bg-ink p-7 text-white">

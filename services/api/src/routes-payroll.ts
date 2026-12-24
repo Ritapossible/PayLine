@@ -382,6 +382,7 @@ export function registerPayrollRoutes(app: FastifyInstance, o: PayrollRoutesOpti
     return {
       account: t.account,
       usdc_balance: usdc(t.usdcBalance),
+      usdc_ready: t.usdcReady,
       fee_bps: t.feeBps,
       url: `https://stellar.expert/explorer/testnet/account/${t.account}`,
     };
