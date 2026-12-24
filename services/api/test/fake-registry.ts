@@ -139,8 +139,12 @@ export class FakeRegistry implements Registry, WalletChain {
     return Promise.resolve({ usdc: this.balances.get(address) ?? null, xlm: this.xlm.get(address) ?? null });
   }
 
+  /** Accounts that can't hold USDC: not funded yet, or no trustline. The token refuses to read them. */
+  readonly noTrustline = new Set<string>();
+
   balance(address: string): Promise<bigint> {
     if (this.failing) return Promise.reject(new ChainUnavailable("rpc down"));
+    if (this.noTrustline.has(address)) return Promise.reject(new ContractRefused("HostError: Error(Contract, #13) trustline entry is missing for account", null));
     return Promise.resolve(this.balances.get(address) ?? 0n);
   }
 

@@ -2556,10 +2556,13 @@ components:
 
     Treasury:
       type: object
-      required: [account, usdc_balance, fee_bps, url]
+      required: [account, usdc_balance, usdc_ready, fee_bps, url]
       properties:
         account: { $ref: "#/components/schemas/StellarAddress" }
         usdc_balance: { $ref: "#/components/schemas/Usdc" }
+        usdc_ready:
+          type: boolean
+          description: False when the account is not funded on testnet yet or has no USDC trustline. It then holds no USDC and cannot receive any; `usdc_balance` is zero.
         fee_bps: { type: integer }
         url: { type: string, format: uri }
         network: { $ref: "#/components/schemas/Network" }

@@ -1844,6 +1844,8 @@ export interface components {
         Treasury: {
             account: components["schemas"]["StellarAddress"];
             usdc_balance: components["schemas"]["Usdc"];
+            /** @description False when the account is not funded on testnet yet or has no USDC trustline. It then holds no USDC and cannot receive any; `usdc_balance` is zero. */
+            usdc_ready: boolean;
             fee_bps: number;
             /** Format: uri */
             url: string;

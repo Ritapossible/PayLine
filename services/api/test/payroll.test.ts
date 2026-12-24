@@ -582,11 +582,24 @@ describe.skipIf(!url)("payroll: payees, bank accounts, runs", () => {
     expect(t.body).toMatchObject({
       account: h.registry.treasury.publicKey(),
       usdc_balance: "1234.0000005",
+      usdc_ready: true,
       fee_bps: 50,
       url: `https://stellar.expert/explorer/testnet/account/${h.registry.treasury.publicKey()}`,
     });
     // Anyone who isn't a business sees no treasury at all.
     expect((await call("GET", "/v1/treasury", ownerToken)).status).toBe(403);
+  });
+
+  it("shows a new wallet with no USDC trustline as not ready, not as a server error, and refuses its run clearly", async () => {
+    const ada = await onboard(owner, ownerToken, 6000);
+    h.registry.noTrustline.add(h.registry.treasury.publicKey());
+    const t = await call<{ usdc_balance: string; usdc_ready: boolean }>("GET", "/v1/treasury", employer);
+    expect(t.status).toBe(200);
+    expect(t.body).toMatchObject({ usdc_balance: "0.0000000", usdc_ready: false });
+    const run = await call<{ code: string; message: string }>("POST", "/v1/payroll-runs", employer, { lines: [{ payee_id: ada.id, gross_usdc: "10" }] });
+    expect(run.body.code).toBe("treasury_short");
+    expect(run.body.message).toMatch(/trustline/);
+    h.registry.noTrustline.clear();
   });
 
   it("answers 503 when Stellar RPC is down", async () => {

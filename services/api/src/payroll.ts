@@ -203,6 +203,8 @@ export interface PayslipProof {
 export interface Treasury {
   readonly account: string;
   readonly usdcBalance: bigint;
+  /** False when the account is not on the network yet or has no USDC trustline: it holds no USDC and cannot receive any. */
+  readonly usdcReady: boolean;
   readonly feeBps: number;
 }
 
@@ -791,6 +793,8 @@ export class PayrollService {
     try {
       balance = await this.#registry.balance(config.account);
     } catch (error) {
+      // The token refuses a balance read for an account that isn't funded yet or has no USDC trustline.
+      if (error instanceof ContractRefused) throw new ApiError("treasury_short", `${config.account} can't hold USDC yet: fund it with XLM and add a USDC trustline, then add USDC`);
       throw chainError(error);
     }
     if (balance < gross + fee) {
@@ -1046,8 +1050,11 @@ export class PayrollService {
   async treasury(session: Session): Promise<Treasury> {
     const config = await this.employer(session);
     try {
-      return { account: config.account, usdcBalance: await this.#registry.balance(config.account), feeBps: config.feeBps };
+      return { account: config.account, usdcBalance: await this.#registry.balance(config.account), usdcReady: true, feeBps: config.feeBps };
     } catch (error) {
+      // A new wallet (Albedo, Freighter) that isn't funded yet or has no USDC trustline holds nothing.
+      // That is a state to show, not a server error.
+      if (error instanceof ContractRefused) return { account: config.account, usdcBalance: 0n, usdcReady: false, feeBps: config.feeBps };
       throw chainError(error);
     }
   }

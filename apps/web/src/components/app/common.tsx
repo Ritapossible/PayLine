@@ -288,3 +288,17 @@ export function ConfirmButton({ label, confirm, warning, busy, onConfirm }: { la
     </span>
   );
 }
+
+/**
+ * A treasury account that can't hold USDC yet: a new wallet (Albedo, Freighter) that isn't funded on
+ * testnet or has no USDC trustline. Shown instead of failing the page.
+ */
+export function TreasuryNotReady({ treasury }: { treasury: Treasury }) {
+  if (treasury.usdc_ready) return null;
+  return (
+    <Notice tone="warn">
+      Your treasury <Mono>{shortAddress(treasury.account, 6)}</Mono> can&apos;t hold USDC yet. Fund it with testnet XLM and add the USDC trustline in
+      your wallet (the steps are in the testnet USDC card on Overview), then add USDC. Payroll and payouts work once it holds USDC.
+    </Notice>
+  );
+}
