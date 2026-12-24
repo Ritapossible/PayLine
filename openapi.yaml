@@ -2372,9 +2372,10 @@ components:
 
     Payee:
       type: object
-      required: [id, owner, kind, agent, status, destination]
+      required: [id, employer, owner, kind, agent, status, destination]
       properties:
         id: { type: integer }
+        employer: { $ref: "#/components/schemas/StellarAddress", description: The account that pays this payee. GET /v1/payees lists the payees the organization employs and the ones the signed-in person owns. }
         owner: { $ref: "#/components/schemas/StellarAddress" }
         kind: { type: string, enum: [human, agent] }
         agent: { oneOf: [{ $ref: "#/components/schemas/StellarAddress" }, { type: "null" }] }

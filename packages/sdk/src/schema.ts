@@ -1660,6 +1660,8 @@ export interface components {
         };
         Payee: {
             id: number;
+            /** @description The account that pays this payee. GET /v1/payees lists the payees the organization employs and the ones the signed-in person owns. */
+            employer: components["schemas"]["StellarAddress"];
             owner: components["schemas"]["StellarAddress"];
             /** @enum {string} */
             kind: "human" | "agent";

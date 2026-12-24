@@ -300,11 +300,11 @@ function preparedTx(store: Store, kind: PreparedTransaction["kind"], source: str
 
 function seed(): Store {
   const payees: Payee[] = [
-    { id: 1, owner: ADA, kind: "human", agent: null, status: "active", destination: { naira_bps: 7000, usdc_wallet: ADA, bank_ref: ADA_BANK.bank_ref, bank: ADA_BANK } },
-    { id: 2, owner: TUNDE, kind: "human", agent: null, status: "active", destination: { naira_bps: 10_000, usdc_wallet: TUNDE, bank_ref: TUNDE_BANK.bank_ref, bank: TUNDE_BANK } },
-    { id: 3, owner: ADA, kind: "agent", agent: AGENT, status: "active", destination: { naira_bps: 7000, usdc_wallet: ADA, bank_ref: ADA_BANK.bank_ref, bank: ADA_BANK } },
-    { id: 4, owner: HALIMA, kind: "human", agent: null, status: "invited", destination: null },
-    { id: 5, owner: ADA, kind: "agent", agent: address("ada research agent key"), status: "invited", destination: null },
+    { id: 1, employer: TREASURY, owner: ADA, kind: "human", agent: null, status: "active", destination: { naira_bps: 7000, usdc_wallet: ADA, bank_ref: ADA_BANK.bank_ref, bank: ADA_BANK } },
+    { id: 2, employer: TREASURY, owner: TUNDE, kind: "human", agent: null, status: "active", destination: { naira_bps: 10_000, usdc_wallet: TUNDE, bank_ref: TUNDE_BANK.bank_ref, bank: TUNDE_BANK } },
+    { id: 3, employer: TREASURY, owner: ADA, kind: "agent", agent: AGENT, status: "active", destination: { naira_bps: 7000, usdc_wallet: ADA, bank_ref: ADA_BANK.bank_ref, bank: ADA_BANK } },
+    { id: 4, employer: TREASURY, owner: HALIMA, kind: "human", agent: null, status: "invited", destination: null },
+    { id: 5, employer: TREASURY, owner: ADA, kind: "agent", agent: address("ada research agent key"), status: "invited", destination: null },
   ] as Payee[];
 
   const store: Store = {
@@ -699,7 +699,7 @@ export class SampleSource implements DataSource {
     await wait(350);
     const s = db();
     const id = Math.max(...s.payees.map((p) => p.id)) + 1;
-    s.payees.push({ id, owner: input.owner, kind: input.kind, agent: input.agent ?? null, status: "invited", destination: null } as Payee);
+    s.payees.push({ id, employer: TREASURY, owner: input.owner, kind: input.kind, agent: input.agent ?? null, status: "invited", destination: null } as Payee);
     SAMPLE_LABELS[id] = input.kind === "agent" ? "New agent" : "New payee";
     return preparedTx(s, "invite_payee", TREASURY, { payee_id: id });
   }

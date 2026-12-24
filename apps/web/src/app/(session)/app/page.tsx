@@ -259,7 +259,8 @@ function EmployerOverview({
   refreshError: unknown;
 }) {
   const { account } = useSession();
-  const active = payees.filter((p) => p.status === "active").length;
+  const team = payees.filter((p) => p.employer === treasury.account);
+  const active = team.filter((p) => p.status === "active").length;
   const lastRun = runs[0];
 
   return (
@@ -314,7 +315,7 @@ function EmployerOverview({
           <Card className="p-4 sm:p-5">
             <p className="text-sm font-medium text-muted">Active payees</p>
             <p className="tabular mt-2 text-lg font-semibold tracking-tight sm:text-2xl">{active}</p>
-            <p className="mt-1 text-sm text-muted">{payees.length - active} invited</p>
+            <p className="mt-1 text-sm text-muted">{team.length - active} invited</p>
           </Card>
           <Link href="/app/payouts/new" className="group col-span-1">
             <Card className="flex h-full items-center gap-3 p-4 transition-colors sm:p-5 group-hover:border-ink/30">

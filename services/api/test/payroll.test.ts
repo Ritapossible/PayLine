@@ -122,6 +122,31 @@ describe.skipIf(!url)("payroll: payees, bank accounts, runs", () => {
     expect((await call<TxBody>("POST", `/v1/transactions/${invite.body.id}/submit`, employer, { envelope: bump.toXDR() })).body.status).toBe("succeeded");
   });
 
+  it("lists the payees a business employs and the ones its owner is paid as, each with its employer", async () => {
+    const boss = Keypair.random();
+    const token = await h.stellarToken(boss);
+    await call("PUT", "/v1/organization/kind", token, { kind: "business" });
+    await h.db.query(
+      "update organizations o set employer_account = $1 from memberships m join identities i on i.user_id = m.user_id where m.organization_id = o.id and i.subject = $1",
+      [boss.publicKey()],
+    );
+    const worker = Keypair.random().publicKey();
+    const team = h.registry.seedPayee(worker, null, "human", boss.publicKey());
+    const otherBoss = Keypair.random().publicKey();
+    const mine = h.registry.seedPayee(boss.publicKey(), null, "human", otherBoss);
+    h.registry.seedPayee(Keypair.random().publicKey(), null, "human", otherBoss); // neither theirs nor theirs to pay
+
+    const list = await call<{ data: { id: number; employer: string; owner: string }[] }>("GET", "/v1/payees", token);
+    expect(list.status).toBe(200);
+    expect(list.body.data.map((p) => [p.id, p.employer, p.owner]).sort()).toEqual(
+      [
+        [team, boss.publicKey(), worker],
+        [mine, otherBoss, boss.publicKey()],
+      ].sort(),
+    );
+    expect((await call("GET", `/v1/payees/${mine}`, token)).status).toBe(200);
+  });
+
   it("needs an account to pay from, and never pays another business's payee", async () => {
     // Signed in by email with no wallet: nothing to pay from.
     const stranger = await h.privyToken("did:privy:stranger");
