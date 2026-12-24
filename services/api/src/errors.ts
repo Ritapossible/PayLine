@@ -29,6 +29,8 @@ export const ERROR_STATUS = {
   too_many_keys: 422,
   too_many_endpoints: 422,
   too_many_funding_intents: 422,
+  account_not_ready: 422,
+  funding_not_retryable: 409,
   burn_already_linked: 409,
   invalid_claim: 400,
   receipt_not_paid: 409,

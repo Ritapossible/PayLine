@@ -1420,6 +1420,28 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
 
+  /v1/funding/cctp/{id}/retry:
+    post:
+      tags: [Funding]
+      operationId: retryFunding
+      summary: Try the Stellar mint again for a transfer whose mint was refused
+      description: |
+        For a funding intent that failed with `receive_refused` (usually the account had no USDC trustline).
+        Answers 422 `account_not_ready` while the account still can't hold USDC, and 409 `funding_not_retryable`
+        for any other intent. Circle mints a message at most once, so a retry can never mint twice.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The intent, back to attested; the worker relays the mint again within seconds.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FundingIntent" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
   /v1/funding/cctp/{id}/burn:
     post:
       tags: [Funding]
@@ -2001,6 +2023,8 @@ components:
             - too_many_keys
             - too_many_endpoints
             - too_many_funding_intents
+            - account_not_ready
+            - funding_not_retryable
             - burn_already_linked
             - invalid_claim
             - receipt_not_paid

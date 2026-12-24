@@ -302,6 +302,7 @@ export async function harness(
     }),
     attestations,
     receiver,
+    canHoldUsdc: async (account) => !registry.noTrustline.has(account),
     maxFeeUnits: 500n,
     now,
   });

@@ -130,6 +130,8 @@ export interface DataSource {
   /** Starts moving USDC in from another chain over Circle CCTP; the server picks where it lands. */
   createFunding(input: { sourceChain: SourceChain; amountUsdc: string; reference: string }): Promise<FundingIntent>;
   funding(id: string): Promise<FundingIntent>;
+  /** Tries the Stellar mint again for a transfer whose mint was refused (the account couldn't hold USDC yet). */
+  retryFunding(id: string): Promise<FundingIntent>;
   fundings(): Promise<FundingIntent[]>;
   /** Links the source-chain burn transaction to the intent. */
   linkFundingBurn(id: string, txHash: string): Promise<FundingIntent>;
@@ -257,6 +259,7 @@ export class LiveSource implements DataSource {
     unwrap(this.raw.POST("/v1/funding/cctp", { body: { source_chain: input.sourceChain, amount_usdc: input.amountUsdc, reference: input.reference } }));
   funding = (id: string) => unwrap(this.raw.GET("/v1/funding/cctp/{id}", { params: { path: { id } } }));
   fundings = async () => (await unwrap(this.raw.GET("/v1/funding/cctp"))).data;
+  retryFunding = (id: string) => unwrap(this.raw.POST("/v1/funding/cctp/{id}/retry", { params: { path: { id } } }));
   linkFundingBurn = (id: string, txHash: string) => unwrap(this.raw.POST("/v1/funding/cctp/{id}/burn", { params: { path: { id } }, body: { tx_hash: txHash } }));
   connectWalletRegistry = () => unwrap(this.raw.POST("/v1/passkey-wallet/registry", {}));
   setPasskeyWalletLimit = (dailyLimitUsdc: string) => unwrap(this.raw.PUT("/v1/passkey-wallet/limit", { body: { daily_limit_usdc: dailyLimitUsdc } }));

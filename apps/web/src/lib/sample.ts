@@ -558,6 +558,10 @@ export class SampleSource implements DataSource {
     throw new Error("Sample mode can't move real USDC. Sign in to add USDC from Base.");
   }
 
+  async retryFunding(): Promise<FundingIntent> {
+    throw new Error("Sample mode has no funding.");
+  }
+
   async funding(): Promise<FundingIntent> {
     throw new Error("Sample mode has no funding.");
   }

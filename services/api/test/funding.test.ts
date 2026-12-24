@@ -304,6 +304,41 @@ describe.skipIf(!url)("treasury funding over CCTP", () => {
     expect((await read(linked.id)).body).toMatchObject({ status: "failed", failure: { code: "receive_failed" }, receive_tx_url: null });
   });
 
+  it("refuses a transfer to an account that can't hold USDC, and retries a refused mint once it can", async () => {
+    // The trustline went away after the burn (or was never there for an older intent): the mint is refused.
+    const f = await burned();
+    const account = f.treasury;
+    h.registry.noTrustline.add(account);
+    const early = await create({ source_chain: "base_sepolia", amount_usdc: "25", reference: "fund-early" });
+    expect(early.status).toBe(422);
+    expect(early.body).toMatchObject({ code: "account_not_ready", message: expect.stringContaining("trustline") as unknown });
+    h.registry.noTrustline.delete(account);
+    attest(f);
+    await tick();
+    h.receiver.refuse = "HostError: Error(Contract, #13)";
+    await tick();
+    expect((await read(f.id)).body.failure?.code).toBe("receive_refused");
+
+    // Still no trustline: the retry is refused and the intent stays failed.
+    h.registry.noTrustline.add(account);
+    expect((await call("POST", `/v1/funding/cctp/${f.id}/retry`, employer)).body).toMatchObject({ code: "account_not_ready" });
+    expect((await read(f.id)).body.status).toBe("failed");
+
+    // Trustline added: the retry relays the same attested message and it lands.
+    h.registry.noTrustline.delete(account);
+    h.receiver.refuse = null;
+    const again = await call<FundingBody>("POST", `/v1/funding/cctp/${f.id}/retry`, employer);
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    expect(again.body).toMatchObject({ status: "attested", failure: null });
+    await tick();
+    expect(h.receiver.sent).toHaveLength(1);
+
+    // Only a refused mint can be retried, and another organization's intent is not found.
+    expect((await call("POST", `/v1/funding/cctp/${f.id}/retry`, employer)).body).toMatchObject({ code: "funding_not_retryable" });
+    const stranger = await h.stellarToken(Keypair.random());
+    expect((await call("POST", `/v1/funding/cctp/${f.id}/retry`, stranger)).body).toMatchObject({ code: "not_found" });
+  });
+
   it("keeps waiting while Circle or Stellar is unreachable", async () => {
     const f = await burned();
     h.attestations.down = true;

@@ -56,6 +56,24 @@ export default function FundPage() {
     return () => clearInterval(t);
   }, [source, intent, reloadHistory]);
 
+  const [retrying, setRetrying] = useState(false);
+  const [retryError, setRetryError] = useState<string | null>(null);
+  async function retry(id: string) {
+    if (!source || retrying) return;
+    setRetrying(true);
+    setRetryError(null);
+    try {
+      const next = await source.retryFunding(id);
+      setIntent(next);
+      window.localStorage.setItem(ACTIVE, next.id);
+      reloadHistory();
+    } catch (e) {
+      setRetryError(errorMessage(e));
+    } finally {
+      setRetrying(false);
+    }
+  }
+
   const connectWallet = useCallback(async () => {
     const wallet = injectedWallet();
     if (!wallet) return setHasWallet(false);
@@ -185,6 +203,14 @@ export default function FundPage() {
                 {intent.receive_tx_url && <ProofLink href={intent.receive_tx_url}>Received on Stellar</ProofLink>}
               </div>
               {intent.failure && <div className="mt-4"><Notice tone="bad">{intent.failure.message}</Notice></div>}
+              {intent.failure?.code === "receive_refused" && (
+                <div className="mt-3">
+                  <Button size="sm" onClick={() => void retry(intent.id)} busy={retrying}>
+                    Try again
+                  </Button>
+                  {retryError && <p className="mt-2 text-sm text-bad">{retryError}</p>}
+                </div>
+              )}
               {intent.burn_tx_hash && intent.status === "pending" && <p className="mt-4 text-xs text-muted">You can leave this page. It keeps going and shows here when you come back.</p>}
             </div>
           ) : (
