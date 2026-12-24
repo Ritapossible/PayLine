@@ -342,7 +342,7 @@ How to report a vulnerability, what is in scope and the risks we already accept 
 
 ## Regulation and the mainnet path
 
-This is a testnet prototype. Nomba's sandbox stands in for the bank leg (Paystack and Flutterwave only allow test transfers for registered businesses). A mainnet version replaces it with a licensed off-ramp partner that takes USDC and pays the bank itself (a SEP-38 anchor, a naira stablecoin on Stellar, or a partner such as Switch reached through CCTP), so PayLine never holds naira. It also needs KYC/AML for every user. It must also follow the SEC Nigeria and CBN rules on digital assets and stablecoins. Nigeria's Labour Act expects wages in legal tender, so the default split for Nigerian employees is naira-first.
+This is a testnet prototype. Nomba's sandbox stands in for the bank leg (Paystack and Flutterwave only allow test transfers for registered businesses). A mainnet version replaces it with a licensed off-ramp partner that takes USDC and pays the bank itself (a SEP-38 anchor, a naira stablecoin on Stellar, or a partner such as Switch reached through CCTP), so PayLine never holds naira. One candidate is [Linq for Business](https://switch.uselinq.xyz/llms-full.txt): it takes USDC on Stellar and pays Nigerian banks, with a bank-name check and signed webhooks. Access is invite-only and it runs on mainnet only, with no sandbox, so it is not integrated: this build stays on testnet. It also needs KYC/AML for every user. It must also follow the SEC Nigeria and CBN rules on digital assets and stablecoins. Nigeria's Labour Act expects wages in legal tender, so the default split for Nigerian employees is naira-first.
 
 ## Roadmap
 
