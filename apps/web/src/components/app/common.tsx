@@ -192,10 +192,11 @@ export function useSignerFor(tx?: Pick<PreparedTransaction, "sign_with"> | null)
  * `transaction` steps (invites, payroll) are signed by a G… account's wallet;
  * `own` steps (a payee's own destination) can also be approved by a passkey.
  */
-export function useSignVerb(kind: "transaction" | "own"): string {
+export function useSignVerb(_kind: "transaction" | "own"): string {
   const { session, account, wallet } = useSession();
   if (session?.mode !== "live") return "sample";
-  if (account?.startsWith("C")) return kind === "own" ? "approve with passkey" : "sign with your Stellar wallet";
+  // A passkey wallet approves everything it signs, its business's invites and runs included, with the passkey.
+  if (account?.startsWith("C")) return "approve with passkey";
   return `sign in ${WALLET_NAMES[wallet ?? "freighter"]}`;
 }
 
