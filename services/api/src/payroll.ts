@@ -563,9 +563,11 @@ export class PayrollService {
    * business and are never deleted.
    */
   async listPayees(session: Session): Promise<PayeeView[]> {
+    // A business that runs payroll can also be someone else's payee, and a passkey wallet can own
+    // payees: list the payees this organization employs and the ones the signed-in person owns.
     const employer = await this.#employerAccount(session);
-    const own = employer ? null : await this.#stellarAccount(session);
-    if (!employer && own === null) return [];
+    const own = [await this.#stellarAccount(session), await this.#passkeyWallet(session)].filter((a): a is string => a !== null);
+    if (!employer && own.length === 0) return [];
     const found: ChainPayee[] = [];
     try {
       for (let start = 1; start <= MAX_PAYEES_LISTED; start += 10) {
@@ -580,7 +582,7 @@ export class PayrollService {
         }
         if (ended) break;
       }
-      const mine = employer ? found.filter((p) => p.employer === employer) : found.filter((p) => p.owner === own);
+      const mine = found.filter((p) => (employer !== null && p.employer === employer) || own.includes(p.owner));
       return await mapLimit(mine, 8, (p) => this.#view(p));
     } catch (error) {
       throw chainError(error);
@@ -597,7 +599,8 @@ export class PayrollService {
     }
     if (!payee) throw new ApiError("not_found", "no such payee");
     const employer = await this.#employerAccount(session);
-    if (payee.employer !== employer && (await this.#stellarAccount(session)) !== payee.owner) throw new ApiError("not_found", "no such payee");
+    const owns = (await this.#stellarAccount(session)) === payee.owner || (await this.#passkeyWallet(session)) === payee.owner;
+    if (payee.employer !== employer && !owns) throw new ApiError("not_found", "no such payee");
     try {
       return await this.#view(payee);
     } catch (error) {

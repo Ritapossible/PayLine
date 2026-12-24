@@ -67,6 +67,8 @@ export default function Payees() {
   const data = useData((s) => s.payees());
   const employer = useEmployer();
   const treasury = employer.data?.treasury ?? null;
+  // The list also holds payees this person owns under other employers: the team is the ones this business pays.
+  const team = data.data ? (treasury ? data.data.filter((p) => p.employer === treasury.account) : data.data) : null;
   const redirect = useRedirectAttempt(treasury?.account ?? null);
   const signer = useSignAndSubmit();
   const verb = useSignVerb("transaction");
@@ -109,17 +111,17 @@ export default function Payees() {
         <div>
           {data.error ? (
             <ErrorPanel error={data.error} retry={data.reload} />
-          ) : !data.data ? (
+          ) : !team ? (
             <LoadingCard rows={5} />
           ) : (
             <Card className="overflow-hidden">
-              {data.data.length === 0 ? (
+              {team.length === 0 ? (
                 <EmptyState icon={<UserPlus className="size-5" />} title="No payees yet">
                   Invite someone by email to start.
                 </EmptyState>
               ) : (
                 <Table head={["Payee", "Split", "Paid into", "Status"]}>
-                  {data.data.map((p) => (
+                  {team.map((p) => (
                     <tr key={p.id} className="align-top">
                       <td className="px-5 py-3.5">
                         <PayeeName payee={p} />

@@ -59,7 +59,11 @@ export default function Payroll() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const active = useMemo(() => (data.data?.payees ?? []).filter((p) => p.status === "active"), [data.data]);
+  // Only this business's own payees can be in its run; the list also holds payees it owns elsewhere.
+  const active = useMemo(
+    () => (data.data?.payees ?? []).filter((p) => p.status === "active" && p.employer === data.data?.treasury.account),
+    [data.data],
+  );
   const lines = active.flatMap((p) => {
     const gross = parseUsdcInput(amounts[p.id] ?? "");
     return gross ? [{ payee_id: p.id, gross_usdc: gross }] : [];

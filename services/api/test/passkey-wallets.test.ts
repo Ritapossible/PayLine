@@ -415,6 +415,15 @@ describe.skipIf(!url)("passkey wallets", () => {
     expect((await call("POST", "/v1/passkey-wallet/registry", token)).body.code).toBe("invalid_request");
   });
 
+  it("lists the payees a passkey wallet owns", async () => {
+    const token = await h.privyToken("did:privy:ownerlist01");
+    const wallet = await createWallet(token, softPasskey());
+    const id = h.registry.seedPayee(wallet.contract_id, null);
+    const list = await call<{ data: { id: number; owner: string }[] }>("GET", "/v1/payees", token);
+    expect(list.body.data.map((p) => p.id)).toEqual([id]);
+    expect((await call("GET", `/v1/payees/${id}`, token)).status).toBe(200);
+  });
+
   it("fails a call signed by a different passkey", async () => {
     const token = await h.privyToken("did:privy:ngozi07");
     const wallet = await createWallet(token, softPasskey());

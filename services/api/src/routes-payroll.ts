@@ -68,6 +68,7 @@ export function payeeBody(v: PayeeView) {
   const p = v.payee;
   return {
     id: p.id,
+    employer: p.employer,
     owner: p.owner,
     kind: p.kind,
     agent: p.agent,
