@@ -1023,12 +1023,12 @@ export class PayrollService {
        from payroll_legs l
        join payroll_runs r on r.id = l.run_id
        join prepared_txs t on t.payroll_run_id = l.run_id and t.chunk = l.chunk and t.status = 'succeeded'
-       where ${scope.employer ? "r.organization_id = $1" : "l.owner = $1"}
+       where (r.organization_id = $1 or l.owner = any($6::text[]))
          and ($2::bigint is null or l.payee_id = $2)
          and ($3::text is null or (l.run_id, l.position) < ($3, $4))
        order by l.run_id desc, l.position desc
        limit $5`,
-      [scope.employer ? session.organizationId : scope.owner, q.payeeId ?? null, after?.runId ?? null, after?.position ?? 0, limit + 1],
+      [scope.employer ? session.organizationId : null, q.payeeId ?? null, after?.runId ?? null, after?.position ?? 0, limit + 1, scope.owners],
     );
     const page = rows.slice(0, limit);
     const runs = new Map<string, PayrollRun>();
@@ -1054,8 +1054,8 @@ export class PayrollService {
        from payroll_legs l
        join payroll_runs r on r.id = l.run_id
        join prepared_txs t on t.payroll_run_id = l.run_id and t.chunk = l.chunk and t.status = 'succeeded'
-       where l.run_id = $1 and l.payee_id = $2 and ${scope.employer ? "r.organization_id = $3" : "l.owner = $3"}`,
-      [runId, payeeId, scope.employer ? session.organizationId : scope.owner],
+       where l.run_id = $1 and l.payee_id = $2 and (r.organization_id = $3 or l.owner = any($4::text[]))`,
+      [runId, payeeId, scope.employer ? session.organizationId : null, scope.owners],
     );
     const org = rows[0]?.organization_id;
     if (!org) throw notFound;
@@ -1064,10 +1064,14 @@ export class PayrollService {
     return { payslip, proof: await this.#proof(payslip) };
   }
 
-  async #payslipScope(session: Session): Promise<{ employer: true } | { employer: false; owner: string } | null> {
-    if (await this.isEmployer(session)) return { employer: true };
-    const owner = await this.#stellarAccount(session);
-    return owner ? { employer: false, owner } : null;
+  /**
+   * Whose payslips this person sees: every payslip of the business they run payroll for, and their
+   * own as a payee (as their Stellar sign-in or passkey wallet), whoever paid them.
+   */
+  async #payslipScope(session: Session): Promise<{ employer: boolean; owners: string[] } | null> {
+    const employer = await this.isEmployer(session);
+    const owners = [await this.#stellarAccount(session), await this.#passkeyWallet(session)].filter((a): a is string => a !== null);
+    return employer || owners.length > 0 ? { employer, owners } : null;
   }
 
   async #proof(p: Payslip): Promise<PayslipProof> {

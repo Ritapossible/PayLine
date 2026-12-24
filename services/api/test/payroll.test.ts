@@ -598,6 +598,14 @@ describe.skipIf(!url)("payroll: payees, bank accounts, runs", () => {
     expect(second).toMatchObject({ next_cursor: null });
     expect(second.data.map((p) => p.payee_id)).toEqual([ada.id]);
     expect((await call("GET", "/v1/payslips?cursor=nonsense", employer)).body.code).toBe("invalid_request");
+
+    // Ada starts running payroll for her own business: she still sees the payslips paid to her.
+    await h.db.query(
+      "update organizations o set employer_account = $1 from memberships m join identities i on i.user_id = m.user_id where m.organization_id = o.id and i.subject = $1",
+      [owner.publicKey()],
+    );
+    expect((await call<{ data: SlipBody[] }>("GET", "/v1/payslips", ownerToken)).body.data.map((p) => p.payee_id)).toEqual([agentId, ada.id]);
+    expect((await call("GET", `/v1/payslips/${adaSlip.id}`, ownerToken)).status).toBe(200);
     expect((await call("GET", "/v1/payslips/nonsense", employer)).status).toBe(404);
   });
 
