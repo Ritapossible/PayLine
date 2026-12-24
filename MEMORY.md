@@ -219,6 +219,10 @@ Full Orbit asks for something built with what Stellar shipped in 2026: post-quan
 
 - **Web app (16 Dec):** `apps/web`, Next.js. Float colours (warm off-white, near-black, teal to blue to sand used once, on the home headline) with a CarePurse-style light header. The name is written "PayLine" in the UI. Audience pages for Personal, Business, Agents and Developers, and `/demo` with no sign-up: a sample payout walk-through, keyless sample JSON at `/api/demo`, `/api/demo/resolve` and `/api/demo/quote` (₦1,000 to ₦500,000, every response `sample: true`), and `/llms.txt`. Sign-in is a Stellar wallet (Freighter), or email or Google through Privy when `NEXT_PUBLIC_PRIVY_APP_ID` is set (wallet-only when it is empty, malformed or Privy fails to load). Privy loads on demand, never server-side, with no embedded wallet; the dashboard asks Privy for a fresh access token per API call and stores none. An email session can look around and set up, but approving money needs a linked Stellar wallet ("Link a Stellar wallet" in the account card and on My pay); a wallet session can "Add email or Google". The passkey wallet is not built. Photos come from Unsplash under its licence, credited in `apps/web/PHOTOS.md`. No glows, no gradient text beyond the hero, no icon-tile grids (Rita asked to avoid AI-looking design).
 
+- **Demo video, bank leg (decided 24 Dec):** there is no Nomba dashboard to film (the public sandbox has no account). Show that the bank call is real, not simulated: Nomba's `API-TRANSFER-…` id on the receipt, then the zkTLS bank proof on `/judge` (Reclaim attestor's signature over Nomba's answer, checked by `payline_bank_proof`, with its stellar.expert transaction), optionally `pnpm smoke:bank`. Never claim real naira moved; don't feature the sandbox's random account name. Script: DEMO_GUIDE.md section 4b. Screenshots in `docs/screenshots/`.
+- **Full Orbit rules (read 24 Dec):** only work done from 14 Dec 16:00 UTC is scored, and the repo at the deadline (29 Dec 20:00 UTC) is judged. Public repo, testnet or mainnet with contract IDs or hashes, run instructions or a live link; video optional. Scores: working product 30, innovation 25, market fit 25, code quality 20. Unconfirmable claims count as not done; misleading content aimed at the judging disqualifies. PayLine's first commit is 14 Dec, after the opening.
+- **Mainnet off-ramp candidate:** Linq for Business (USDC on Stellar to NGN, invite-only, mainnet only, no sandbox). Named in the README, not integrated; this build stays on testnet.
+
 ## Prior art (check each claim before it goes in the README)
 
 | Prior art | What it does | How Payline differs |
@@ -231,7 +235,6 @@ Full Orbit asks for something built with what Stellar shipped in 2026: post-quan
 | TillFX (Celo) | Merchant till and naira cash-out | Shops, not payroll or agent payees |
 
 ## Open questions
-- Is the judging split confirmed on the DoraHacks page? (The page blocks automated reads.)
 - Can NGNC or cNGN be used on Stellar testnet today?
 - Is ML-DSA verification live on Stellar testnet?
 - Should the USDC share be capped for Nigerian employees?
