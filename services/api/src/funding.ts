@@ -71,6 +71,12 @@ export interface FundingServiceOptions {
   readonly maxFeeUnits?: bigint;
   readonly minFinality?: number;
   readonly forwarder?: string;
+  /**
+   * Whether a Stellar account can receive USDC now (it exists and, for a G account, has the USDC
+   * trustline). Circle's forwarder can't mint into one that can't, so a burn toward it is refused
+   * up front, and a failed mint is retried only once it can.
+   */
+  readonly canHoldUsdc?: (account: string) => Promise<boolean>;
   readonly now?: () => Date;
   readonly log?: (message: string) => void;
 }
@@ -114,6 +120,7 @@ export class FundingService {
   readonly #maxFee: bigint;
   readonly #minFinality: number;
   readonly #forwarder: string;
+  readonly #canHold: (account: string) => Promise<boolean>;
   readonly #now: () => Date;
   readonly #log: (message: string) => void;
 
@@ -125,6 +132,7 @@ export class FundingService {
     this.#maxFee = o.maxFeeUnits ?? 500n;
     this.#minFinality = o.minFinality ?? FINALITY.standard;
     this.#forwarder = o.forwarder ?? STELLAR_TESTNET.cctpForwarder;
+    this.#canHold = o.canHoldUsdc ?? (async () => true);
     this.#now = o.now ?? (() => new Date());
     this.#log = o.log ?? (() => undefined);
   }
@@ -150,6 +158,7 @@ export class FundingService {
     if (existing) return { intent: this.#same(existing, input.sourceChain, amount), created: false };
 
     const treasury = await this.#treasuryFor(session);
+    await this.#mustHold(treasury);
     // Each open intent with a burn is polled at Circle until it ends, so an organization may only have a few at once.
     // An intent with no burn linked after a day no longer counts: nothing polls it.
     const open = await this.#db.query<{ n: number }>(
@@ -173,6 +182,38 @@ export class FundingService {
     const raced = await this.#byReference(session.organizationId, reference);
     if (!raced) throw new Error("funding intent vanished after a reference conflict");
     return { intent: this.#same(raced, input.sourceChain, amount), created: false };
+  }
+
+  async #mustHold(account: string): Promise<void> {
+    if (await this.#canHold(account)) return;
+    throw new ApiError(
+      "account_not_ready",
+      `${account} can't receive USDC yet, so Circle couldn't mint it there: get test XLM and add the USDC trustline in your wallet first (the Overview page has both)`,
+    );
+  }
+
+  /**
+   * Tries the Stellar mint again for an intent whose mint Circle's forwarder refused, usually because
+   * the account had no USDC trustline then. The burn, message and attestation are kept, and Circle
+   * mints a message at most once, so a second try can never mint twice.
+   */
+  async retry(session: Session, id: string): Promise<FundingIntent> {
+    const intent = await this.get(session, id);
+    const { rows: raw } = await this.#db.query("select message, attestation from funding_intents where id = $1", [id]);
+    if (intent.status !== "failed" || intent.failure?.code !== "receive_refused" || !raw[0]?.["message"] || !raw[0]?.["attestation"]) {
+      throw new ApiError("funding_not_retryable", "only a transfer whose Stellar mint was refused can be tried again");
+    }
+    await this.#mustHold(intent.treasury);
+    const now = this.#now();
+    const { rows } = await this.#db.query(
+      `update funding_intents set status = 'attested', failure_code = null, failure_message = null, receive_tx_hash = null,
+         receive_envelope = null, receive_valid_until = null, checks = 0, next_check_at = $3, updated_at = $3
+       where id = $1 and organization_id = $2 and status = 'failed' and failure_code = 'receive_refused' returning *`,
+      [id, session.organizationId, now],
+    );
+    if (!rows[0]) throw new ApiError("funding_not_retryable", "this transfer changed meanwhile; reload it");
+    this.#log(`funding ${id}: retrying the Stellar mint`);
+    return toIntent(rows[0]);
   }
 
   #same(intent: FundingIntent, sourceChain: string, amount: bigint): FundingIntent {
@@ -340,7 +381,7 @@ export class FundingService {
         return this.#fail(
           intent.id,
           "receive_refused",
-          `Circle's forwarder refused mint_and_forward (${error.message}). If someone else already relayed this message, the USDC is in the treasury; check its balance before trying again.`,
+          `Circle's forwarder refused mint_and_forward (${error.message}). Usually the account can't hold USDC yet: add test XLM and the USDC trustline (Overview), then try again. If someone else already relayed this message, the USDC is already there; check its balance first.`,
         );
       }
       throw error;

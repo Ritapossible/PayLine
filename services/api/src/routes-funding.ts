@@ -50,6 +50,12 @@ export function registerFundingRoutes(app: FastifyInstance, o: FundingRoutesOpti
     return fundingBody(await o.funding.get(session, request.params.id));
   });
 
+  // A transfer whose Stellar mint was refused (the account couldn't hold USDC yet): try the mint again.
+  app.post<{ Params: { id: string } }>("/v1/funding/cctp/:id/retry", async (request) => {
+    const session = await o.auth.session(request.headers.authorization);
+    return fundingBody(await o.funding.retry(session, request.params.id));
+  });
+
   app.post<{ Params: { id: string }; Body: { tx_hash: string } }>(
     "/v1/funding/cctp/:id/burn",
     {

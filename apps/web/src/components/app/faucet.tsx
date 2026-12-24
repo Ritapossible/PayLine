@@ -1,11 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowUpRight, Droplets } from "lucide-react";
+import { ArrowUpRight, Check, Droplets } from "lucide-react";
 import { Button, Card, CopyButton, Mono } from "@/components/ui";
 import { shortAddress } from "@/lib/money";
-import { TESTNET_USDC_ISSUER } from "@/lib/pay";
+import { TESTNET_USDC_ISSUER, accountReadiness, addUsdcTrustline, fundWithFriendbot, type AccountReadiness } from "@/lib/pay";
 import { useData, useSession } from "@/lib/session";
 import { errorMessage } from "@/lib/source";
 import type { FaucetClaim } from "@/lib/types";
@@ -74,6 +74,72 @@ function ClaimButton() {
   );
 }
 
+/**
+ * The two things a new Stellar wallet needs before USDC can reach it, done in the app: test XLM
+ * from friendbot, then the USDC trustline signed in the person's own wallet. Without the trustline,
+ * Circle's faucet and Circle CCTP can't deliver USDC to the account.
+ */
+function WalletReadySteps({ account }: { account: string }) {
+  const { wallet } = useSession();
+  const [ready, setReady] = useState<AccountReadiness | null>(null);
+  const [busy, setBusy] = useState<"xlm" | "trust" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const check = useCallback(async () => {
+    try {
+      setReady(await accountReadiness(account));
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }, [account]);
+  useEffect(() => {
+    void check();
+  }, [check]);
+
+  async function step(kind: "xlm" | "trust") {
+    setBusy(kind);
+    setError(null);
+    try {
+      if (kind === "xlm") await fundWithFriendbot(account);
+      else await addUsdcTrustline({ from: account, ...(wallet ? { wallet } : {}) });
+      await check();
+      window.dispatchEvent(new Event(BALANCES_CHANGED));
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const done = <Check className="size-3.5 text-ok" aria-label="Done" />;
+  return (
+    <>
+      <li>
+        <span className="inline-flex items-center gap-2 font-medium">1. Get test XLM {ready?.exists && done}</span>
+        <span className="block text-muted">For network fees. Free from Stellar&apos;s friendbot.</span>
+        {ready && !ready.exists && (
+          <Button size="sm" className="mt-2" onClick={() => void step("xlm")} busy={busy === "xlm"} disabled={busy !== null}>
+            Get test XLM
+          </Button>
+        )}
+      </li>
+      <li>
+        <span className="inline-flex items-center gap-2 font-medium">2. Let your wallet hold USDC {ready?.usdcTrustline && done}</span>
+        <span className="block text-muted">
+          Adds the USDC trustline (issuer <Mono>{shortAddress(TESTNET_USDC_ISSUER, 6)}</Mono>
+          <CopyButton value={TESTNET_USDC_ISSUER} label="Copy the USDC issuer" />). Without it, USDC sent to you can&apos;t arrive.
+        </span>
+        {ready && !ready.usdcTrustline && (
+          <Button size="sm" className="mt-2" onClick={() => void step("trust")} busy={busy === "trust"} disabled={busy !== null || !ready.exists}>
+            Approve in your wallet
+          </Button>
+        )}
+      </li>
+      {error && <li className="text-bad">{error}</li>}
+    </>
+  );
+}
+
 export const XLM_FAUCET_URL = "https://lab.stellar.org/account/fund?$=network$id=testnet";
 export const USDC_FAUCET_URL = "https://faucet.circle.com";
 
@@ -96,23 +162,7 @@ export function FaucetCard({ account }: { account: string | null }) {
       )}
       {contractWallet && <ClaimButton />}
       <ol className="mt-4 space-y-3 text-sm">
-        {!contractWallet && (
-          <li>
-            <a href={XLM_FAUCET_URL} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium hover:underline">
-              1. Get test XLM <ArrowUpRight className="size-3.5" aria-hidden />
-            </a>
-            <span className="block text-muted">For network fees.</span>
-          </li>
-        )}
-        {!contractWallet && (
-          <li>
-            <span className="font-medium">2. Add USDC to your wallet</span>
-            <span className="block text-muted">
-              In your wallet (Varial or Albedo), add the asset USDC issued by <Mono>{shortAddress(TESTNET_USDC_ISSUER, 6)}</Mono>
-              <CopyButton value={TESTNET_USDC_ISSUER} label="Copy the USDC issuer" /> so your account can hold it.
-            </span>
-          </li>
-        )}
+        {!contractWallet && account && <WalletReadySteps account={account} />}
         <li>
           <a href={USDC_FAUCET_URL} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium hover:underline">
             {contractWallet ? "Or use Circle's faucet" : "3. Get test USDC"} <ArrowUpRight className="size-3.5" aria-hidden />

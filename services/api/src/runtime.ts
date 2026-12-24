@@ -23,7 +23,7 @@ import { PayoutService } from "./payouts.js";
 import { RelayerBudget } from "./relayer-budget.js";
 import { PayrollService } from "./payroll.js";
 import { PasskeyWalletService } from "./passkey-wallets.js";
-import { RpcRegistry, requireCurrentRegistry, type Registry } from "./registry.js";
+import { ContractRefused, RpcRegistry, requireCurrentRegistry, type Registry } from "./registry.js";
 import { PrivyVerifier } from "./privy.js";
 import { buildServer } from "./server.js";
 import { WebhookService } from "./webhooks.js";
@@ -238,6 +238,15 @@ export async function createRuntime(config: ApiConfig, options: RuntimeOptions =
     }),
         attestations: new IrisClient({ baseUrl: config.cctp.irisUrl }),
         receiver: new RpcStellarReceiver({ rpcUrl: config.rpcUrl, relayer: config.cctp.relayer }),
+        canHoldUsdc: async (account) => {
+          try {
+            await registry.balance(account);
+            return true;
+          } catch (error) {
+            if (error instanceof ContractRefused) return false; // no account yet, or no USDC trustline
+            throw error;
+          }
+        },
         maxFeeUnits: config.cctp.maxFeeUnits,
         minFinality: config.cctp.minFinality,
         log,
