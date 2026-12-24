@@ -121,6 +121,8 @@ export interface DataSource {
   /** Makes the signed-in person's passkey wallet on testnet and links it to their account. */
   createPasskeyWallet(input: PasskeyWalletInput): Promise<PasskeyWallet>;
   passkeyWallet(): Promise<PasskeyWallet>;
+  /** A payroll rule for the current registry, for a wallet made for an earlier one; the passkey signs it. */
+  connectWalletRegistry(): Promise<PreparedTransaction>;
   /** What each of the signed-in person's wallets holds on testnet. */
   balances(): Promise<WalletBalance[]>;
   /** The test USDC faucet for passkey wallets; null when this server doesn't run one. */
@@ -256,6 +258,7 @@ export class LiveSource implements DataSource {
   funding = (id: string) => unwrap(this.raw.GET("/v1/funding/cctp/{id}", { params: { path: { id } } }));
   fundings = async () => (await unwrap(this.raw.GET("/v1/funding/cctp"))).data;
   linkFundingBurn = (id: string, txHash: string) => unwrap(this.raw.POST("/v1/funding/cctp/{id}/burn", { params: { path: { id } }, body: { tx_hash: txHash } }));
+  connectWalletRegistry = () => unwrap(this.raw.POST("/v1/passkey-wallet/registry", {}));
   setPasskeyWalletLimit = (dailyLimitUsdc: string) => unwrap(this.raw.PUT("/v1/passkey-wallet/limit", { body: { daily_limit_usdc: dailyLimitUsdc } }));
   fundPayout = (id: string) => unwrap(this.raw.POST("/v1/payouts/{id}/fund", { params: { path: { id } } }));
   payoutSummary = () => unwrap(this.raw.GET("/v1/payouts/summary"));

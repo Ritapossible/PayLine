@@ -89,7 +89,11 @@ export interface Holdings {
 }
 
 export interface Registry {
+  /** The payline_registry contract this API runs on. */
+  readonly contractId: string;
   config(): Promise<RegistryConfig>;
+  /** The wallet's owner signer, as `treasury_config()` returns it. */
+  walletOwner(contractId: string): Promise<xdr.ScVal>;
   /** USDC and XLM an address holds, read from their Stellar Asset Contracts. */
   holdings(address: string): Promise<Holdings>;
   /**
@@ -136,6 +140,10 @@ export interface WalletChain {
   deployWallet(accountWasmHash: string, constructorArgs: xdr.ScVal[], maxFeeStroops: bigint): Promise<{ contractId: string; hash: string }>;
   walletRules(contractId: string): Promise<TreasuryRules>;
   walletSettings(contractId: string): Promise<WalletSettings>;
+  /** The wallet's owner signer, as `treasury_config()` returns it. */
+  walletOwner(contractId: string): Promise<xdr.ScVal>;
+  /** The id of the wallet's newest rule for calls on `target`, or null when it has none. */
+  walletRuleFor(contractId: string, target: string): Promise<number | null>;
 }
 
 /** What a deployment of payline_registry older than this API is told to do. */
@@ -270,6 +278,9 @@ export interface RpcRegistryOptions {
 export class RpcRegistry implements Registry, WalletChain {
   readonly #server: rpc.Server;
   readonly #contractId: string;
+  get contractId(): string {
+    return this.#contractId;
+  }
   readonly #passphrase: string;
   readonly #relayer: Keypair | undefined;
   readonly #relayerLock: (<T>(work: () => Promise<T>) => Promise<T>) | undefined;
@@ -455,6 +466,36 @@ export class RpcRegistry implements Registry, WalletChain {
 
   async walletRules(contractId: string): Promise<TreasuryRules> {
     return parseTreasuryConfig(contractId, await this.#value(contractId, "treasury_config"));
+  }
+
+  async walletOwner(contractId: string): Promise<xdr.ScVal> {
+    const config = await this.#value(contractId, "treasury_config");
+    if (config.type !== "scvMap") throw new Error("treasury_config is not a map");
+    const owner = (config.map ?? []).find((e) => e.key.type === "scvSymbol" && e.key.sym.toString() === "owner");
+    if (!owner) throw new Error("treasury_config has no owner");
+    return owner.val;
+  }
+
+  async walletRuleFor(contractId: string, target: string): Promise<number | null> {
+    const rules = await this.walletRules(contractId);
+    let found: number | null = rules.registry === target ? rules.payrollRule : null;
+    // Rules made after deployment come after the three the constructor made (ids 0 to 2). Ids are
+    // never reused; stop after a few in a row that don't exist.
+    let missing = 0;
+    for (let id = 3; id < 32 && missing < 3; id++) {
+      let value: xdr.ScVal | undefined;
+      try {
+        value = await this.#readRaw(contractId, "get_context_rule", [xdr.ScVal.scvU32(id)]);
+      } catch (error) {
+        if (!(error instanceof ContractRefused)) throw error;
+        missing++; // removed, or not made yet
+        continue;
+      }
+      missing = 0;
+      const t = value ? (scValToNative(value) as { context_type?: unknown }).context_type : undefined;
+      if (Array.isArray(t) && t[0] === "CallContract" && t[1] === target) found = id;
+    }
+    return found;
   }
 
   async walletSettings(contractId: string): Promise<WalletSettings> {

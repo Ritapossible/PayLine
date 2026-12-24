@@ -37,6 +37,8 @@ export interface PasskeyWallet {
   readonly publicKey: string;
   readonly webauthnVerifier: string;
   readonly rules: TreasuryRules;
+  /** False when the wallet was made for an earlier PayLine registry and has no rule for the current one yet. */
+  readonly registryCurrent: boolean;
   readonly deployTx: string | null;
   readonly createdAt: Date;
 }
@@ -118,7 +120,26 @@ export class PasskeyWalletService {
   async get(session: Session): Promise<PasskeyWallet | null> {
     const { rows } = await this.#db.query("select * from passkey_wallets where user_id = $1 and status = 'ready'", [session.userId]);
     const row = rows[0] as Record<string, unknown> | undefined;
-    return row ? this.#toWallet(row) : null;
+    if (!row) return null;
+    const wallet = this.#toWallet(row);
+    return wallet.registryCurrent ? wallet : this.#followRegistry(session, wallet);
+  }
+
+  /**
+   * A wallet made for an earlier registry: once its owner has added a rule for the current one
+   * (POST /v1/passkey-wallet/registry), sign payroll calls against that rule from now on.
+   */
+  async #followRegistry(session: Session, wallet: PasskeyWallet): Promise<PasskeyWallet> {
+    let rule: number | null;
+    try {
+      rule = await this.#chain.walletRuleFor(wallet.contractId, this.#registryId);
+    } catch {
+      return wallet; // the chain didn't answer: show it as not connected yet, try again next read
+    }
+    if (rule === null) return wallet;
+    const rules: TreasuryRules = { ...wallet.rules, registry: this.#registryId, payrollRule: rule };
+    await this.#db.query("update passkey_wallets set rules = $2, updated_at = now() where user_id = $1 and status = 'ready'", [session.userId, JSON.stringify(rules)]);
+    return { ...wallet, rules, registryCurrent: true };
   }
 
   /** The wallet with its limit as the chain has it now. */
@@ -240,6 +261,8 @@ export class PasskeyWalletService {
       publicKey: String(r["public_key"]),
       webauthnVerifier: this.#config.webauthnVerifier,
       rules: r["rules"] as TreasuryRules,
+      // No rules read yet: nothing to compare, so nothing to connect.
+      registryCurrent: !r["rules"] || (r["rules"] as TreasuryRules).registry === this.#registryId,
       deployTx: (r["deploy_tx"] as string | null) ?? null,
       createdAt: r["created_at"] as Date,
     };

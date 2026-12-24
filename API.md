@@ -177,6 +177,7 @@ Keys are self-serve in the dashboard (Settings, Developers). `pl_test_` keys onl
 | `POST /v1/passkey-wallet` | `{ credential_id, public_key, challenge, authenticator_data, client_data_json, signature, daily_limit_usdc }` (base64url, except the limit) to a new passkey wallet, linked as this person's Stellar address. The server checks the passkey's signature, origin and user verification first. One per person; refused if a Stellar wallet is already linked |
 | `GET /v1/passkey-wallet` | The wallet: its address, passkey, rules and current daily spending limit |
 | `PUT /v1/passkey-wallet/limit` | `{ daily_limit_usdc }` to a `set_wallet_limit` transaction for the passkey to sign (`sign_with: auth_entries`) |
+| `POST /v1/passkey-wallet/registry` | For a wallet made for an earlier registry (`registry_current: false`): a `connect_wallet_registry` transaction that adds a payroll rule for the current one, for the passkey to sign (`sign_with: auth_entries`) |
 
 Transactions prepared for a payee owner or a passkey wallet to sign (accept, destination, wallet limit) are limited to 20 a minute per person, and passkey-signed calls the relayer sends to 10 a minute per person. The relayer also pays at most `PASSKEY_RELAYER_DAILY_XLM_PER_USER` (default 10 XLM) in network fees for one person's calls per rolling 24 hours, counting each call's maximum fee before it is sent (`429 relayer_budget_exceeded`). Relayer sends are serialised across every copy of the API by a Postgres advisory lock, so two copies never use the same sequence number.
 

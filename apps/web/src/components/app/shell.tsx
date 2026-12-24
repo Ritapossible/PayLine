@@ -13,6 +13,7 @@ import type { AccountKind, Me } from "@/lib/types";
 import { AccountProvider, useAccount } from "@/lib/account";
 import { shortAddress } from "@/lib/money";
 import { SETTLEMENT_LABEL } from "@/lib/types";
+import { WalletRegistryNotice } from "./wallet-registry";
 
 const ITEM = {
   overview: { href: "/app", label: "Overview", icon: LayoutGrid },
@@ -260,7 +261,10 @@ function Frame({ open, setOpen, children }: { open: boolean; setOpen: (open: boo
             </p>
           )}
         </header>
-        <main className="mx-auto min-w-0 max-w-6xl break-words px-5 py-8 sm:px-8 sm:py-10">{children}</main>
+        <main className="mx-auto min-w-0 max-w-6xl break-words px-5 py-8 sm:px-8 sm:py-10">
+          <WalletRegistryNotice />
+          {children}
+        </main>
       </div>
 
       {open && (

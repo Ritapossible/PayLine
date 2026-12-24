@@ -578,6 +578,10 @@ export class SampleSource implements DataSource {
     throw new Error(NO_PASSKEY);
   }
 
+  async connectWalletRegistry(): Promise<PreparedTransaction> {
+    throw new Error(NO_PASSKEY);
+  }
+
   async setPasskeyWalletLimit(): Promise<PreparedTransaction> {
     throw new Error(NO_PASSKEY);
   }

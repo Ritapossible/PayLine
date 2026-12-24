@@ -52,7 +52,7 @@ const EXPIRY_GRACE_MS = 60_000;
 const ZERO_BANK_REF = "0".repeat(64);
 const HEX32 = /^[0-9a-f]{64}$/;
 
-export const TX_KINDS = ["invite_payee", "accept_invite", "set_destination", "run_payroll", "set_wallet_limit", "fund_payout"] as const;
+export const TX_KINDS = ["invite_payee", "accept_invite", "set_destination", "run_payroll", "set_wallet_limit", "fund_payout", "connect_wallet_registry"] as const;
 /** OpenZeppelin's spending limit policy: a passkey wallet tried to send more USDC than its limit allows in the window. */
 export const SPENDING_LIMIT_EXCEEDED = 3221;
 export const TX_STATUSES = ["prepared", "submitting", "pending", "succeeded", "failed", "expired"] as const;
@@ -735,6 +735,43 @@ export class PayrollService {
       maxTime: new Date(this.#now().getTime() + ADMIN_TX_TTL_MS),
     });
     return this.#insertTx(this.#db, { session, kind: "set_wallet_limit", source: wallet, prepared });
+  }
+
+  /**
+   * A payroll rule for the current registry, for a passkey wallet made when PayLine ran an earlier
+   * one (its rules name that registry, so the wallet refuses calls on this one). The wallet calls
+   * `add_context_rule` on itself, which only its owner passkey can approve (the admin rule); the
+   * new rule has that owner as its only signer, like the original payroll rule.
+   */
+  async prepareWalletRegistry(session: Session): Promise<PreparedTx> {
+    const { rows } = await this.#db.query<{ contract_id: string; rules: { registry?: string } | null }>(
+      "select contract_id, rules from passkey_wallets where user_id = $1 and status = 'ready'",
+      [session.userId],
+    );
+    const wallet = rows[0]?.contract_id;
+    if (!wallet) throw new ApiError("not_found", "this account has no passkey wallet");
+    const registry = this.#registry.contractId;
+    if (rows[0]?.rules?.registry === registry) throw new ApiError("invalid_request", "this wallet already pays through the current registry");
+    let owner;
+    try {
+      owner = await this.#registry.walletOwner(wallet);
+    } catch (error) {
+      throw chainError(error);
+    }
+    const prepared = await this.#prepare({
+      source: wallet,
+      contractId: wallet,
+      method: "add_context_rule",
+      args: [
+        xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("CallContract"), scv.address(registry)]),
+        scv.string("payroll"),
+        xdr.ScVal.scvVoid(),
+        xdr.ScVal.scvVec([owner]),
+        xdr.ScVal.scvMap([]),
+      ],
+      maxTime: new Date(this.#now().getTime() + ADMIN_TX_TTL_MS),
+    });
+    return this.#insertTx(this.#db, { session, kind: "connect_wallet_registry", source: wallet, prepared });
   }
 
   // ---------------------------------------------------------------- runs

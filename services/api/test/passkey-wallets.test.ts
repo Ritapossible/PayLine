@@ -381,6 +381,40 @@ describe.skipIf(!url)("passkey wallets", () => {
     }
   });
 
+  it("connects a wallet made for an earlier registry with one passkey approval", async () => {
+    const token = await h.privyToken("did:privy:oldwallet01");
+    const key = softPasskey();
+    const made = await createWallet(token, key);
+    const OLD = "CBDVMNABESLB7NRZQWPFMCND4VM2NBRBZKWSAT7QWHA43QX5MVC7EZUL";
+    h.registry.oldRegistry(made.contract_id, OLD);
+    await h.db.query("update passkey_wallets set rules = jsonb_set(rules, '{registry}', $1::jsonb)", [JSON.stringify(OLD)]);
+
+    const before = await call<WalletBody & { registry_current: boolean }>("GET", "/v1/passkey-wallet", token);
+    expect(before.body).toMatchObject({ registry_current: false, rules: { registry: OLD } });
+    // As on the payees page: the wallet's rules refuse the current registry before anything is signed.
+    const payeeId = h.registry.seedPayee(made.contract_id, null);
+    const accept = await call<TxBody>("POST", `/v1/payees/${payeeId}/accept`, token, { naira_bps: 0, usdc_wallet: made.contract_id });
+    await expect(signAuth(accept.body, before.body, key)).rejects.toThrow(/no rule for calls on/);
+
+    const connect = await call<TxBody>("POST", "/v1/passkey-wallet/registry", token);
+    expect(connect.status, JSON.stringify(connect.body)).toBe(201);
+    expect(connect.body).toMatchObject({ kind: "connect_wallet_registry", source: made.contract_id, sign_with: "auth_entries" });
+    const sent = await call<TxBody>("POST", `/v1/transactions/${connect.body.id}/submit`, token, { auth: await signAuth(connect.body, before.body, key) });
+    expect(sent.body.status).toBe("succeeded");
+
+    const after = await call<WalletBody & { registry_current: boolean }>("GET", "/v1/passkey-wallet", token);
+    expect(after.body.registry_current).toBe(true);
+    expect(after.body.rules.registry).not.toBe(OLD);
+    expect(after.body.rules.payroll_rule).toBe(3);
+    const again = await call<TxBody>("POST", `/v1/payees/${payeeId}/accept`, token, { naira_bps: 0, usdc_wallet: made.contract_id });
+    const done = await call<TxBody>("POST", `/v1/transactions/${again.body.id}/submit`, token, { auth: await signAuth(again.body, after.body, key) });
+    expect(done.body.status).toBe("succeeded");
+    expect(h.registry.payees.get(payeeId)?.accepted).toBe(true);
+
+    // Already current: nothing to connect.
+    expect((await call("POST", "/v1/passkey-wallet/registry", token)).body.code).toBe("invalid_request");
+  });
+
   it("fails a call signed by a different passkey", async () => {
     const token = await h.privyToken("did:privy:ngozi07");
     const wallet = await createWallet(token, softPasskey());

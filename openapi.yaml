@@ -1310,6 +1310,23 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 
+  /v1/passkey-wallet/registry:
+    post:
+      tags: [Passkey wallet]
+      operationId: preparePasskeyWalletRegistry
+      summary: Prepare a payroll rule for the current registry, for the wallet's passkey to sign
+      description: |
+        For a wallet made when PayLine ran an earlier registry (`registry_current: false`): its rules name
+        that registry, so it refuses calls on this one. Returns a `connect_wallet_registry` transaction with
+        `sign_with: auth_entries` that adds a payroll rule for the current registry, with the owner passkey as
+        its only signer. Only the owner passkey can approve it. Answers 400 when the wallet is already current.
+      responses:
+        "201": { $ref: "#/components/responses/PreparedTransaction" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
   /v1/payouts/{id}/fund:
     post:
       tags: [Passkey wallet]
@@ -2355,7 +2372,7 @@ components:
       required: [id, kind, status, source, sign_with, fee_bump, hash, xdr, network_passphrase, max_time, ledger, url, error, error_code, payee_id, payroll_run_id, chunk, created_at, updated_at]
       properties:
         id: { type: string }
-        kind: { type: string, enum: [invite_payee, accept_invite, set_destination, run_payroll, set_wallet_limit, fund_payout] }
+        kind: { type: string, enum: [invite_payee, accept_invite, set_destination, run_payroll, set_wallet_limit, fund_payout, connect_wallet_registry] }
         status: { type: string, enum: [prepared, submitting, pending, succeeded, failed, expired] }
         source: { $ref: "#/components/schemas/StellarAddress", description: The account that must sign }
         sign_with:
@@ -2388,7 +2405,7 @@ components:
 
     PasskeyWallet:
       type: object
-      required: [contract_id, credential_id, public_key, webauthn_verifier, rules, spending_limit, deploy_tx, created_at]
+      required: [contract_id, credential_id, public_key, webauthn_verifier, rules, spending_limit, registry_current, deploy_tx, created_at]
       properties:
         contract_id: { $ref: "#/components/schemas/StellarAddress" }
         credential_id: { type: string, description: The passkey's credential id, base64url }
@@ -2415,6 +2432,9 @@ components:
                 usdc: { $ref: "#/components/schemas/Usdc" }
                 period_ledgers: { type: integer }
                 per_day: { type: boolean }
+        registry_current:
+          type: boolean
+          description: False when the wallet was made for an earlier PayLine registry and has no payroll rule for the current one yet (see POST /v1/passkey-wallet/registry).
         deploy_tx: { type: [string, "null"] }
         created_at: { type: string, format: date-time }
 
