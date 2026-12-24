@@ -18,6 +18,7 @@ const STATE: Record<EmailInvite["state"], string> = {
   ready: "Ready to add",
   sending: "Adding on chain…",
   sent: "Added · they accept in My pay",
+  accepted: "Accepted · on payroll",
 };
 
 /**
@@ -130,7 +131,7 @@ export function EmailInvites({ employer, onAdded }: { employer: boolean; onAdded
                 )}
                 {i.state === "ready" && !employer && <p className="mt-1 text-xs text-muted">Adding needs your payroll contract.</p>}
               </div>
-              {i.state !== "sent" && i.state !== "sending" && (
+              {i.state !== "sent" && i.state !== "sending" && i.state !== "accepted" && (
                 <button type="button" onClick={() => void cancel(i)} disabled={busy === i.id} className="grid size-7 shrink-0 place-items-center rounded-full text-muted hover:bg-ink/5 hover:text-ink" aria-label={`Cancel invite to ${i.email}`}>
                   <X className="size-4" />
                 </button>

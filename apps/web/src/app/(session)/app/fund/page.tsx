@@ -218,7 +218,7 @@ export default function FundPage() {
               <p className="font-medium">Need test funds on {c.name}?</p>
               <ProofLink href={c.usdcFaucet}>Get test USDC (Circle faucet)</ProofLink>
               <ProofLink href={c.gasFaucet}>Get test ETH for gas</ProofLink>
-              <p className="text-muted">USDC lands in your passkey wallet, or in the treasury if you run payroll.</p>
+              <p className="text-muted">USDC lands in your own wallet, or in the treasury if you run payroll.</p>
             </div>
           )}
         </Card>

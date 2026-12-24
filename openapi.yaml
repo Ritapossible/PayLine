@@ -2083,8 +2083,8 @@ components:
 
     InviteState:
       type: string
-      enum: [waiting_for_signup, waiting_for_wallet, ready, sending, sent]
-      description: Waiting for the person to join, then to make a wallet; ready to send on chain; sending (signed, not yet on chain); sent (succeeded on chain). An invite prepared but never signed, or that failed or expired, is ready again.
+      enum: [waiting_for_signup, waiting_for_wallet, ready, sending, sent, accepted]
+      description: Waiting for the person to join, then to make a wallet; ready to send on chain; sending (signed, not yet on chain); sent (succeeded on chain); accepted (the person accepted it and chose where their pay goes). An invite prepared but never signed, or that failed or expired, is ready again.
 
     EmailInvite:
       type: object
