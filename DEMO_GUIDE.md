@@ -49,8 +49,9 @@ PayLine pays its network fees, so you never need XLM.
 ## 4. Pay a Nigerian bank account from your wallet
 
 1. Tap **Pay a bank account** (or **New payout**).
-2. Pick GTBank and type the sandbox number. Show the account name coming back
-   before any money moves.
+2. Pick GTBank and type the sandbox number. Show that a name check happens
+   before any money moves, but don't dwell on the name: Nomba's sandbox makes
+   up a random one on every lookup.
 3. Enter a naira amount. Show the quote: **our rate, the CBN official rate,
    the gap, and the fee on its own line**.
 4. Create the payout, then approve the USDC with your passkey.
@@ -58,6 +59,30 @@ PayLine pays its network fees, so you never need XLM.
 
 What to say: you see the name, the rate and the fee first. The receipt is
 written on Stellar and anyone can check it.
+
+6. On the receipt, point at the **Bank reference** (`API-TRANSFER-…`). That is
+   Nomba's own transfer id, issued by Nomba's server, not by PayLine.
+
+What to say: "The bank leg uses Nomba's sandbox: real API calls and real Nomba
+transaction ids, but no real naira moves on testnet."
+
+## 4b. Prove the bank call is real, not simulated
+
+1. Open `/judge` and scroll to **The bank's answer, signed and checked on
+   chain**. Press **Read it now**: it reads the proof live from the contract.
+2. Point at **Nomba answered** (`00 SUCCESS`, status `PENDING_BILLING`), the
+   **proved amount** matching the receipt, and **Signed by** (Reclaim's
+   attestor).
+3. Click **prove_transfer transaction** to open it on stellar.expert.
+4. Optional: in a terminal, run `pnpm smoke:bank`. It fetches Nomba's live bank
+   list, checks an account and gets a transfer id back.
+
+What to say: "An independent attestor signed Nomba's actual reply, and a
+contract on Stellar checked it. PayLine can't fake this. It proves Nomba
+accepted the transfer; the sandbox never moves real money."
+
+Keep the label "Live Stellar Testnet settlement · sandbox bank payout" on
+screen, and never say real naira was paid.
 
 ## 5. Show the proof page (for judges)
 

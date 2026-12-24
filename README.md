@@ -51,6 +51,26 @@ Testnet coins have no value, and the bank leg is Nomba's sandbox: real API calls
 - **Run a real payroll yourself.** [payline.r3ta.xyz/demo#payroll](https://payline.r3ta.xyz/demo#payroll) has a "Run the demo payroll" button: the hosted API pays the seeded demo team (Ada, Tunde and Ada's support agent) in one `run_payroll` call, signed by a small testnet treasury that can pay them but cannot invite anyone or change where pay goes. Runs are a few minutes apart for everyone together.
 - **Every proven transaction, linked.** Payroll, the x402 agent payout, API payouts and a refund, the passkey treasury, the private receipt and the CCTP funding, each with the command that runs it again. A test fails if the page drifts from `deploy/testnet.json`.
 
+## Screenshots
+
+All from the live site on Stellar testnet.
+
+| Choose how you use PayLine | Add USDC from Base or Ethereum with Circle CCTP |
+|---|---|
+| ![Onboarding: for a business or for myself](docs/screenshots/onboarding.jpg) | ![CCTP funding: burn on Base Sepolia, minted on Stellar](docs/screenshots/cctp-funding.jpg) |
+
+### The bank leg: real API calls, sandbox money
+
+The naira goes to Nomba's sandbox. PayLine really calls Nomba's servers, but no real naira moves on testnet, and every screen says so ("Live Stellar Testnet settlement · sandbox bank payout").
+
+**A naira payout's receipt.** The rate, the CBN official rate and the gap, PayLine's fee on its own line, and Nomba's own transfer id (`API-TRANSFER-…`), issued by Nomba, not by PayLine. The sandbox never reports a transfer paid, so the hosted demo marks it paid after two minutes and the receipt says so. The sandbox also makes up the account holder's name on each lookup.
+
+![Payout receipt with rate, CBN gap, fee and Nomba transfer id](docs/screenshots/payout-receipt.jpg)
+
+**The bank's answer, proved with zkTLS and checked on chain** ([`/judge`](https://payline.r3ta.xyz/judge)). The anchor sends the transfer through Reclaim's zkTLS attestor, which signs exactly what `sandbox.nomba.com` answered. The `payline_bank_proof` contract ([`CAX2GBGR…`](https://stellar.expert/explorer/testnet/contract/CAX2GBGRDXNQWYV4F5S745KMHKX6THADAIIQHOYMVUEJJIOHPMFTWJ2U)) checks that signature and binds it to the receipt's amount and reference ([proof transaction](https://stellar.expert/explorer/testnet/tx/0e4084c4b9e4c12f4abc4e4b2e3b74973cbb2160fa966c1354f220a5e54e92ba)). PayLine can't fake this answer. It proves Nomba accepted the transfer, not that it settled ([docs/BANK_PROOF.md](docs/BANK_PROOF.md)).
+
+![zkTLS bank proof read live from the contract on /judge](docs/screenshots/bank-proof.jpg)
+
 ## What it does
 
 At month-end, Nigerian teams that hold dollars convert them by hand on P2P platforms to pay naira salaries. That risks frozen accounts, leaves no proof of the rate used, and gives staff no say in how they are paid.
