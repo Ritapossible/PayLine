@@ -33,14 +33,24 @@ export default function Overview() {
 }
 
 /** Counted by the API over every payout, not just the page shown below. */
-function PaidCard({ summary }: { summary: PayoutSummary }) {
+function PaidCard({ summary, runs = [] }: { summary: PayoutSummary; runs?: PayrollRun[] }) {
   const { paid } = summary;
+  // Payroll naira counts once a run has completed: every naira leg reached its bank.
+  const done = runs.filter((r) => r.status === "completed");
+  const kobo = (v: string) => {
+    const [whole = "0", frac = ""] = v.split(".");
+    return BigInt(whole || "0") * 100n + BigInt((frac + "00").slice(0, 2));
+  };
+  const payrollKobo = done.reduce((t, r) => t + kobo(r.totals.amount_ngn), 0n);
+  const total = (kobo(paid.amount_ngn) + payrollKobo).toString();
+  const amount = `${total.slice(0, -2) || "0"}.${total.slice(-2).padStart(2, "0")}`;
   return (
     <Card className="p-4 sm:p-5">
       <p className="text-sm font-medium text-muted">Paid to banks</p>
-      <p className="tabular mt-2 text-lg font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-2xl">{ngn(paid.amount_ngn)}</p>
+      <p className="tabular mt-2 text-lg font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-2xl">{ngn(amount)}</p>
       <p className="mt-1 text-sm text-muted">
         {paid.count} {paid.count === 1 ? "payout" : "payouts"}
+        {done.length > 0 && ` · ${done.length} payroll ${done.length === 1 ? "run" : "runs"}`}
       </p>
     </Card>
   );
@@ -300,7 +310,7 @@ function EmployerOverview({
         </div>
 
         <div className="grid grid-cols-2 gap-4">
-          <PaidCard summary={summary} />
+          <PaidCard summary={summary} runs={runs} />
           <Card className="p-4 sm:p-5">
             <p className="text-sm font-medium text-muted">Active payees</p>
             <p className="tabular mt-2 text-lg font-semibold tracking-tight sm:text-2xl">{active}</p>

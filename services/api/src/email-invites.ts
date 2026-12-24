@@ -12,9 +12,10 @@ import type { PayrollService, PreparedTx } from "./payroll.js";
 /**
  * waiting_for_signup / waiting_for_wallet / ready: the invitee's progress. sending: the employer
  * signed the on-chain invite and it is on its way. sent: it succeeded on chain. An invite prepared
- * but never signed, or one that failed or expired, is ready again.
+ * but never signed, or one that failed or expired, is ready again. accepted: the invitee accepted
+ * the on-chain invite (their accept_invite succeeded), so there is nothing left for them to do.
  */
-export const INVITE_STATES = ["waiting_for_signup", "waiting_for_wallet", "ready", "sending", "sent"] as const;
+export const INVITE_STATES = ["waiting_for_signup", "waiting_for_wallet", "ready", "sending", "sent", "accepted"] as const;
 export type InviteState = (typeof INVITE_STATES)[number];
 
 export interface EmailInvite {
@@ -47,6 +48,7 @@ interface Row {
   sent_owner: string | null;
   sent_tx_id: string | null;
   tx_status: string | null;
+  accepted: boolean;
   created_at: Date;
   user_id: string | null;
   passkey: string | null;
@@ -54,14 +56,16 @@ interface Row {
 }
 
 const SELECT = `
-  select i.id, i.email, i.name, i.sent_owner, i.sent_tx_id, t.status as tx_status, i.created_at, u.id as user_id,
+  select i.id, i.email, i.name, i.sent_owner, i.sent_tx_id, t.status as tx_status,
+         exists (select 1 from prepared_txs a where a.kind = 'accept_invite' and a.status = 'succeeded'
+                 and t.status = 'succeeded' and a.payee_id = t.payee_id) as accepted, i.created_at, u.id as user_id,
          (select contract_id from passkey_wallets w where w.user_id = u.id and w.status = 'ready') as passkey,
          (select subject from identities d where d.user_id = u.id and d.provider = 'stellar') as stellar
   from email_invites i left join users u on u.email = i.email left join prepared_txs t on t.id = i.sent_tx_id`;
 
 function toInvite(r: Row): EmailInvite {
   const current = r.passkey ?? r.stellar;
-  const onChain = r.tx_status === "succeeded" ? "sent" : r.tx_status === "submitting" || r.tx_status === "pending" ? "sending" : null;
+  const onChain = r.tx_status === "succeeded" ? (r.accepted ? "accepted" : "sent") : r.tx_status === "submitting" || r.tx_status === "pending" ? "sending" : null;
   const state: InviteState = onChain ?? (!r.user_id ? "waiting_for_signup" : current ? "ready" : "waiting_for_wallet");
   // The address an invite on its way (or sent) names; otherwise the one sending it now would name.
   const owner = onChain ? r.sent_owner : current;
@@ -120,7 +124,7 @@ export class EmailInviteService {
    */
   async send(session: Session, id: string): Promise<PreparedTx> {
     const invite = await this.get(session, id);
-    if (invite.state === "sent") throw new ApiError("invite_already_sent", `${invite.email} is already invited on chain`);
+    if (invite.state === "sent" || invite.state === "accepted") throw new ApiError("invite_already_sent", `${invite.email} is already invited on chain`);
     if (invite.state === "sending") throw new ApiError("invite_already_sent", `the invite to ${invite.email} is on its way; wait for it to finish`);
     if (invite.state === "waiting_for_signup") throw new ApiError("invalid_request", `${invite.email} hasn't joined PayLine yet; share the sign-up link with them`);
     if (invite.state === "waiting_for_wallet") throw new ApiError("invalid_request", `${invite.email} has joined but has no wallet yet; they make one on their Wallet page`);

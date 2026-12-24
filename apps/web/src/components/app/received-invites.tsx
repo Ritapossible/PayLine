@@ -12,12 +12,14 @@ const NEXT: Record<ReceivedInvite["state"], string> = {
   ready: "Waiting for them to add you to payroll.",
   sending: "They are adding you to payroll now.",
   sent: "Accept it in My pay and choose where your pay goes.",
+  accepted: "",
 };
 
 /** Businesses that invited this person's email, and what happens next. Shows nothing when there are none. */
 export function ReceivedInvites() {
   const invites = useData((s) => s.myInvites());
-  const list = invites.data ?? [];
+  // An accepted invite needs nothing more from this person, so it isn't shown.
+  const list = (invites.data ?? []).filter((i) => i.state !== "accepted");
   if (list.length === 0) return null;
   return (
     <Card className="p-4 sm:p-5">

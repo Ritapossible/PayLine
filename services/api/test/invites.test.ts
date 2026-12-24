@@ -120,5 +120,16 @@ describe.skipIf(!url)("account types and invites by email", () => {
     expect(again.status).toBe(409);
     expect(again.body.code).toBe("invite_already_sent");
     expect((await call("GET", "/v1/me/invites", workerToken)).body.data[0]).toMatchObject({ state: "sent" });
+
+    // The worker accepts the on-chain invite: accepted, and nothing is left for them to do.
+    const payeeId = h.registry.seedPayee(worker.publicKey(), null);
+    await h.db.query("update prepared_txs set payee_id = $2 where id = $1", [sent.body.id, payeeId]);
+    const accept = await call("POST", `/v1/payees/${payeeId}/accept`, workerToken, { naira_bps: 0, usdc_wallet: worker.publicKey() });
+    expect(accept.status, JSON.stringify(accept.body)).toBe(201);
+    expect(await state()).toMatchObject({ state: "sent" }); // prepared, not on chain yet
+    await h.db.query("update prepared_txs set status = 'succeeded' where id = $1", [accept.body.id]);
+    expect(await state()).toMatchObject({ state: "accepted", owner: worker.publicKey() });
+    expect((await call("GET", "/v1/me/invites", workerToken)).body.data[0]).toMatchObject({ state: "accepted" });
+    expect((await call("POST", `/v1/email-invites/${made.body.id}/send`, employer)).body.code).toBe("invite_already_sent");
   });
 });

@@ -1403,10 +1403,10 @@ export interface components {
             network?: components["schemas"]["Network"];
         };
         /**
-         * @description Waiting for the person to join, then to make a wallet; ready to send on chain; sending (signed, not yet on chain); sent (succeeded on chain). An invite prepared but never signed, or that failed or expired, is ready again.
+         * @description Waiting for the person to join, then to make a wallet; ready to send on chain; sending (signed, not yet on chain); sent (succeeded on chain); accepted (the person accepted it and chose where their pay goes). An invite prepared but never signed, or that failed or expired, is ready again.
          * @enum {string}
          */
-        InviteState: "waiting_for_signup" | "waiting_for_wallet" | "ready" | "sending" | "sent";
+        InviteState: "waiting_for_signup" | "waiting_for_wallet" | "ready" | "sending" | "sent" | "accepted";
         EmailInvite: {
             id: string;
             email: string;
