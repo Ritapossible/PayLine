@@ -704,6 +704,26 @@ export class SampleSource implements DataSource {
     return preparedTx(s, "invite_payee", TREASURY, { payee_id: id });
   }
 
+  async removePayee(payeeId: number): Promise<PreparedTransaction> {
+    await wait(300);
+    const s = db();
+    const payee = s.payees.find((p) => p.id === payeeId);
+    if (!payee || payee.employer !== TREASURY) throw new SampleRefusal(404, "not_found", "no such payee");
+    if (payee.status === "removed") throw new SampleRefusal(409, "payee_state", "this payee is already removed");
+    payee.status = "removed";
+    return preparedTx(s, "remove_payee", TREASURY, { payee_id: payeeId });
+  }
+
+  async reinvitePayee(payeeId: number): Promise<PreparedTransaction> {
+    await wait(300);
+    const s = db();
+    const payee = s.payees.find((p) => p.id === payeeId);
+    if (!payee || payee.employer !== TREASURY) throw new SampleRefusal(404, "not_found", "no such payee");
+    if (payee.status !== "removed") throw new SampleRefusal(409, "payee_state", "only a removed payee can be invited back");
+    payee.status = "invited";
+    return preparedTx(s, "reinvite_payee", TREASURY, { payee_id: payeeId });
+  }
+
   async registerBankAccount(input: BankAccountInput): Promise<RegisteredBankAccount> {
     await wait(400);
     if (!/^\d{10}$/.test(input.account_number)) throw new Error("Account numbers are 10 digits.");

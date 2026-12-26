@@ -437,6 +437,17 @@ export class FakeRegistry implements Registry, WalletChain {
         this.payees.set(id, { id, employer, owner, kind: kind === 1 ? "agent" : "human", agent, accepted: false, active: false });
         return id;
       }
+      case "remove_payee":
+      case "reinvite_payee": {
+        const [id] = args as [number];
+        const payee = this.payees.get(id);
+        if (!payee) return this.#refuse(RegistryError.PayeeNotFound);
+        if (source !== payee.employer) throw new Error(`${method} must be signed by the payee's employer`);
+        if (method === "reinvite_payee" && (!payee.accepted || payee.active)) this.#refuse(RegistryError.PayeeNotRemoved);
+        if (dryRun) return null;
+        this.payees.set(id, method === "remove_payee" ? { ...payee, accepted: true, active: false } : { ...payee, accepted: false });
+        return null;
+      }
       case "accept_invite":
       case "set_destination": {
         const [id, d] = args as [number, { bank_ref: Uint8Array; naira_bps: number; usdc_wallet: string }];

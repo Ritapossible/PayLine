@@ -217,7 +217,9 @@ function MyPayFor({ viewer, session }: Pick<ReturnType<typeof useSession>, "view
               ) : (
                 <p className="mt-4 text-sm text-muted">{p.kind === "agent" ? "You were invited to receive pay for this agent. Choose where it goes." : "You were invited to receive pay. Choose your split to accept."}</p>
               )}
-              {editing === p.id ? (
+              {p.status === "removed" ? (
+                <p className="mt-5 text-sm text-muted">Your employer took you off their payroll, so later runs pay you nothing. Your past payslips stay. If they invite you back, you choose where your pay goes again.</p>
+              ) : editing === p.id ? (
                 <DestinationEditor
                   payee={p}
                   viewer={viewer}

@@ -969,6 +969,40 @@ paths:
         "422": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 
+  /v1/payees/{id}/remove:
+    post:
+      tags: [Payroll]
+      operationId: removePayee
+      summary: Prepare taking a payee off the payroll, for the business to sign
+      description: Employer only (the contract's `remove_payee`). The payee is paid nothing in later runs; past receipts and payslips stay. `409` (`payee_state`) if already removed.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "201": { $ref: "#/components/responses/PreparedTransaction" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /v1/payees/{id}/reinvite:
+    post:
+      tags: [Payroll]
+      operationId: reinvitePayee
+      summary: Prepare inviting a removed payee back, for the business to sign
+      description: Employer only (the contract's `reinvite_payee`). The payee stays unpaid until its owner accepts again and chooses the destination. `409` (`payee_state`) unless the payee is removed.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "201": { $ref: "#/components/responses/PreparedTransaction" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
   /v1/bank-accounts:
     post:
       tags: [Payroll]
@@ -2031,6 +2065,7 @@ components:
             - receipt_not_committed
             - demo_not_ready
             - invite_already_sent
+            - payee_state
             - claim_not_provable
             - private_proofs_unavailable
             - rate_check_failed
@@ -2397,7 +2432,7 @@ components:
       required: [id, kind, status, source, sign_with, fee_bump, hash, xdr, network_passphrase, max_time, ledger, url, error, error_code, payee_id, payroll_run_id, chunk, created_at, updated_at]
       properties:
         id: { type: string }
-        kind: { type: string, enum: [invite_payee, accept_invite, set_destination, run_payroll, set_wallet_limit, fund_payout, connect_wallet_registry] }
+        kind: { type: string, enum: [invite_payee, accept_invite, set_destination, run_payroll, set_wallet_limit, fund_payout, connect_wallet_registry, remove_payee, reinvite_payee] }
         status: { type: string, enum: [prepared, submitting, pending, succeeded, failed, expired] }
         source: { $ref: "#/components/schemas/StellarAddress", description: The account that must sign }
         sign_with:

@@ -104,6 +104,7 @@ const STATUS: Record<string, { tone: Tone; label: string }> = {
   failed: { tone: "bad", label: "Failed" },
   active: { tone: "ok", label: "Active" },
   invited: { tone: "warn", label: "Invited" },
+  removed: { tone: "neutral", label: "Removed" },
   prepared: { tone: "warn", label: "Ready to sign" },
   submitting: { tone: "info", label: "Submitting" },
   pending: { tone: "info", label: "Pending" },
