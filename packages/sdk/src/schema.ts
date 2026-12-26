@@ -660,6 +660,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/payees/{id}/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Prepare taking a payee off the payroll, for the business to sign
+         * @description Employer only (the contract's `remove_payee`). The payee is paid nothing in later runs; past receipts and payslips stay. `409` (`payee_state`) if already removed.
+         */
+        post: operations["removePayee"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payees/{id}/reinvite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Prepare inviting a removed payee back, for the business to sign
+         * @description Employer only (the contract's `reinvite_payee`). The payee stays unpaid until its owner accepts again and chooses the destination. `409` (`payee_state`) unless the payee is removed.
+         */
+        post: operations["reinvitePayee"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/bank-accounts": {
         parameters: {
             query?: never;
@@ -1371,7 +1411,7 @@ export interface components {
         };
         Error: {
             /** @enum {string} */
-            code: "invalid_request" | "unauthorized" | "invalid_key" | "forbidden" | "not_found" | "quote_expired" | "identity_in_use" | "email_in_use" | "identity_conflict" | "idempotency_conflict" | "quote_used" | "reference_used" | "account_not_found" | "invalid_amount" | "over_payment_limit" | "over_daily_limit" | "over_key_limit" | "over_wallet_limit" | "payer_busy" | "too_many_keys" | "too_many_endpoints" | "too_many_funding_intents" | "account_not_ready" | "funding_not_retryable" | "burn_already_linked" | "invalid_claim" | "receipt_not_paid" | "receipt_not_committed" | "demo_not_ready" | "invite_already_sent" | "claim_not_provable" | "private_proofs_unavailable" | "rate_check_failed" | "rate_limited" | "relayer_budget_exceeded" | "upstream_error" | "bank_unavailable" | "anchor_unavailable" | "anchor_busy" | "sign_in_unavailable" | "chain_unavailable" | "network_fee_too_high" | "destination_changed" | "transaction_expired" | "transaction_mismatch" | "fee_bump_required" | "payee_not_ready" | "treasury_short" | "bank_account_unknown" | "x402_unavailable" | "internal";
+            code: "invalid_request" | "unauthorized" | "invalid_key" | "forbidden" | "not_found" | "quote_expired" | "identity_in_use" | "email_in_use" | "identity_conflict" | "idempotency_conflict" | "quote_used" | "reference_used" | "account_not_found" | "invalid_amount" | "over_payment_limit" | "over_daily_limit" | "over_key_limit" | "over_wallet_limit" | "payer_busy" | "too_many_keys" | "too_many_endpoints" | "too_many_funding_intents" | "account_not_ready" | "funding_not_retryable" | "burn_already_linked" | "invalid_claim" | "receipt_not_paid" | "receipt_not_committed" | "demo_not_ready" | "invite_already_sent" | "payee_state" | "claim_not_provable" | "private_proofs_unavailable" | "rate_check_failed" | "rate_limited" | "relayer_budget_exceeded" | "upstream_error" | "bank_unavailable" | "anchor_unavailable" | "anchor_busy" | "sign_in_unavailable" | "chain_unavailable" | "network_fee_too_high" | "destination_changed" | "transaction_expired" | "transaction_mismatch" | "fee_bump_required" | "payee_not_ready" | "treasury_short" | "bank_account_unknown" | "x402_unavailable" | "internal";
             message: string;
             network?: components["schemas"]["Network"];
         };
@@ -1679,7 +1719,7 @@ export interface components {
         PreparedTransaction: {
             id: string;
             /** @enum {string} */
-            kind: "invite_payee" | "accept_invite" | "set_destination" | "run_payroll" | "set_wallet_limit" | "fund_payout" | "connect_wallet_registry";
+            kind: "invite_payee" | "accept_invite" | "set_destination" | "run_payroll" | "set_wallet_limit" | "fund_payout" | "connect_wallet_registry" | "remove_payee" | "reinvite_payee";
             /** @enum {string} */
             status: "prepared" | "submitting" | "pending" | "succeeded" | "failed" | "expired";
             /** @description The account that must sign */
@@ -3152,6 +3192,50 @@ export interface operations {
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             422: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    removePayee: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional. The first request with a key runs and its answer is kept for 24 hours; a repeat with the same key, route and body gets the same answer (header `idempotent-replayed: true`) without running again. The same key with another body, or while the first is still running, answers 409 `idempotency_conflict`. A request that failed keeps nothing. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: components["responses"]["PreparedTransaction"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    reinvitePayee: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional. The first request with a key runs and its answer is kept for 24 hours; a repeat with the same key, route and body gets the same answer (header `idempotent-replayed: true`) without running again. The same key with another body, or while the first is still running, answers 409 `idempotency_conflict`. A request that failed keeps nothing. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: components["responses"]["PreparedTransaction"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
             503: components["responses"]["Error"];
         };
     };

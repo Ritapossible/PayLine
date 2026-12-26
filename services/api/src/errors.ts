@@ -37,6 +37,7 @@ export const ERROR_STATUS = {
   receipt_not_committed: 409,
   demo_not_ready: 409,
   invite_already_sent: 409,
+  payee_state: 409,
   claim_not_provable: 422,
   rate_limited: 429,
   relayer_budget_exceeded: 429,

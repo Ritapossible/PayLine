@@ -251,6 +251,21 @@ export function registerPayrollRoutes(app: FastifyInstance, o: PayrollRoutesOpti
     },
   );
 
+  // Taking a payee off the payroll, or inviting a removed payee back: for the business that pays them to sign.
+  for (const [url, action] of [
+    ["/v1/payees/:id/remove", "remove"],
+    ["/v1/payees/:id/reinvite", "reinvite"],
+  ] as const) {
+    app.post<{ Params: { id: string } }>(url, async (request, reply) => {
+      const who = await session(request.headers.authorization);
+      await o.limiter.hit("prepare", who.userId);
+      return idempotent(o.db, request, reply, who.organizationId, async () => ({
+        status: 201,
+        body: tx(await o.payroll.prepareMembership(who, payeeId(request.params.id), action)),
+      }));
+    });
+  }
+
   // Accepting an invite or changing the destination: for the payee's owner to sign. Nobody else can.
   for (const [method, url, mode] of [
     ["POST", "/v1/payees/:id/accept", "accept"],

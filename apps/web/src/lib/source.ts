@@ -107,6 +107,10 @@ export interface DataSource {
   privateProof(payoutId: string, ranges: ProofRanges): Promise<PrivateProof>;
   payees(): Promise<Payee[]>;
   invitePayee(input: { owner: string; kind: "human" | "agent"; agent?: string }): Promise<PreparedTransaction>;
+  /** Takes a payee off this business's payroll: for the business to sign. */
+  removePayee(payeeId: number): Promise<PreparedTransaction>;
+  /** Invites a removed payee back; they choose their destination again. For the business to sign. */
+  reinvitePayee(payeeId: number): Promise<PreparedTransaction>;
   registerBankAccount(input: BankAccountInput): Promise<RegisteredBankAccount>;
   acceptInvite(payeeId: number, destination: DestinationInput): Promise<PreparedTransaction>;
   setDestination(payeeId: number, destination: DestinationInput): Promise<PreparedTransaction>;
@@ -230,6 +234,8 @@ export class LiveSource implements DataSource {
     (await unwrap(this.raw.GET("/v1/receipts/{id}/private-proof", { params: { path: { id: payoutId }, query: { ...ranges } } }))) as unknown as PrivateProof;
   payees = async () => (await unwrap(this.raw.GET("/v1/payees"))).data;
   invitePayee = (input: { owner: string; kind: "human" | "agent"; agent?: string }) => unwrap(this.raw.POST("/v1/payees", { body: input }));
+  removePayee = (payeeId: number) => unwrap(this.raw.POST("/v1/payees/{id}/remove", { params: { path: { id: String(payeeId) } } }));
+  reinvitePayee = (payeeId: number) => unwrap(this.raw.POST("/v1/payees/{id}/reinvite", { params: { path: { id: String(payeeId) } } }));
   registerBankAccount = (input: BankAccountInput) => unwrap(this.raw.POST("/v1/bank-accounts", { body: input }));
   acceptInvite = (payeeId: number, destination: DestinationInput) =>
     unwrap(this.raw.POST("/v1/payees/{id}/accept", { params: { path: { id: String(payeeId) } }, body: destination }));

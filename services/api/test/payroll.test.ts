@@ -263,6 +263,41 @@ describe.skipIf(!url)("payroll: payees, bank accounts, runs", () => {
     expect((await call<PayeeBody>("GET", "/v1/payees/1", ownerToken)).body.destination).toMatchObject({ naira_bps: 0, bank_ref: "0".repeat(64), bank: null });
   });
 
+  it("lets the business take a payee off its payroll and invite them back; nobody else can", async () => {
+    const { id, bankRef } = await onboard(owner, ownerToken, 5000);
+    // Neither the payee nor another business can remove them.
+    expect((await call("POST", `/v1/payees/${id}/remove`, ownerToken)).status).toBe(403);
+    const boss = Keypair.random();
+    const bossToken = await h.stellarToken(boss);
+    await call("PUT", "/v1/organization/kind", bossToken, { kind: "business" });
+    expect((await call("POST", `/v1/payees/${id}/remove`, bossToken)).status).toBe(404);
+    // Only a removed payee can be invited back.
+    expect((await call("POST", `/v1/payees/${id}/reinvite`, employer)).body.code).toBe("payee_state");
+
+    const remove = await call<TxBody>("POST", `/v1/payees/${id}/remove`, employer);
+    expect(remove.status, JSON.stringify(remove.body)).toBe(201);
+    expect(remove.body).toMatchObject({ kind: "remove_payee", source: h.registry.treasury.publicKey(), payee_id: id });
+    // Signed by anyone but the business, it doesn't land.
+    expect((await submit(remove.body, employer, Keypair.random())).body.status).toBe("failed");
+    const again = await call<TxBody>("POST", `/v1/payees/${id}/remove`, employer);
+    expect((await submit(again.body, employer, h.registry.treasury)).body.status).toBe("succeeded");
+    expect((await call<PayeeBody>("GET", `/v1/payees/${id}`, employer)).body.status).toBe("removed");
+    expect((await call<PayeeBody>("GET", `/v1/payees/${id}`, ownerToken)).body.status).toBe("removed");
+    expect((await call("POST", `/v1/payees/${id}/remove`, employer)).body.code).toBe("payee_state");
+    // A removed payee can't be paid.
+    const refused = await call("POST", "/v1/payroll-runs", employer, { lines: [{ payee_id: id, gross_usdc: "1" }] });
+    expect(refused.body.code, JSON.stringify(refused.body)).toBe("payee_not_ready");
+
+    // Invited back: unpaid until the owner accepts again and chooses the destination themselves.
+    const back = await call<TxBody>("POST", `/v1/payees/${id}/reinvite`, employer);
+    expect(back.body.kind).toBe("reinvite_payee");
+    expect((await submit(back.body, employer, h.registry.treasury)).body.status).toBe("succeeded");
+    expect((await call<PayeeBody>("GET", `/v1/payees/${id}`, employer)).body.status).toBe("invited");
+    const accept = await call<TxBody>("POST", `/v1/payees/${id}/accept`, ownerToken, { naira_bps: 3000, usdc_wallet: owner.publicKey(), bank_ref: bankRef });
+    expect((await submit(accept.body, ownerToken, owner)).body.status).toBe("succeeded");
+    expect((await call<PayeeBody>("GET", `/v1/payees/${id}`, employer)).body).toMatchObject({ status: "active", destination: { naira_bps: 3000 } });
+  });
+
   it("previews a run, pays it in one signed call, and follows the naira leg to the bank", async () => {
     const ada = await onboard(owner, ownerToken, 6000);
     const bayo = Keypair.random();

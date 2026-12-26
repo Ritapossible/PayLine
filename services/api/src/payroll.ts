@@ -52,7 +52,7 @@ const EXPIRY_GRACE_MS = 60_000;
 const ZERO_BANK_REF = "0".repeat(64);
 const HEX32 = /^[0-9a-f]{64}$/;
 
-export const TX_KINDS = ["invite_payee", "accept_invite", "set_destination", "run_payroll", "set_wallet_limit", "fund_payout", "connect_wallet_registry"] as const;
+export const TX_KINDS = ["invite_payee", "accept_invite", "set_destination", "run_payroll", "set_wallet_limit", "fund_payout", "connect_wallet_registry", "remove_payee", "reinvite_payee"] as const;
 /** OpenZeppelin's spending limit policy: a passkey wallet tried to send more USDC than its limit allows in the window. */
 export const SPENDING_LIMIT_EXCEEDED = 3221;
 export const TX_STATUSES = ["prepared", "submitting", "pending", "succeeded", "failed", "expired"] as const;
@@ -625,6 +625,37 @@ export class PayrollService {
       maxTime: new Date(this.#now().getTime() + ADMIN_TX_TTL_MS),
     });
     return this.#insertTx(this.#db, { session, kind: "invite_payee", source: config.account, prepared });
+  }
+
+  /**
+   * Ends or restores a payee's place on this business's payroll, for the
+   * business to sign with its own account (the contract's `remove_payee` and
+   * `reinvite_payee`, both employer-only). Removing stops future pay and keeps
+   * every past receipt and payslip. Inviting back leaves the payee unpaid until
+   * its owner accepts again and chooses the destination themselves; the
+   * business never sets or keeps one for them.
+   */
+  async prepareMembership(session: Session, payeeId: number, action: "remove" | "reinvite"): Promise<PreparedTx> {
+    const config = await this.employer(session);
+    let payee: ChainPayee | null;
+    try {
+      payee = await this.#cachedPayee(payeeId);
+    } catch (error) {
+      throw chainError(error);
+    }
+    // Another business's payee looks the same as one that doesn't exist.
+    if (!payee || payee.employer !== config.account) throw new ApiError("not_found", "no such payee");
+    const removed = payee.accepted && !payee.active;
+    if (action === "remove" && removed) throw new ApiError("payee_state", "this payee is already removed");
+    if (action === "reinvite" && !removed) throw new ApiError("payee_state", "only a removed payee can be invited back");
+    const method = action === "remove" ? "remove_payee" : "reinvite_payee";
+    const prepared = await this.#prepare({
+      source: config.account,
+      method,
+      args: [scv.u32(payeeId)],
+      maxTime: new Date(this.#now().getTime() + ADMIN_TX_TTL_MS),
+    });
+    return this.#insertTx(this.#db, { session, kind: method, source: config.account, prepared, payeeId });
   }
 
   /**
@@ -1410,7 +1441,7 @@ export class PayrollService {
        where id = $1 and status <> 'succeeded' returning id`,
       [tx.id, result.ledger, payeeId, registered],
     );
-    if (updated.rowCount && (tx.kind === "invite_payee" || tx.kind === "accept_invite" || tx.kind === "set_destination")) this.#forget(payeeId);
+    if (updated.rowCount && (tx.kind === "invite_payee" || tx.kind === "accept_invite" || tx.kind === "set_destination" || tx.kind === "remove_payee" || tx.kind === "reinvite_payee")) this.#forget(payeeId);
     if (updated.rowCount && !registered) {
       await this.#registerChunk(tx.id).catch((error: unknown) => this.#log(`payroll chunk ${tx.id}: anchor registration will be retried: ${String(error)}`));
     }

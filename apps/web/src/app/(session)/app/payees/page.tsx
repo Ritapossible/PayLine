@@ -1,8 +1,8 @@
 "use client";
 
 import { EmailInvites } from "@/components/app/email-invites";
-import { useState, type FormEvent } from "react";
-import { Bot, ChevronDown, Lock, ShieldAlert, UserPlus, UserRound } from "lucide-react";
+import { Fragment, useState, type FormEvent } from "react";
+import { Bot, ChevronDown, Lock, ShieldAlert, UserMinus, UserPlus, UserRound } from "lucide-react";
 import { ErrorPanel, LoadingCard, PayeeName, SectionTitle, SignerFeedback, SplitBar, useEmployer, useSignAndSubmit, useSignVerb } from "@/components/app/common";
 import { Button, Card, cx, EmptyState, Field, Input, Notice, PageHeader, StatusBadge, Table } from "@/components/ui";
 import { useData, useSession } from "@/lib/session";
@@ -78,6 +78,33 @@ export default function Payees() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState<number | null>(null);
+  const [changing, setChanging] = useState<number | null>(null);
+
+  // Taking someone off the payroll, or inviting them back: the business signs with its own account.
+  async function membership(payee: Payee, action: "remove" | "reinvite") {
+    if (!source) return;
+    setError(null);
+    setDone(null);
+    setChanging(payee.id);
+    try {
+      const tx = action === "remove" ? await source.removePayee(payee.id) : await source.reinvitePayee(payee.id);
+      const result = await signer.run(tx);
+      if (result) {
+        setDone(
+          action === "remove"
+            ? `Payee #${payee.id} is off the payroll. Later runs pay them nothing; their past payslips stay.`
+            : `Payee #${payee.id} is invited back. They're paid again once they accept and choose where their pay goes.`,
+        );
+        setConfirmRemove(null);
+        data.reload();
+      }
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setChanging(null);
+    }
+  }
 
   async function invite(e: FormEvent) {
     e.preventDefault();
@@ -122,7 +149,8 @@ export default function Payees() {
               ) : (
                 <Table head={["Payee", "Split", "Paid into", "Status"]}>
                   {team.map((p) => (
-                    <tr key={p.id} className="align-top">
+                    <Fragment key={p.id}>
+                    <tr className="align-top">
                       <td className="px-5 py-3.5">
                         <PayeeName payee={p} />
                       </td>
@@ -143,7 +171,28 @@ export default function Payees() {
                       </td>
                       <td className="px-5 py-3.5 text-right">
                         <StatusBadge status={p.status} />
-                        {treasury && p.destination && p.owner !== treasury.account && (
+                        {treasury && p.status !== "removed" && confirmRemove !== p.id && (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmRemove(p.id)}
+                            disabled={changing !== null}
+                            className="mt-2 flex w-full items-center justify-end gap-1.5 whitespace-nowrap text-xs font-medium text-muted underline-offset-4 hover:text-bad hover:underline disabled:opacity-50"
+                          >
+                            <UserMinus className="size-3.5" aria-hidden />
+                            Remove from payroll
+                          </button>
+                        )}
+                        {treasury && p.status === "removed" && (
+                          <button
+                            type="button"
+                            onClick={() => void membership(p, "reinvite")}
+                            disabled={changing !== null}
+                            className="mt-2 block w-full text-right text-xs font-medium text-muted underline-offset-4 hover:text-ink hover:underline disabled:opacity-50"
+                          >
+                            {changing === p.id ? "Inviting back…" : "Invite back"}
+                          </button>
+                        )}
+                        {treasury && p.status === "active" && p.destination && p.owner !== treasury.account && (
                           <button
                             type="button"
                             onClick={() => void redirect.tryRedirect(p)}
@@ -155,6 +204,27 @@ export default function Payees() {
                         )}
                       </td>
                     </tr>
+                    {treasury && confirmRemove === p.id && (
+                      <tr>
+                        <td colSpan={4} className="px-5 pb-4">
+                          <div className="flex flex-col gap-3 rounded-lg border border-line bg-canvas p-4 text-sm sm:flex-row sm:items-center sm:justify-between">
+                            <div>
+                              <p className="font-medium">Remove payee #{p.id} from your payroll?</p>
+                              <p className="mt-0.5 text-muted">Later runs pay them nothing. Their past payslips stay, and you can invite them back.</p>
+                            </div>
+                            <div className="flex shrink-0 gap-2">
+                              <Button variant="secondary" size="sm" onClick={() => setConfirmRemove(null)} disabled={changing === p.id}>
+                                Cancel
+                              </Button>
+                              <Button variant="danger" size="sm" onClick={() => void membership(p, "remove")} busy={changing === p.id}>
+                                {verb === "sample" ? "Remove (sample)" : `Remove and ${verb}`}
+                              </Button>
+                            </div>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                    </Fragment>
                   ))}
                 </Table>
               )}
