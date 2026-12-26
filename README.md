@@ -7,14 +7,15 @@
 **Pay any Nigerian bank account in naira from USDC on Stellar: from a dashboard, an API, or an AI agent.**<br/>
 Whoever owns a payee decides where the money goes, and every naira payout prints its rate against the CBN official rate.
 
-[![Stellar testnet](https://img.shields.io/badge/Stellar-testnet-0F0F0F?logo=stellar)](https://stellar.expert/explorer/testnet/contract/CBQEWOQEK4E25HB2WOOVEVTTP3BLCBWRKCQL5ZV2Z7BELXXPVARWDGR6)
+[![CI](https://github.com/Ritapossible/PayLine/actions/workflows/ci.yml/badge.svg)](https://github.com/Ritapossible/PayLine/actions/workflows/ci.yml)
+[![Stellar testnet](https://img.shields.io/badge/Stellar-testnet-0F0F0F?logo=stellar)](https://stellar.expert/explorer/testnet/contract/CBDVMNABESLB7NRZQWPFMCND4VM2NBRBZKWSAT7QWHA43QX5MVC7EZUL)
 [![Soroban](https://img.shields.io/badge/payroll-Soroban%20contract-0F0F0F)](contracts/payline_registry)
 [![x402](https://img.shields.io/badge/agents-x402%20%2B%20MCP-0F0F0F)](https://www.x402.org)
 [![SEP anchor](https://img.shields.io/badge/anchor-SEP--1%2F6%2F10%2F12%2F24%2F31%2F38-0F0F0F)](docs/ANCHOR.md)
 [![Next.js](https://img.shields.io/badge/web-Next.js-0F0F0F?logo=nextdotjs)](apps/web)
 [![License: MIT](https://img.shields.io/badge/license-MIT-0F0F0F)](LICENSE)
 
-**[payline.r3ta.xyz](https://payline.r3ta.xyz)** · [Judge page](https://payline.r3ta.xyz/judge) · [Try it with no sign-up](https://payline.r3ta.xyz/demo)
+**[payline.r3ta.xyz](https://payline.r3ta.xyz)** · [Demo video](#demo-video) · [Judge page](https://payline.r3ta.xyz/judge) · [Try it with no sign-up](https://payline.r3ta.xyz/demo)
 
 </div>
 
@@ -22,12 +23,18 @@ Whoever owns a payee decides where the money goes, and every naira payout prints
 
 | Service | URL |
 |---|---|
+| Demo video (2:51) | DEMO_VIDEO_LINK |
+| Hosted payroll contract (`payline_registry`) | [`CBDVMNAB…`](https://stellar.expert/explorer/testnet/contract/CBDVMNABESLB7NRZQWPFMCND4VM2NBRBZKWSAT7QWHA43QX5MVC7EZUL) on Stellar testnet |
 | Web app (Vercel) | [payline.r3ta.xyz](https://payline.r3ta.xyz) |
 | REST API | `https://api.payline.r3ta.xyz/v1` ([`API.md`](API.md), [`openapi.yaml`](openapi.yaml)) |
 | MCP server for AI assistants | `https://mcp.payline.r3ta.xyz/mcp` |
 | Stellar anchor (SEP-1, 6, 10, 12, 24, 31, 38) | `https://anchor.payline.r3ta.xyz` ([stellar.toml](https://anchor.payline.r3ta.xyz/.well-known/stellar.toml)) |
 
 The back end runs on a VPS (Docker Compose behind Caddy, [`DEPLOY.md`](DEPLOY.md)). Built for [Stellar Hacks: Full Orbit](https://dorahacks.io/hackathon/stellar-hacks-full-orbit/), 14 to 29 December 2026.
+
+## Contents
+
+[Try it](#try-it-in-two-minutes) · [For judges](#for-judges) · [Demo video](#demo-video) · [How PayLine meets the judging criteria](#how-payline-meets-the-judging-criteria) · [What it does](#what-it-does) · [How to run](#how-to-run) · [Contract and transactions](#contract-and-transactions) · [What's finished and what's sandbox](#whats-finished-and-whats-sandbox) · [How it works](#how-it-works) · [Security rules](#security-rules) · [Known limits](#known-limits-of-this-testnet-build) · [Roadmap](#roadmap)
 
 ## Try it in two minutes
 
@@ -50,6 +57,21 @@ Testnet coins have no value, and the bank leg is Nomba's sandbox: real API calls
 - **Five attacks, all refused.** Each is refused by the contract, the treasury's smart account, or plain code, never a prompt: redirecting someone else's pay, overspending a leaked API key, tampering with a private receipt, an agent going over its cap, and replaying an x402 payment.
 - **Run a real payroll yourself.** [payline.r3ta.xyz/demo#payroll](https://payline.r3ta.xyz/demo#payroll) has a "Run the demo payroll" button: the hosted API pays the seeded demo team (Ada, Tunde and Ada's support agent) in one `run_payroll` call, signed by a small testnet treasury that can pay them but cannot invite anyone or change where pay goes. Runs are a few minutes apart for everyone together.
 - **Every proven transaction, linked.** Payroll, the x402 agent payout, API payouts and a refund, the passkey treasury, the private receipt and the CCTP funding, each with the command that runs it again. A test fails if the page drifts from `deploy/testnet.json`.
+
+## Demo video
+
+**[Watch the 2:51 demo](DEMO_VIDEO_LINK)**: a business funds its treasury over CCTP, two people accept their invites from their own wallets, one `run_payroll` pays all three, a bank payout settles with its receipt, and an AI agent pays a bank over x402. Every transaction in it is linked under [Live on payline.r3ta.xyz](#live-on-payliner3taxyz-from-a-phone-26-dec).
+
+## How PayLine meets the judging criteria
+
+| Criterion | Where to check it |
+|---|---|
+| Working product | Live at [payline.r3ta.xyz](https://payline.r3ta.xyz) with the API, anchor and MCP server hosted. Every step in the demo was done by hand on the live site, and each transaction is [linked](#live-on-payliner3taxyz-from-a-phone-26-dec). Judges can run a real payroll from [/demo](https://payline.r3ta.xyz/demo#payroll) and the live checks on [/judge](https://payline.r3ta.xyz/judge) |
+| Innovation | One Soroban call pays every person and writes every receipt; each naira receipt carries its rate against the CBN official rate; AI agents pay banks over x402; a zkTLS proof of the bank's answer is checked on chain; private ZK receipts prove pay without naming it ([How it works](#how-it-works)) |
+| Market fit | Nigerian teams paid in dollars, converting by hand each month ([What it does](#what-it-does), [Who it's for](#who-its-for)). Payees choose their own naira and USDC split, and the [mainnet path](#regulation-and-the-mainnet-path) names the licensed partner it needs |
+| Code quality | Tests run on every push ([CI](https://github.com/Ritapossible/PayLine/actions/workflows/ci.yml)): 83 contract tests, 263 API tests and 111 web tests, among others. Limits are enforced in code or on chain, never in a prompt ([Security rules](#security-rules)), and the API is typed from [`openapi.yaml`](openapi.yaml) |
+| Stellar contracts and hashes | [Contract and transactions](#contract-and-transactions), with the full list in [`deploy/testnet.json`](deploy/testnet.json) |
+| Run it yourself | [How to run](#how-to-run) |
 
 ## Screenshots
 
@@ -150,6 +172,22 @@ cd contracts && cargo test
 `pnpm setup:testnet` is safe to re-run. Secrets stay in `.env`; public keys go to `deploy/testnet.json`. To host the API, anchor and MCP server (one Docker image, testnet only), see [`DEPLOY.md`](DEPLOY.md).
 
 ## Contract and transactions
+
+What each `payline_registry` call does, and whose signature it needs. Nothing here lets an admin or the employer change where someone is paid.
+
+```
+invite_payee(employer, owner, kind, agent)      employer signs
+accept_invite(payee_id, destination)            payee's owner signs: picks the split, bank and wallet
+set_destination(payee_id, destination)          payee's owner signs
+remove_payee(payee_id)                          employer signs: stops future pay, keeps every receipt
+reinvite_payee(payee_id)                        employer signs: unpaid until the owner accepts again
+run_payroll(employer, run_id, chunk, legs, ...) employer signs: pays every leg, writes every receipt
+record_payout(record)                           anchor's settler signs: receipt for a single payout
+mark_bank_paid / mark_refunded(source, ...)     anchor's settler signs: the bank's answer
+commit_receipt(source, holder)                  payee's owner signs (settler for single payouts)
+verify_receipt_proof(proof, claim)              anyone: checks a private receipt proof
+payline_bank_proof.prove_transfer(source, ...)  anyone: the zkTLS attestor's signature is the authority
+```
 
 | Item | Value |
 |---|---|
