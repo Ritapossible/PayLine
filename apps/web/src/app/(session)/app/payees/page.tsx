@@ -2,7 +2,7 @@
 
 import { EmailInvites } from "@/components/app/email-invites";
 import { Fragment, useState, type FormEvent } from "react";
-import { Bot, ChevronDown, Lock, ShieldAlert, UserMinus, UserPlus, UserRound } from "lucide-react";
+import { Bot, ChevronDown, Lock, ShieldCheck, UserMinus, UserPlus, UserRound } from "lucide-react";
 import { ErrorPanel, LoadingCard, PayeeName, SectionTitle, SignerFeedback, SplitBar, useEmployer, useSignAndSubmit, useSignVerb } from "@/components/app/common";
 import { Button, Card, cx, EmptyState, Field, Input, Notice, PageHeader, StatusBadge, Table } from "@/components/ui";
 import { useData, useSession } from "@/lib/session";
@@ -49,8 +49,8 @@ function useRedirectAttempt(employerWallet: string | null) {
           ? {
               payeeId: payee.id,
               tone: "ok",
-              title: sample ? "Refused (sample: the live API gives this same answer)" : "Refused by the PayLine API",
-              detail: `"${errorMessage(error)}". The API checks the payee's owner before it builds anything. The contract checks again: set_destination needs the owner's own signature, so a transaction built any other way fails on Stellar too. Nothing was signed or changed.`,
+              title: sample ? "Refused (sample, same as live)" : "Refused",
+              detail: "You tried to send this person's pay to your own wallet. Only they can change where their pay goes, and the contract would refuse it too. Nothing changed.",
             }
           : { payeeId: payee.id, tone: "bad", title: "The attempt didn't get an answer", detail: errorMessage(error) },
       );
@@ -61,6 +61,9 @@ function useRedirectAttempt(employerWallet: string | null) {
 
   return { busy, attempt, tryRedirect };
 }
+
+const pill =
+  "inline-flex h-9 flex-1 items-center justify-center gap-1.5 md:h-8 md:flex-none whitespace-nowrap rounded-full border border-line bg-card px-3 text-xs font-medium text-ink/80 transition-colors hover:border-ink/30 hover:text-ink disabled:opacity-50";
 
 export default function Payees() {
   const { source } = useSession();
@@ -171,56 +174,58 @@ export default function Payees() {
                       </td>
                       <td className="px-5 py-3.5 text-right">
                         <StatusBadge status={p.status} />
-                        {treasury && p.status !== "removed" && confirmRemove !== p.id && (
-                          <button
-                            type="button"
-                            onClick={() => setConfirmRemove(p.id)}
-                            disabled={changing !== null}
-                            className="mt-2 flex w-full items-center justify-end gap-1.5 whitespace-nowrap text-xs font-medium text-muted underline-offset-4 hover:text-bad hover:underline disabled:opacity-50"
-                          >
-                            <UserMinus className="size-3.5" aria-hidden />
-                            Remove from payroll
-                          </button>
-                        )}
-                        {treasury && p.status === "removed" && (
-                          <button
-                            type="button"
-                            onClick={() => void membership(p, "reinvite")}
-                            disabled={changing !== null}
-                            className="mt-2 block w-full text-right text-xs font-medium text-muted underline-offset-4 hover:text-ink hover:underline disabled:opacity-50"
-                          >
-                            {changing === p.id ? "Inviting back…" : "Invite back"}
-                          </button>
-                        )}
-                        {treasury && p.status === "active" && p.destination && p.owner !== treasury.account && (
-                          <button
-                            type="button"
-                            onClick={() => void redirect.tryRedirect(p)}
-                            disabled={redirect.busy !== null}
-                            className="mt-2 block w-full text-right text-xs font-medium text-muted underline-offset-4 hover:text-ink hover:underline disabled:opacity-50"
-                          >
-                            {redirect.busy === p.id ? "Asking…" : "Try to redirect this pay"}
-                          </button>
-                        )}
                       </td>
                     </tr>
-                    {treasury && confirmRemove === p.id && (
-                      <tr>
-                        <td colSpan={4} className="px-5 pb-4">
-                          <div className="flex flex-col gap-3 rounded-lg border border-line bg-canvas p-4 text-sm sm:flex-row sm:items-center sm:justify-between">
-                            <div>
+                    {treasury && (
+                      <tr className="row-follow">
+                        <td colSpan={4} className="px-5 pb-4 pt-0">
+                          {confirmRemove === p.id ? (
+                            <div className="rounded-xl border border-bad/25 bg-bad-soft/40 p-4 text-left text-sm">
                               <p className="font-medium">Remove payee #{p.id} from your payroll?</p>
-                              <p className="mt-0.5 text-muted">Later runs pay them nothing. Their past payslips stay, and you can invite them back.</p>
+                              <p className="mt-1 text-muted">Later runs pay them nothing. Their past payslips stay, and you can invite them back.</p>
+                              <div className="mt-3 flex flex-wrap justify-end gap-2">
+                                <Button variant="secondary" size="sm" onClick={() => setConfirmRemove(null)} disabled={changing === p.id}>
+                                  Cancel
+                                </Button>
+                                <Button variant="danger" size="sm" onClick={() => void membership(p, "remove")} busy={changing === p.id}>
+                                  {verb === "sample" ? "Remove (sample)" : "Yes, remove"}
+                                </Button>
+                              </div>
                             </div>
-                            <div className="flex shrink-0 gap-2">
-                              <Button variant="secondary" size="sm" onClick={() => setConfirmRemove(null)} disabled={changing === p.id}>
-                                Cancel
-                              </Button>
-                              <Button variant="danger" size="sm" onClick={() => void membership(p, "remove")} busy={changing === p.id}>
-                                {verb === "sample" ? "Remove (sample)" : `Remove and ${verb}`}
-                              </Button>
+                          ) : (
+                            <div className="flex items-center justify-end gap-2">
+                              {p.status === "active" && p.destination && p.owner !== treasury.account && (
+                                <button
+                                  type="button"
+                                  onClick={() => void redirect.tryRedirect(p)}
+                                  disabled={redirect.busy !== null}
+                                  title="Asks to change where this person is paid, as you. PayLine and the contract refuse it, because only they can."
+                                  className={pill}
+                                >
+                                  <ShieldCheck className="size-3.5" aria-hidden />
+                                  {redirect.busy === p.id ? "Checking…" : "Test redirect"}
+                                </button>
+                              )}
+                              {p.status === "removed" ? (
+                                <button type="button" onClick={() => void membership(p, "reinvite")} disabled={changing !== null} className={pill}>
+                                  <UserPlus className="size-3.5" aria-hidden />
+                                  {changing === p.id ? "Inviting back…" : "Invite back"}
+                                </button>
+                              ) : (
+                                <button type="button" onClick={() => setConfirmRemove(p.id)} disabled={changing !== null} className={cx(pill, "hover:border-bad/40 hover:text-bad")}>
+                                  <UserMinus className="size-3.5" aria-hidden />
+                                  Remove from payroll
+                                </button>
+                              )}
                             </div>
-                          </div>
+                          )}
+                          {redirect.attempt?.payeeId === p.id && (
+                            <div className="mt-3 text-left">
+                              <Notice tone={redirect.attempt.tone}>
+                                <span className="font-medium">{redirect.attempt.title}.</span> {redirect.attempt.detail}
+                              </Notice>
+                            </div>
+                          )}
                         </td>
                       </tr>
                     )}
@@ -277,23 +282,10 @@ export default function Payees() {
               <p className="font-medium">You can&apos;t redirect anyone&apos;s pay</p>
               <p className="mt-1 text-muted">
                 Only a payee&apos;s owner can set or change their split and bank account. The contract refuses the change from anyone else, including you.
-                {treasury && " Use “Try to redirect this pay” on an active payee to see the refusal for yourself."}
+                {treasury && " Press “Test redirect” on a payee to watch PayLine refuse to send their pay to you."}
               </p>
             </div>
           </Card>
-          {redirect.attempt && (
-            <Card className="flex gap-3 p-5">
-              <ShieldAlert className="mt-0.5 size-5 shrink-0" aria-hidden />
-              <div className="text-sm">
-                <p className="font-medium">
-                  Payee #{redirect.attempt.payeeId}: {redirect.attempt.title}
-                </p>
-                <div className="mt-2">
-                  <Notice tone={redirect.attempt.tone}>{redirect.attempt.detail}</Notice>
-                </div>
-              </div>
-            </Card>
-          )}
         </div>
       </div>
     </div>

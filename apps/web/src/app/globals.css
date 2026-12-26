@@ -127,6 +127,13 @@
   .table-stack td:empty {
     display: none;
   }
+  /* A row that belongs to the card above it (actions, a confirm step). */
+  .table-stack tr:has(+ tr.row-follow) {
+    padding-bottom: 0.35rem;
+  }
+  .table-stack tr.row-follow {
+    padding-top: 0;
+  }
 }
 
 /* Tables on wider screens: tighter gaps between columns so six columns fit
@@ -154,4 +161,12 @@
   background-clip: text;
   -webkit-background-clip: text;
   color: transparent;
+}
+
+/* No divider between a row and the actions row that belongs to it. */
+.table-stack tbody > tr.row-follow {
+  border-top-width: 0;
+}
+.table-stack tbody > tr:has(+ tr.row-follow) {
+  border-bottom-width: 0;
 }
