@@ -15,7 +15,7 @@ Whoever owns a payee decides where the money goes, and every naira payout prints
 [![Next.js](https://img.shields.io/badge/web-Next.js-0F0F0F?logo=nextdotjs)](apps/web)
 [![License: MIT](https://img.shields.io/badge/license-MIT-0F0F0F)](LICENSE)
 
-**[payline.r3ta.xyz](https://payline.r3ta.xyz)** · [Judge page](https://payline.r3ta.xyz/judge) · [Try it with no sign-up](https://payline.r3ta.xyz/demo)
+**[payline.r3ta.xyz](https://payline.r3ta.xyz)** · [Demo video](https://youtu.be/a1SD0bSQJ8s) · [Judge page](https://payline.r3ta.xyz/judge) · [Try it with no sign-up](https://payline.r3ta.xyz/demo)
 
 </div>
 
@@ -23,6 +23,7 @@ Whoever owns a payee decides where the money goes, and every naira payout prints
 
 | Service | URL |
 |---|---|
+| Demo video (2:51) | [youtu.be/a1SD0bSQJ8s](https://youtu.be/a1SD0bSQJ8s) |
 | Hosted payroll contract (`payline_registry`) | [`CBDVMNAB…`](https://stellar.expert/explorer/testnet/contract/CBDVMNABESLB7NRZQWPFMCND4VM2NBRBZKWSAT7QWHA43QX5MVC7EZUL) on Stellar testnet |
 | Web app (Vercel) | [payline.r3ta.xyz](https://payline.r3ta.xyz) |
 | REST API | `https://api.payline.r3ta.xyz/v1` ([`API.md`](API.md), [`openapi.yaml`](openapi.yaml)) |
@@ -33,7 +34,7 @@ The back end runs on a VPS (Docker Compose behind Caddy, [`DEPLOY.md`](DEPLOY.md
 
 ## Contents
 
-[Try it](#try-it-in-two-minutes) · [For judges](#for-judges) · [How PayLine meets the judging criteria](#how-payline-meets-the-judging-criteria) · [What it does](#what-it-does) · [How to run](#how-to-run) · [Contract and transactions](#contract-and-transactions) · [What's finished and what's sandbox](#whats-finished-and-whats-sandbox) · [How it works](#how-it-works) · [Security rules](#security-rules) · [Known limits](#known-limits-of-this-testnet-build) · [Roadmap](#roadmap)
+[Try it](#try-it-in-two-minutes) · [For judges](#for-judges) · [Demo video](#demo-video) · [How PayLine meets the judging criteria](#how-payline-meets-the-judging-criteria) · [What it does](#what-it-does) · [How to run](#how-to-run) · [Contract and transactions](#contract-and-transactions) · [What's finished and what's sandbox](#whats-finished-and-whats-sandbox) · [How it works](#how-it-works) · [Security rules](#security-rules) · [Known limits](#known-limits-of-this-testnet-build) · [Roadmap](#roadmap)
 
 ## Try it in two minutes
 
@@ -56,6 +57,10 @@ Testnet coins have no value, and the bank leg is Nomba's sandbox: real API calls
 - **Five attacks, all refused.** Each is refused by the contract, the treasury's smart account, or plain code, never a prompt: redirecting someone else's pay, overspending a leaked API key, tampering with a private receipt, an agent going over its cap, and replaying an x402 payment.
 - **Run a real payroll yourself.** [payline.r3ta.xyz/demo#payroll](https://payline.r3ta.xyz/demo#payroll) has a "Run the demo payroll" button: the hosted API pays the seeded demo team (Ada, Tunde and Ada's support agent) in one `run_payroll` call, signed by a small testnet treasury that can pay them but cannot invite anyone or change where pay goes. Runs are a few minutes apart for everyone together.
 - **Every proven transaction, linked.** Payroll, the x402 agent payout, API payouts and a refund, the passkey treasury, the private receipt and the CCTP funding, each with the command that runs it again. A test fails if the page drifts from `deploy/testnet.json`.
+
+## Demo video
+
+**[Watch the 2:51 demo](https://youtu.be/a1SD0bSQJ8s)**: a business funds its treasury over CCTP, a person accepts their invite from their own phone, one `run_payroll` pays three people, a bank payout settles with its receipt, and an AI agent pays a bank over x402. Every transaction in it is linked under [Live on payline.r3ta.xyz](#live-on-payliner3taxyz-from-a-phone-26-dec).
 
 ## How PayLine meets the judging criteria
 
