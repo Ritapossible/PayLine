@@ -1,6 +1,7 @@
 /**
- * The live proof-of-reserves check on /judge. It asks the payline_registry
- * contract on Stellar testnet for two read-only views:
+ * The live proof-of-reserves check on /judge. It asks the hosted payline_registry
+ * (the one payline.r3ta.xyz pays through, whose naira feed the VPS keeps fresh)
+ * on Stellar testnet for two read-only views:
  * - reserves(): the USDC the anchor holds against what the contract says it
  *   still owes, for naira legs the bank has not yet confirmed or refunded.
  * - oracle_rate(): the naira per USDC that every naira receipt is checked
@@ -8,7 +9,7 @@
  * Both are simulations through Soroban RPC: nothing is signed or submitted.
  */
 import { Account, BASE_FEE, Contract, Networks, TransactionBuilder, rpc, scValToNative } from "@stellar/stellar-sdk";
-import { REGISTRY } from "./evidence";
+import { HOSTED_REGISTRY_ID, REGISTRY } from "./evidence";
 import { RPC_URL } from "./zk-check";
 
 /** Contract errors oracle_rate() can return when a feed cannot answer (RegistryError 24, 25). */
@@ -50,7 +51,7 @@ async function view(server: rpc.Server, method: string): Promise<{ value: unknow
   // A simulation needs a source account but never its key; the treasury's public address will do.
   const source = new Account(REGISTRY.treasury, "0");
   const tx = new TransactionBuilder(source, { fee: BASE_FEE, networkPassphrase: Networks.TESTNET })
-    .addOperation(new Contract(REGISTRY.contractId).call(method))
+    .addOperation(new Contract(HOSTED_REGISTRY_ID).call(method))
     .setTimeout(30)
     .build();
   const sim = await server.simulateTransaction(tx);
@@ -94,7 +95,7 @@ export async function checkReserves(server = new rpc.Server(RPC_URL)): Promise<R
   }
 
   return {
-    contractId: REGISTRY.contractId,
+    contractId: HOSTED_REGISTRY_ID,
     anchor: r.anchor,
     heldUsdc: units(r.held_usdc, 7),
     owedUsdc: units(r.owed_usdc, 7),

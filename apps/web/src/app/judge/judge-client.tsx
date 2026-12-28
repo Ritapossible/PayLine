@@ -383,7 +383,7 @@ export function JudgeClient() {
         </Section>
 
         <Section id="reserves" className="pt-0">
-          <SectionIntro eyebrow="Proof of reserves" title={<>What the anchor owes, read from the contract</>} body="Read live from payline_registry over Soroban RPC. Nothing is signed or written." />
+          <SectionIntro eyebrow="Proof of reserves" title={<>What the anchor owes, read from the contract</>} body="Read live from the hosted payline_registry, the one this site pays through, over Soroban RPC. Nothing is signed or written." />
           <div className="mt-10">
             <ReservesPanel check={reserves} onRun={checkReserves} />
           </div>
