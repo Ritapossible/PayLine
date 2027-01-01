@@ -50,6 +50,35 @@ Testnet coins have no value, and the bank leg is Nomba's sandbox: real API calls
 
 ## For judges
 
+**Check it yourself in one command.** No keys, no accounts, no `.env`: a brand-new testnet wallet signs in to the live anchor, asks the live API for a payout and tries to cheat the live contracts (Node 22+, pnpm).
+
+```bash
+git clone https://github.com/Ritapossible/PayLine && cd PayLine && pnpm install && pnpm judge
+```
+
+```
+PASS  SEP-1 stellar.toml lists the anchor's services  SEP-10, 24, 31, 38
+PASS  friendbot funds a brand-new wallet
+PASS  SEP-10 challenge signed, session token issued
+PASS  SEP-38 live naira price for USDC  1 USDC = ₦1367.20
+PASS  SEP-24 interactive cash-out opened with your token
+PASS  the API refuses a request with no key  401 unauthorized
+PASS  x402: an agent's payout request gets 402 Payment Required  pay 1.1026187 USDC for ₦1,500
+PASS  attack refused: an agent asks ₦0.01 over its cap  422 over_payment_limit, refused in code before any quote
+PASS  attack refused: a stranger redirects someone's pay to their own wallet  needs its owner, our signature refused
+PASS  attack refused: a stranger marks a naira payout as paid at the bank  needs the settler, our signature refused
+PASS  private receipt: the ZK proof verifies on chain  verify_receipt_proof = true
+PASS  forged proof refused: the naira floor raised by one kobo  verify_receipt_proof = false
+PASS  forged proof refused: a better rate claimed  verify_receipt_proof = false
+PASS  forged proof refused: the proof replayed for another checker  verify_receipt_proof = false
+PASS  zkTLS bank proof: Nomba's answer, signed by Reclaim's attestor, matches the receipt  ₦1500.00, checked on chain
+PASS  proof of reserves: the anchor holds what it owes
+PASS  MCP server: an AI assistant can connect and list its tools  6 tools
+17/17 checks passed
+```
+
+The on-chain attacks are real calls to the live contracts, signed by your new wallet with auth enforced, simulated so nothing is sent. The code is [`apps/web/src/lib/judge/cli.ts`](apps/web/src/lib/judge/cli.ts).
+
 **[payline.r3ta.xyz/judge](https://payline.r3ta.xyz/judge)** puts the proof on one page:
 
 - **One click runs the live checks.** The contract verifies a private receipt proof on testnet and refuses three tampered copies. The hosted API refuses an agent asking ₦0.01 over its cap.
