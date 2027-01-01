@@ -92,12 +92,12 @@ Full Orbit scores four questions out of 100. Here is where to check each one, an
 
 | Criterion | Where to check it |
 |---|---|
-| **Working product (30):** does it build, run and do what the README says? | Live at [payline.r3ta.xyz](https://payline.r3ta.xyz) with the API, anchor and MCP server hosted. Every step in the demo was done by hand on the live site, and each transaction is [linked](#live-on-payliner3taxyz-from-a-phone-26-dec). Judges can run a real payroll from [/demo](https://payline.r3ta.xyz/demo#payroll) and the live checks on [/judge](https://payline.r3ta.xyz/judge) |
+| **Working product (30):** does it build, run and do what the README says? | Live at [payline.r3ta.xyz](https://payline.r3ta.xyz) with the API, anchor and MCP server hosted. Every step in the demo was done by hand on the live site, and each transaction is [linked](#live-on-payliner3taxyz-from-a-phone-26-dec). Judges can run a real payroll from [/demo](https://payline.r3ta.xyz/demo#payroll) and the live checks on [/judge](https://payline.r3ta.xyz/judge), or check it all from their own machine with [`pnpm judge`](#for-judges) (17 live checks, no keys) |
 | **Innovation (25):** new for Stellar, or a real twist on a known idea? | One Soroban call pays every person and writes every receipt; each naira receipt carries its rate against the CBN official rate; AI agents pay banks over x402; a zkTLS proof of the bank's answer is checked on chain; private ZK receipts prove pay without naming it ([How it works](#how-it-works)) |
 | **Market fit (25):** who is it for, and would they use it? | Nigerian teams paid in dollars, converting by hand each month ([What it does](#what-it-does), [Who it's for](#who-its-for)). Payees choose their own naira and USDC split, and the [mainnet path](#regulation-and-the-mainnet-path) names the licensed partner it needs |
 | **Code quality (20):** would another developer trust it and build on it? | Tests run on every push ([CI](https://github.com/Ritapossible/PayLine/actions/workflows/ci.yml)): 83 contract tests, 263 API tests and 111 web tests, among others. Limits are enforced in code or on chain, never in a prompt ([Security rules](#security-rules)), and the API is typed from [`openapi.yaml`](openapi.yaml) |
 | **Runs on Stellar:** contract IDs and transaction hashes | [Contract and transactions](#contract-and-transactions), with the full list in [`deploy/testnet.json`](deploy/testnet.json) |
-| **Clear run instructions** | [How to run](#how-to-run) and [`AGENTS.md`](AGENTS.md), or the live link |
+| **Clear run instructions** | [How to run](#how-to-run) and [`AGENTS.md`](AGENTS.md), or the live link, or `pnpm install && pnpm judge` |
 | **Upfront about what's unfinished** | [What's finished and what's sandbox](#whats-finished-and-whats-sandbox) and [Known limits](#known-limits-of-this-testnet-build): the bank leg is Nomba's sandbox, no real naira moves |
 
 ## Screenshots
